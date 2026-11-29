@@ -146,6 +146,8 @@ fn prepare_card_create(
     let card_dir = ensure_confined_card_dir(&deliverable_root, &card_id)?;
 
     let spec_fields = StoredSpecFields {
+        preparation_obligations: None,
+        brownfield_context: None,
         acceptance_criteria: Vec::new(),
         constraints: Vec::new(),
         source_refs: intake.source_refs,
@@ -292,10 +294,23 @@ fn commit_card_and_files(
             &prep.now_iso,
         )
         .map_err(map_repo_err)?;
+        if input.intake_goal
+            == Some(legion_contracts::workflow_board::WorkflowBoardIntakeGoal::Greenfield)
+        {
+            conn.execute(
+                "UPDATE workflow_board_cards SET system_design_required = 1 WHERE card_id = ?1",
+                [&prep.card_id],
+            )
+            .map_err(|error| internal(error.to_string()))?;
+        }
         let staged = stage_create_deliverables(conn, &detail.card, &prep.card_dir, prep)?;
         if let Err(err) = tx.commit() {
             for entry in &staged {
-                remove_confined_staging_file(&entry.card_dir, &entry.staging_path);
+                remove_confined_staging_file(
+                    &entry.card_dir,
+                    &entry.journal_id,
+                    &entry.staging_path,
+                );
             }
             return Err(err);
         }

@@ -1,0 +1,656 @@
+[
+  {
+    "name": "workflow_board_read_brief",
+    "description": "Read the active workflow-board stage brief, spec, exploration decisions, challenge receipt, and plan context for this stage thread's bound card.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cardId": {
+          "type": "string",
+          "description": "Optional card ID check; must match the card bound to this stage thread."
+        }
+      }
+    }
+  },
+  {
+    "name": "workflow_board_propose",
+    "description": "Propose a bounded spec update, exploration round, challenge concern or synthesis, or plan update for this stage thread's bound card. Write proposal fields at the top level. Do not wrap a Plan in plan or planMarkdown. In Explore, recommend, explain, or mark a decision unsure. Resolving a decision requires an authenticated human client or an exact, human-issued delegatedDecision grant for this authenticated session.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cardId": {
+          "type": "string",
+          "description": "Optional card ID check; must match the card bound to this stage thread."
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "spec",
+            "plan",
+            "execute",
+            "review"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "spec",
+            "explore",
+            "challenge",
+            "plan",
+            "execute",
+            "check",
+            "review"
+          ],
+          "description": "Submit one kind per call. Save acceptance criteria with kind spec. Send concerns separately with kind challenge and the current returned revision."
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "type": "string",
+          "description": "For kind spec, the authored title."
+        },
+        "brief": {
+          "type": "string",
+          "description": "For kind spec, the authored scope and problem."
+        },
+        "markdown": {
+          "type": "string",
+          "description": "For kind spec, an authored brief in Markdown. Prefer acceptanceCriteria for individual observable requirements."
+        },
+        "acceptanceCriteria": {
+          "type": "array",
+          "description": "For kind spec, use this array to save observable requirements. Each item contains id, such as AC-01, and text.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "text"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "notApplicableWhen": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For kind spec, constraints that must hold."
+        },
+        "lenses": {
+          "type": "array",
+          "description": "For kind plan, send an array with one entry per lens. Include summary for an applicable lens and reason for an inapplicable lens.",
+          "items": {
+            "type": "object",
+            "required": [
+              "lens",
+              "applicable"
+            ],
+            "properties": {
+              "lens": {
+                "type": "string",
+                "enum": [
+                  "ux",
+                  "functional",
+                  "architecture",
+                  "quality",
+                  "infrastructure",
+                  "delivery"
+                ]
+              },
+              "applicable": {
+                "type": "boolean"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "allOf": [
+              {
+                "if": { "properties": { "applicable": { "const": true } } },
+                "then": {
+                  "required": ["summary"],
+                  "properties": { "summary": { "minLength": 1 } }
+                }
+              },
+              {
+                "if": { "properties": { "applicable": { "const": false } } },
+                "then": {
+                  "required": ["reason"],
+                  "properties": { "reason": { "minLength": 1 } }
+                }
+              }
+            ]
+          }
+        },
+        "alternatives": {
+          "type": "array",
+          "description": "For kind plan, two materially distinct alternatives. Each tradeoffs value is a single string.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "summary",
+              "tradeoffs"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "tradeoffs": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "selectedAlternativeId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For kind plan, the selected alternative ID."
+        },
+        "selectionRationale": {
+          "type": "string",
+          "description": "For kind plan, why the alternative fits the accepted Spec."
+        },
+        "strategy": {
+          "type": "string",
+          "enum": [
+            "outcomes",
+            "risk-first",
+            "expand-contract",
+            "custom"
+          ],
+          "description": "Use outcomes for straightforward decomposition. Risk-first requires a named uncertainty and probe task in strategyMetadata. Expand-contract requires compatibilityWindow, transitionStep and retirementPrereq in strategyMetadata."
+        },
+        "strategyRationale": {
+          "type": "string"
+        },
+        "strategyMetadata": {
+          "type": "object",
+          "description": "For kind plan, strategy constraints. For expand-contract, include compatibilityWindow, transitionStep and retirementPrereq. For risk-first, include uncertainty and probeTaskId.",
+          "properties": {
+            "compatibilityWindow": {
+              "type": "string"
+            },
+            "transitionStep": {
+              "type": "string"
+            },
+            "retirementPrereq": {
+              "type": "string"
+            },
+            "uncertainty": {
+              "type": "string"
+            },
+            "probeTaskId": {
+              "type": "string"
+            }
+          }
+        },
+        "granularity": {
+          "type": "string",
+          "enum": [
+            "coarse",
+            "balanced",
+            "fine"
+          ]
+        },
+        "tasks": {
+          "type": "array",
+          "description": "For kind plan, an acyclic DAG of scoped tasks. Use taskId as the ID and blockedBy for prerequisite task IDs.",
+          "items": {
+            "type": "object",
+            "required": [
+              "taskId",
+              "title",
+              "filesAllowed",
+              "testingMethod"
+            ],
+            "properties": {
+              "taskId": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "blockedBy": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "filesAllowed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "List workspace-relative file paths with no trailing slash. Only include the exact authored task scope."
+              },
+              "filesForbidden": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "List explicit workspace-relative restrictions for this task, with no trailing slash. Git, credential files and .legion/workflows are already protected; leave them out of the list."
+              },
+              "expectedArtifacts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "verificationCommands": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "testingMethod": {
+                "type": "string",
+                "description": "Choose existing-checks for a task that uses existing verification without a test-first or regression-first requirement.",
+                "enum": [
+                  "test-first",
+                  "regression-first",
+                  "existing-checks"
+                ]
+              }
+            }
+          }
+        },
+        "checks": {
+          "type": "array",
+          "description": "For kind plan, each planned verification uses direct argv.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "argv"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "argv": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "ownerTaskId": {
+                "type": "string"
+              },
+              "criterionId": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "acMappings": {
+          "type": "array",
+          "description": "For kind plan, one evidence mapping per acceptance criterion.",
+          "items": {
+            "type": "object",
+            "required": [
+              "criterionId",
+              "method"
+            ],
+            "properties": {
+              "criterionId": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string",
+                "enum": [
+                  "automated",
+                  "manual",
+                  "external"
+                ]
+              },
+              "checkIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "procedure": {
+                "type": "string"
+              },
+              "externalSource": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "action": {
+          "type": "string",
+          "description": "Required for kind challenge. Use action start for new unresolved concerns, or synthesize for an existing receipt. For synthesize, copy the recorded concerns from the brief's card.challengeReceipt. A Challenge-only request needs no separate Spec update."
+        },
+        "concerns": {
+          "type": "array",
+          "maxItems": 3,
+          "description": "For challenge only. New unresolved concerns may have whyMatters, evidence and assumption. Omit answer and reason for an unresolved concern. Synthesis must carry forward original ID, summary, context, disposition and every recorded human answer or reason verbatim. A dismissal uses reason; an answer uses answer.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "summary",
+              "disposition"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1
+              },
+              "whyMatters": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "evidence": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "assumption": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "disposition": {
+                "type": "string",
+                "enum": [
+                  "unresolved",
+                  "answer",
+                  "dismiss",
+                  "accept",
+                  "accept-risk",
+                  "defer"
+                ]
+              },
+              "answer": {
+                "type": ["string", "null"],
+                "description": "Exact text of an existing recorded human answer."
+              },
+              "reason": {
+                "type": ["string", "null"],
+                "description": "Exact reason of an existing recorded human dismissal."
+              }
+            },
+            "allOf": [
+              {
+                "if": { "properties": { "disposition": { "const": "dismiss" } } },
+                "then": { "required": ["reason"], "properties": { "reason": { "type": "string", "minLength": 1 } } }
+              },
+              {
+                "if": { "properties": { "disposition": { "const": "answer" } } },
+                "then": { "required": ["answer"], "properties": { "answer": { "type": "string", "minLength": 1 } } }
+              },
+              {
+                "if": { "properties": { "disposition": { "const": "unresolved" } } },
+                "then": { "properties": { "answer": { "type": "null" }, "reason": { "type": "null" } } }
+              }
+            ]
+          }
+        },
+        "brownfieldContext": {
+          "type": "object",
+          "description": "For kind spec on an unapproved change, maintenance, audit or codebase draft, append inspected observations and proposed preservation, intended changes or owned uncertainties. Supply the exact current expectedRevision. Existing IDs may only repeat identical content. The host captures source digests and refuses stale existing observations. Statements remain authored inspection claims for human review.",
+          "required": [
+            "observations",
+            "preservation",
+            "intendedChanges",
+            "uncertainties"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "observations": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "statement",
+                  "sourcePaths",
+                  "limitations"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "statement": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "sourcePaths": {
+                    "type": "array",
+                    "description": "Exact workspace-relative files using forward slashes, for example src/rotation.ts. No absolute path, workspace root prefix, traversal component or trailing slash.",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "limitations": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  }
+                }
+              }
+            },
+            "preservation": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "statement",
+                  "observationIds"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "statement": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "observationIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "intendedChanges": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "statement"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "statement": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  }
+                }
+              }
+            },
+            "uncertainties": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "question",
+                  "investigation",
+                  "owner",
+                  "revisitWhen"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "investigation": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "owner": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "revisitWhen": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  }
+                }
+              }
+            }
+          }
+        },
+        "delegatedDecision": {
+          "type": "object",
+          "description": "Optional one-time grant for kind explore. Supply the exact current expectedRevision and grant IDs. A grant applies its stored recommendation, without answers or accompanying edits.",
+          "required": [
+            "grantId",
+            "grantVersion"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "grantId": {
+              "type": "string"
+            },
+            "grantVersion": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "checkId": {
+          "type": "string",
+          "description": "For kind check during Execute. Set the exact ID of one approved planned Check, such as CHK-01. The server runs its approved argv."
+        },
+        "taskId": {
+          "type": "string",
+          "description": "For kind execute during Execute. Set the exact current bound task ID."
+        },
+        "outcomeStatus": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "failed",
+            "blocked"
+          ],
+          "description": "For kind execute, report the observed task outcome."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["kind"],
+            "properties": { "kind": { "const": "challenge" } }
+          },
+          "then": {
+            "required": ["action"],
+            "properties": { "action": { "enum": ["start", "synthesize"] } }
+          }
+        },
+        {
+          "if": {
+            "required": ["strategy"],
+            "properties": { "strategy": { "const": "risk-first" } }
+          },
+          "then": {
+            "required": ["strategyMetadata"],
+            "properties": { "strategyMetadata": { "required": ["uncertainty", "probeTaskId"] } }
+          }
+        },
+        {
+          "if": {
+            "required": ["strategy"],
+            "properties": { "strategy": { "const": "expand-contract" } }
+          },
+          "then": {
+            "required": ["strategyMetadata"],
+            "properties": { "strategyMetadata": { "required": ["compatibilityWindow", "transitionStep", "retirementPrereq"] } }
+          }
+        }
+      ]
+    }
+  }
+]

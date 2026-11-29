@@ -56,6 +56,9 @@ pub fn resolve_finding(
     }
 
     validate_finding_for_resolve(conn, card_id, finding_id, expected_review_id)?;
+    if disposition != "fix" && super::review_remediation::managed(conn, card_id, finding_id)? {
+        return Err(WorkflowBoardRepoError::PreconditionFailed("Native finding requires an authenticated current-scope remediation qualification; fix remains an intent, not completion".into()));
+    }
 
     let updated = conn
         .execute(

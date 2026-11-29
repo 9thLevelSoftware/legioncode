@@ -202,6 +202,7 @@ fn write_m2_plan(conn: &Connection) -> TestResult {
             strategy_metadata_json: None,
             granularity: Some("balanced"),
             tasks: Some(&[TaskContractInput {
+                parent_id: None,
                 task_id: "TSK-01",
                 title: "Task 1",
                 depends_on: &[],
@@ -221,6 +222,7 @@ fn write_m2_plan(conn: &Connection) -> TestResult {
                 label: Some("Run tests"),
             }]),
             ac_mappings: Some(&[AcMappingInput {
+                acceptance_procedure: None,
                 criterion_id: "AC-01",
                 method: "automated",
                 check_ids: &["CHK-01"],

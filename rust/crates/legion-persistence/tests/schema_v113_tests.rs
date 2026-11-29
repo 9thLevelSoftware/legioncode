@@ -39,11 +39,10 @@ const EXPECTED_M3_CARD_COLUMNS: &[&str] = &[
 
 #[test]
 fn fresh_bootstrap_creates_v113_tables_indexes_columns_and_migration_record() -> TestResult {
-    assert_eq!(BUILD_MIGRATION_HEAD, 114);
     let dir = tempfile::tempdir()?;
     let db_path = dir.path().join("fresh_v113.sqlite");
     let store = SqliteStore::open(&db_path)?;
-    assert_eq!(store.recorded_migration_head()?, Some(114));
+    assert_eq!(store.recorded_migration_head()?, Some(BUILD_MIGRATION_HEAD));
 
     let conn = store.connection();
     for col in EXPECTED_M3_CARD_COLUMNS {
@@ -166,13 +165,16 @@ fn v112_to_v113_upgrade_rebuilds_cards_safely_preserves_fks_and_cascades_m3_tabl
     pre.close().map_err(|(_, e)| e)?;
 
     let store = SqliteStore::open(&db_path)?;
-    assert_eq!(store.recorded_migration_head()?, Some(114));
+    assert_eq!(store.recorded_migration_head()?, Some(BUILD_MIGRATION_HEAD));
     store.close()?;
 
     // Reopening remains idempotent.
     let reopened = SqliteStore::open(&db_path)?;
     let conn = reopened.connection();
-    assert_eq!(reopened.recorded_migration_head()?, Some(114));
+    assert_eq!(
+        reopened.recorded_migration_head()?,
+        Some(BUILD_MIGRATION_HEAD)
+    );
     assert!(
         conn.query_row("PRAGMA foreign_key_check", [], |r| r.get::<_, String>(0))
             .is_err()

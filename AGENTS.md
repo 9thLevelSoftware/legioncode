@@ -1,6 +1,8 @@
 # LegionCode
 
-LegionCode is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
+LegionCode helps users define, design, build, verify, and deliver a complete product with coding agents. Users can start with an idea or an existing project. The product direction is to preserve accepted scope across changes and milestones, and tie completion to evidence for the agreed behavior and delivery. The Workflow Board organizes the work that serves that scope.
+
+LegionCode wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients. The native Rust server owns Workflow Board transitions, approvals, and evidence.
 
 You can think of LegionCode as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
 

@@ -39,6 +39,7 @@ pub(super) fn build_test_state() -> (TempDir, Arc<AppState>) {
         u32::try_from(BUILD_MIGRATION_HEAD).ok(),
     );
     let state = Arc::new(AppState {
+        managed_spec_mcp: None,
         descriptor,
         orchestrator,
         runtime_http,

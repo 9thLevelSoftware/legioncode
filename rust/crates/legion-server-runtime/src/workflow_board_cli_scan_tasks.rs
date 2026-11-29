@@ -1,18 +1,20 @@
 #![forbid(unsafe_code)]
 //! Task contract, spec extraction, and historical approval parsing for `.legion-cli/` imports.
 
+#[path = "workflow_board_cli_task_controls.rs"]
+mod task_controls;
+
 use std::fs;
 use std::path::Path;
 
 use legion_contracts::workflow_board::{
-    WorkflowBoardAcceptanceCriterion, WorkflowBoardCliImportHistoricalReceipt,
-    WorkflowBoardCliImportHistoricalReceiptKind, WorkflowBoardCliImportHistoricalStatus,
-    WorkflowBoardCliImportMissingLogNote, WorkflowBoardRequestError, WorkflowBoardTaskStatus,
-    WorkflowBoardTaskTestingMethod, is_valid_argv_command, is_valid_non_git_artifact_key,
+    WorkflowBoardAcceptanceCriterion, WorkflowBoardCliImportMissingLogNote,
+    WorkflowBoardRequestError, WorkflowBoardTaskStatus, WorkflowBoardTaskTestingMethod,
+    is_valid_non_git_artifact_key,
 };
 use serde_json::Value;
 
-use crate::workflow_board_cli_scan::{ScannedApproval, ScannedTask};
+use crate::workflow_board_cli_scan::ScannedTask;
 use crate::workflow_board_cli_scan_meta::{ScannedExecutionState, read_markdown_file, yaml_err};
 use crate::workflow_board_fs::is_git_segment;
 
@@ -24,27 +26,20 @@ pub(crate) fn str_field(val: Option<&Value>, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(crate) fn discover_first_spec_dir(cli_root: &Path) -> Option<String> {
-    let mut dirs: Vec<String> = fs::read_dir(cli_root.join("specs"))
-        .ok()?
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    dirs.sort();
-    dirs.into_iter().next()
+pub(crate) struct ScannedSpecContent {
+    pub source_spec: Value,
+    pub title: String,
+    pub brief: String,
+    pub acceptance_criteria: Vec<WorkflowBoardAcceptanceCriterion>,
+    pub constraints: Vec<String>,
 }
 
 pub(crate) fn extract_spec_content(
     spec_id: &str,
+    source_path: &str,
     fm: Option<&Value>,
     body: Option<&str>,
-) -> (
-    String,
-    String,
-    Vec<WorkflowBoardAcceptanceCriterion>,
-    Vec<String>,
-) {
+) -> Result<ScannedSpecContent, WorkflowBoardRequestError> {
     let title = str_field(fm, "title").unwrap_or_else(|| spec_id.to_owned());
     let brief = str_field(fm, "problem")
         .or_else(|| {
@@ -53,25 +48,7 @@ pub(crate) fn extract_spec_content(
                 .map(str::to_owned)
         })
         .unwrap_or_else(|| format!("Imported CLI specification `{spec_id}`"));
-    let acs = fm
-        .and_then(|v| v.get("acceptance"))
-        .and_then(Value::as_array)
-        .map_or_default(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let id = item.get("id").and_then(Value::as_str)?.trim();
-                    let text = item.get("statement").and_then(Value::as_str)?.trim();
-                    if id.is_empty() || text.is_empty() {
-                        None
-                    } else {
-                        Some(WorkflowBoardAcceptanceCriterion {
-                            id: id.to_owned(),
-                            text: text.to_owned(),
-                        })
-                    }
-                })
-                .collect::<Vec<_>>()
-        });
+    let acceptance_criteria = extract_spec_acceptance(source_path, fm)?;
     let mut constraints: Vec<String> = fm
         .and_then(|v| v.get("mustNotChange"))
         .and_then(Value::as_array)
@@ -88,7 +65,63 @@ pub(crate) fn extract_spec_content(
     if constraints.is_empty() {
         constraints.push("Preserve CLI import provenance and do not auto-commit".to_owned());
     }
-    (title, brief, acs, constraints)
+    Ok(ScannedSpecContent {
+        source_spec: serde_json::json!({"path":source_path,"frontmatter":fm}),
+        title,
+        brief,
+        acceptance_criteria,
+        constraints,
+    })
+}
+
+fn extract_spec_acceptance(
+    source_path: &str,
+    frontmatter: Option<&Value>,
+) -> Result<Vec<WorkflowBoardAcceptanceCriterion>, WorkflowBoardRequestError> {
+    let Some(items) = frontmatter
+        .and_then(|value| value.get("acceptance"))
+        .and_then(Value::as_array)
+    else {
+        return Ok(Vec::new());
+    };
+    let mut criteria = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let condition = item
+            .get("notApplicableWhen")
+            .map(|value| {
+                value
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty() && text.len() <= 8192)
+                    .map(str::to_owned)
+                    .ok_or_else(|| {
+                        yaml_err(
+                            source_path,
+                            &format!(
+                                "acceptance[{index}].notApplicableWhen requires 1–8192 UTF-8 bytes"
+                            ),
+                        )
+                    })
+            })
+            .transpose()?;
+        let id = str_field(Some(item), "id");
+        let text = str_field(Some(item), "statement");
+        if let (Some(id), Some(text)) = (id, text) {
+            criteria.push(WorkflowBoardAcceptanceCriterion {
+                id,
+                text,
+                not_applicable_when: condition,
+            });
+        } else if condition.is_some() {
+            return Err(yaml_err(
+                source_path,
+                &format!(
+                    "acceptance[{index}].notApplicableWhen requires a criterion ID and statement"
+                ),
+            ));
+        }
+    }
+    Ok(criteria)
 }
 
 pub(crate) fn scan_tasks(
@@ -162,24 +195,20 @@ fn parse_single_task(
     let blocked_by = str_vec(fm.get("blockedBy"));
     let blocks = str_vec(fm.get("blocks"));
     let contract = fm.get("contract");
-    let mut files_allowed: Vec<String> = str_vec(contract.and_then(|c| c.get("filesAllowed")))
-        .into_iter()
-        .filter(|p| is_valid_non_git_artifact_key(p))
-        .collect();
-    if files_allowed.is_empty() {
-        files_allowed.push("README.md".to_owned());
+    let (files_allowed, mut contract_refusal) = task_allowlist(contract, &rel);
+    let forbidden = task_controls::forbidden(contract, &files_allowed);
+    let commands = task_controls::commands(contract);
+    if contract_refusal.is_none() {
+        contract_refusal = forbidden
+            .as_ref()
+            .err()
+            .or_else(|| commands.as_ref().err())
+            .map(|reason| format!("{rel}: contract.{reason}; native import is blocked"));
     }
-    let files_forbidden: Vec<String> = str_vec(contract.and_then(|c| c.get("filesForbidden")))
-        .into_iter()
-        .filter(|p| !p.split('/').any(is_git_segment))
-        .collect();
+    let files_forbidden = forbidden.unwrap_or_default();
+    let verification_commands_present = commands.as_ref().is_ok_and(Option::is_some);
+    let verification_commands = commands.unwrap_or_default().unwrap_or_default();
     let expected_artifacts = str_vec(contract.and_then(|c| c.get("expectedArtifacts")));
-    let verification_commands: Vec<Vec<String>> =
-        str_vec(contract.and_then(|c| c.get("verificationCommands")))
-            .into_iter()
-            .filter_map(|cmd| split_quoted_command_tokens(&cmd))
-            .filter(|argv| is_valid_argv_command(argv))
-            .collect();
     let max_files_touched = contract
         .and_then(|c| c.get("maxFilesTouched"))
         .and_then(Value::as_i64);
@@ -202,6 +231,13 @@ fn parse_single_task(
 
     Ok((
         ScannedTask {
+            source_document: fm.clone(),
+            source_path: rel.clone(),
+            contract_refusal,
+            source_spec_id: str_field(Some(&fm), "specId"),
+            source_verification_commands: str_vec(
+                contract.and_then(|c| c.get("verificationCommands")),
+            ),
             id,
             title,
             status,
@@ -213,6 +249,7 @@ fn parse_single_task(
             files_forbidden,
             expected_artifacts,
             verification_commands,
+            verification_commands_present,
             testing_method: WorkflowBoardTaskTestingMethod::TestFirst,
             acceptance_ids,
             blocker_summary,
@@ -224,73 +261,58 @@ fn parse_single_task(
     ))
 }
 
-fn split_quoted_command_tokens(raw: &str) -> Option<Vec<String>> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_token = false;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escape = false;
+fn task_allowlist(contract: Option<&Value>, source: &str) -> (Vec<String>, Option<String>) {
+    let fail = |field: String, message: &str| {
+        (
+            Vec::new(),
+            Some(format!(
+                "{source}: contract.filesAllowed{field}: {message}; native import is blocked without an exact executable file scope"
+            )),
+        )
+    };
+    let Some(paths) = contract
+        .and_then(|value| value.get("filesAllowed"))
+        .and_then(Value::as_array)
+    else {
+        return fail(
+            String::new(),
+            "expected a nonempty array of concrete repository-relative paths",
+        );
+    };
+    if paths.is_empty() {
+        return fail(
+            String::new(),
+            "empty source allowlist is not supported by native task contracts",
+        );
+    }
+    let mut allowed = Vec::with_capacity(paths.len());
+    for (index, value) in paths.iter().enumerate() {
+        let Some(path) = value.as_str().filter(|path| supported_concrete_path(path)) else {
+            return fail(format!("[{index}]"), "invalid or unsupported concrete path");
+        };
+        allowed.push(path.to_owned());
+    }
+    (allowed, None)
+}
 
-    for ch in raw.chars() {
-        if escape {
-            current.push(ch);
-            in_token = true;
-            escape = false;
-            continue;
-        }
-        if in_single {
-            if ch == '\'' {
-                in_single = false;
-            } else {
-                current.push(ch);
-            }
-            in_token = true;
-            continue;
-        }
-        if in_double {
-            if ch == '\\' {
-                escape = true;
-            } else if ch == '"' {
-                in_double = false;
-            } else {
-                current.push(ch);
-            }
-            in_token = true;
-            continue;
-        }
-        match ch {
-            '\\' => {
-                escape = true;
-                in_token = true;
-            }
-            '\'' => {
-                in_single = true;
-                in_token = true;
-            }
-            '"' => {
-                in_double = true;
-                in_token = true;
-            }
-            c if c.is_whitespace() => {
-                if in_token {
-                    tokens.push(std::mem::take(&mut current));
-                    in_token = false;
-                }
-            }
-            c => {
-                current.push(c);
-                in_token = true;
-            }
-        }
-    }
-    if in_single || in_double || escape {
-        return None;
-    }
-    if in_token {
-        tokens.push(current);
-    }
-    (!tokens.is_empty()).then_some(tokens)
+fn supported_concrete_path(path: &str) -> bool {
+    path == path.trim()
+        && is_valid_non_git_artifact_key(path)
+        && !path.contains(['*', '?', '[', ']'])
+        && !path.chars().any(char::is_control)
+        && path.split('/').all(|segment| {
+            let normalized = segment.trim_end_matches(['.', ' ']);
+            !normalized.is_empty()
+                && !matches!(normalized, "." | "..")
+                && !is_git_segment(segment)
+                && !normalized.split_once('~').is_some_and(|(prefix, suffix)| {
+                    !prefix.is_empty()
+                        && prefix.chars().count() <= 6
+                        && !prefix.contains('.')
+                        && !suffix.is_empty()
+                        && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        })
 }
 
 fn str_vec(val: Option<&Value>) -> Vec<String> {
@@ -318,76 +340,12 @@ fn extract_acceptance_ids(notes: Option<&str>, body: &str) -> Vec<String> {
     ids
 }
 
-pub(crate) fn build_historical_approvals(
-    spec_rel: &str,
-    spec_val: Option<&Value>,
-    plan_rel: &str,
-    plan_val: Option<&Value>,
-) -> (
-    Vec<ScannedApproval>,
-    Vec<WorkflowBoardCliImportHistoricalReceipt>,
-) {
-    let mut approvals = Vec::new();
-    let mut receipts = Vec::new();
-    if let Some(v) = spec_val {
-        let dg =
-            str_field(Some(v), "specFingerprint").unwrap_or_else(|| "sha256:cli-spec".to_owned());
-        let at =
-            str_field(Some(v), "approvedAt").unwrap_or_else(|| "2026-10-22T00:00:00Z".to_owned());
-        let by = str_field(Some(v), "approvedBy").unwrap_or_else(|| "user".to_owned());
-        approvals.push(ScannedApproval {
-            id: "apr-spec".to_owned(),
-            gate: "spec".to_owned(),
-            artifact_digest: dg.clone(),
-            spec_digest: Some(dg),
-            plan_digest: None,
-            tasks_digest: None,
-            approved_by: format!("legion-cli:{by}"),
-            approved_at: at.clone(),
-            metadata_json: v.to_string(),
-        });
-        receipts.push(WorkflowBoardCliImportHistoricalReceipt {
-            id: "hist-apr-spec".to_owned(),
-            kind: WorkflowBoardCliImportHistoricalReceiptKind::SpecApproval,
-            status: WorkflowBoardCliImportHistoricalStatus::Historical,
-            source_path: spec_rel.to_owned(),
-            recorded_at: Some(at),
-            recorded_by: Some(by),
-            summary: "Historical CLI spec approval (requires native revalidation before Ship)"
-                .to_owned(),
-            requires_native_revalidation: true,
-        });
-    }
-    if let Some(v) = plan_val {
-        let pdg =
-            str_field(Some(v), "planFingerprint").unwrap_or_else(|| "sha256:cli-plan".to_owned());
-        let sdg = str_field(Some(v), "specFingerprint");
-        let tdg = str_field(Some(v), "taskFingerprint");
-        let at =
-            str_field(Some(v), "approvedAt").unwrap_or_else(|| "2026-10-22T00:00:00Z".to_owned());
-        let by = str_field(Some(v), "approvedBy").unwrap_or_else(|| "user".to_owned());
-        approvals.push(ScannedApproval {
-            id: "apr-plan".to_owned(),
-            gate: "plan".to_owned(),
-            artifact_digest: pdg.clone(),
-            spec_digest: sdg,
-            plan_digest: Some(pdg),
-            tasks_digest: tdg,
-            approved_by: format!("legion-cli:{by}"),
-            approved_at: at.clone(),
-            metadata_json: v.to_string(),
-        });
-        receipts.push(WorkflowBoardCliImportHistoricalReceipt {
-            id: "hist-apr-plan".to_owned(),
-            kind: WorkflowBoardCliImportHistoricalReceiptKind::PlanApproval,
-            status: WorkflowBoardCliImportHistoricalStatus::Historical,
-            source_path: plan_rel.to_owned(),
-            recorded_at: Some(at),
-            recorded_by: Some(by),
-            summary: "Historical CLI plan approval (requires native revalidation before Ship)"
-                .to_owned(),
-            requires_native_revalidation: true,
-        });
-    }
-    (approvals, receipts)
+#[path = "workflow_board_cli_history.rs"]
+mod history;
+pub(crate) use history::{
+    attach_execution_evidence, build_historical_approvals, fingerprint, valid_timestamp,
+};
+
+pub(crate) fn source_command(raw: &str) -> Option<Vec<String>> {
+    task_controls::split_command(raw)
 }

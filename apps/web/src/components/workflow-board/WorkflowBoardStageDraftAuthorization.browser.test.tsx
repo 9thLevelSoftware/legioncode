@@ -1,0 +1,166 @@
+import {
+  EnvironmentId,
+  PositiveInt,
+  ProjectId,
+  ThreadId,
+  WorkflowBoardApprovalId,
+  WorkflowCardId,
+  type WorkflowBoardStageDraftAuthorization as Grant,
+} from "@legioncode/contracts";
+import { Atom } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+
+import { render } from "../../../test/render";
+import { WorkflowBoardStageDraftAuthorization } from "./WorkflowBoardStageDraftAuthorization";
+
+const state = vi.hoisted(() => ({
+  operator: true,
+  grant: null as Grant | null,
+  read: vi.fn(),
+  authorize: vi.fn(),
+  revoke: vi.fn(),
+}));
+
+vi.mock("../../state/workflowBoard", () => ({
+  workflowBoard: {
+    stageDraftAuthorization: state.read,
+    stageDraftAuthorizationPermissionAtom: () => Atom.make(state.operator),
+    authorizeStageDraft: { permissionAtom: () => Atom.make(state.operator), name: "authorize" },
+    revokeStageDraftAuthorization: {
+      permissionAtom: () => Atom.make(state.operator),
+      name: "revoke",
+    },
+  },
+}));
+vi.mock("../../state/query", () => ({
+  useEnvironmentQuery: (query: unknown) => ({
+    data: query ? state.grant : null,
+    isSuccess: query != null,
+    isPending: false,
+    error: null,
+    refresh: () => undefined,
+  }),
+}));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (command: { name: "authorize" | "revoke" }) => state[command.name],
+}));
+
+function setup(stage: "spec" | "plan" = "spec") {
+  const environmentId = EnvironmentId.make("native-host");
+  const specApprovalId = WorkflowBoardApprovalId.make("accepted-spec-v2");
+  const expectedSpecDigest = "sha256:accepted-spec";
+  const run = {
+    projectId: ProjectId.make("project"),
+    cardId: WorkflowCardId.make("card"),
+    stageRunId: `native-${stage}`,
+    threadId: ThreadId.make(`linked-${stage}`),
+  };
+  const request = { ...run, expectedRevision: PositiveInt.make(4) };
+  const input = stage === "plan" ? { ...request, stage, expectedSpecDigest } : request;
+  const scope = {
+    ...run,
+    ...(stage === "plan"
+      ? { stage: "plan" as const, specApprovalId, specDigest: expectedSpecDigest }
+      : {}),
+    allowedProposalKinds: stage === "plan" ? (["plan"] as const) : (["spec", "challenge"] as const),
+    requiresFreshTurn: true,
+  } as const;
+  state.operator = true;
+  state.grant = {
+    ...scope,
+    status: "unavailable",
+    authorizationId: null,
+    expiresAt: null,
+  };
+  state.read.mockReset().mockReturnValue("scope");
+  state.authorize.mockReset().mockImplementation(() => {
+    state.grant = {
+      ...scope,
+      status: "authorized",
+      authorizationId: "draft-auth",
+      expiresAt: "2026-11-29T05:05:00Z",
+    };
+    return { _tag: "Success", value: state.grant };
+  });
+  state.revoke.mockReset().mockImplementation(() => {
+    state.grant = {
+      ...scope,
+      status: "revoked",
+      authorizationId: "draft-auth",
+      expiresAt: null,
+    };
+    return { _tag: "Success", value: state.grant };
+  });
+  return { environmentId, input, ...(stage === "plan" ? { specApprovalId } : {}) };
+}
+
+it("authorizes and revokes draft proposals only for the inspected Spec stage", async () => {
+  const props = setup();
+  await using screen = await render(<WorkflowBoardStageDraftAuthorization {...props} />);
+  expect(state.read).not.toHaveBeenCalled();
+
+  await screen.getByRole("button", { name: "Inspect draft authorization" }).click();
+  expect(state.read).toHaveBeenCalledWith(props);
+  await screen.getByRole("button", { name: "Authorize draft proposals" }).click();
+  expect(state.authorize).toHaveBeenCalledExactlyOnceWith(props);
+  await expect
+    .element(
+      screen.getByText(
+        "Draft proposals are authorized. Start a fresh turn in the linked Spec thread.",
+      ),
+    )
+    .toBeVisible();
+
+  const authorized = state.grant;
+  if (authorized == null) throw new Error("expected authorized scope");
+  state.grant = { ...authorized, threadId: ThreadId.make("other-spec") };
+  await screen.rerender(<WorkflowBoardStageDraftAuthorization {...props} />);
+  await expect
+    .element(screen.getByRole("button", { name: "Authorize draft proposals" }))
+    .toBeDisabled();
+
+  state.grant = authorized;
+  await screen.rerender(<WorkflowBoardStageDraftAuthorization {...props} />);
+  await screen.getByRole("button", { name: "Revoke draft authorization" }).click();
+  expect(state.revoke).toHaveBeenCalledExactlyOnceWith(props);
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent("Draft authorization revoked.");
+
+  state.operator = false;
+  await screen.rerender(<WorkflowBoardStageDraftAuthorization {...props} />);
+  await expect
+    .element(screen.getByRole("button", { name: "Authorize draft proposals" }))
+    .toBeDisabled();
+});
+
+it("requires the exact accepted Spec epoch before authorizing Plan draft proposals", async () => {
+  const props = setup("plan");
+  const exact = state.grant;
+  if (exact == null) throw new Error("expected Plan draft scope");
+  state.grant = { ...exact, specApprovalId: WorkflowBoardApprovalId.make("accepted-spec-v1") };
+  await using screen = await render(<WorkflowBoardStageDraftAuthorization {...props} />);
+
+  await screen.getByRole("button", { name: "Inspect draft authorization" }).click();
+  const authorize = screen.getByRole("button", { name: "Authorize draft proposals" });
+  await expect.element(authorize).toBeDisabled();
+  state.grant = { ...exact, specDigest: "sha256:changed-spec" };
+  await screen.rerender(<WorkflowBoardStageDraftAuthorization {...props} />);
+  await expect.element(authorize).toBeDisabled();
+  expect(state.authorize).not.toHaveBeenCalled();
+
+  state.grant = exact;
+  await screen.rerender(<WorkflowBoardStageDraftAuthorization {...props} />);
+  await authorize.click();
+  expect(state.authorize).toHaveBeenCalledExactlyOnceWith({
+    environmentId: props.environmentId,
+    input: props.input,
+  });
+  await expect
+    .element(
+      screen.getByText(
+        "Draft proposals are authorized. Start a fresh turn in the linked Plan thread.",
+      ),
+    )
+    .toBeVisible();
+});

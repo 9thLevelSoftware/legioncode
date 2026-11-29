@@ -1,8 +1,13 @@
+import { WorkflowBoardCliHistoricalExecutionEvidence } from "./WorkflowBoardCliHistoricalExecutionEvidence";
+import { WorkflowBoardDecisionDelegations } from "./WorkflowBoardDecisionDelegations";
+import { WorkflowBoardDecisionGraphEditor } from "./WorkflowBoardDecisionGraphEditor";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@legioncode/client-runtime/environment";
 import {
   isWorkflowBoardCardShipped,
   workflowBoardCardStatusLabel,
+  workflowBoardComponentAssuranceSource,
+  workflowBoardChangeDispositionLabel,
   workflowBoardCliImportHistoricalReceiptKindLabel,
   workflowBoardCliImportPolicyStatusLabel,
   workflowBoardDeliveryStatusLabel,
@@ -53,12 +58,24 @@ import {
   type WorkflowBoardCrossColumnTransition,
 } from "./workflowBoard.logic";
 import { WorkflowBoardChallengePanel } from "./WorkflowBoardChallengePanel";
+import { WorkflowBoardCliSourceFiles } from "./WorkflowBoardCliSourceFiles";
+import { WorkflowBoardCliTitleReconciliation } from "./WorkflowBoardCliTitleReconciliation";
+import { WorkflowBoardCliAssistance } from "./WorkflowBoardCliAssistance";
+import { WorkflowBoardCliComponentAssurancePanel } from "./WorkflowBoardCliComponentAssurancePanel";
+import { WorkflowBoardCliComponentAssuranceSetPanel } from "./WorkflowBoardCliComponentAssuranceSetPanel";
+import { WorkflowBoardCliVerificationOutput } from "./WorkflowBoardCliVerificationOutput";
+import { WorkflowBoardReviewRemediation } from "./WorkflowBoardReviewRemediation";
+import { WorkflowBoardCliMappingPanel } from "./WorkflowBoardCliMappingPanel";
+import { WorkflowBoardCliDecisionAdoption } from "./WorkflowBoardCliDecisionAdoption";
 import { WorkflowBoardExecutePanel } from "./WorkflowBoardExecutePanel";
+import { WorkflowBoardAcceptanceMethodSelection } from "./WorkflowBoardAcceptanceMethodSelection";
 import { WorkflowBoardExplorationWizard } from "./WorkflowBoardExplorationWizard";
 import { WorkflowBoardLaunchControls } from "./WorkflowBoardLaunchControls";
 import { WorkflowBoardPlanEditor } from "./WorkflowBoardPlanEditor";
 import { WorkflowBoardShipPanel } from "./WorkflowBoardShipPanel";
 import { WorkflowBoardSpecEditor } from "./WorkflowBoardSpecEditor";
+import { WorkflowBoardStageDraftAuthorization } from "./WorkflowBoardStageDraftAuthorization";
+import { WorkflowBoardUsageHistory } from "./WorkflowBoardUsageHistory";
 import { WorkflowBoardWireframePreview } from "./WorkflowBoardWireframePreview";
 
 type WorkspaceSubTab = "spec" | "plan" | "execute" | "ship" | "history";
@@ -146,6 +163,47 @@ export function WorkflowBoardCardWorkspace(props: {
   readonly workspaceRoot: string;
   readonly card: WorkflowCardDetail;
   readonly requestedStage?: WorkflowBoardStage | undefined;
+  readonly selectedDecisionId?: string | undefined;
+  readonly workflowContextAvailable?: boolean;
+  readonly intakeSourceAssessmentAvailable?: boolean;
+  readonly taskHierarchyAvailable?: boolean;
+  readonly testingIntentAvailable?: boolean;
+  readonly testingOrderEvidenceAvailable?: boolean;
+  readonly preparationAvailable?: boolean;
+  readonly riskProbeAvailable?: boolean;
+  readonly retirementGateAvailable?: boolean;
+  readonly decisionGraphAvailable?: boolean;
+  readonly changedTaskOutputsAvailable?: boolean;
+  readonly criterionApplicabilityAvailable?: boolean;
+  readonly acceptanceMethodCatalogAvailable?: boolean;
+  readonly nativeAdoptionAvailable?: boolean;
+  readonly nativeMethodCompletionAvailable?: boolean;
+  readonly nativeIntegrationMethodsAvailable?: boolean;
+  readonly nativeMixedMethodsAvailable?: boolean;
+  readonly nativeComponentAssuranceAvailable?: boolean;
+  readonly nativeComponentAssuranceSetAvailable?: boolean;
+  readonly nativeVerificationOutputAvailable?: boolean;
+  readonly nativeTitleReconciliationAvailable?: boolean;
+  readonly nativeTitleSourceReviewAvailable?: boolean;
+  readonly nativeCliSourceReturnAvailable?: boolean;
+  readonly nativeCliOriginalSourceRestorationAvailable?: boolean;
+  readonly nativeReviewRemediationAvailable?: boolean;
+  readonly nativeStageDraftAuthorizationAvailable?: boolean;
+  readonly nativePlanDraftAuthorizationAvailable?: boolean;
+  readonly nativeCliDecisionAdoptionAvailable?: boolean;
+  readonly stdoutEqualsSupported?: boolean;
+  readonly checkObservationSupported?: boolean;
+  readonly planOutcomesAvailable?: boolean;
+  readonly explicitOutcomeClearAvailable?: boolean;
+  readonly exclusiveResourcesAvailable?: boolean;
+  readonly immutableCheckCandidatesAvailable?: boolean;
+  readonly preventiveControlsAvailable?: boolean;
+  readonly acceptanceProceduresAvailable?: boolean;
+  readonly changeDispositionAvailable?: boolean;
+  readonly decisionDelegationAvailable?: boolean;
+  readonly decisionFollowupAvailable?: boolean;
+  readonly decisionInvestigationProbeAvailable?: boolean;
+  readonly decisionRevisionAvailable?: boolean;
   readonly inspectShipNonce?: number | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settings: ServerSettings;
@@ -268,7 +326,9 @@ export function WorkflowBoardCardWorkspace(props: {
   }, [props.inspectShipNonce, activeSubTab]);
 
   const cardDiffQuery = useEnvironmentQuery(
-    canReadBoard && (activeSubTab === "execute" || activeSubTab === "ship")
+    canReadBoard &&
+      card.recoveryState?.workspaceGap === undefined &&
+      (activeSubTab === "execute" || activeSubTab === "ship")
       ? workflowBoard.cardDiff({
           environmentId: props.environmentId,
           input: { cardId: card.cardId, includePatches: true },
@@ -277,7 +337,13 @@ export function WorkflowBoardCardWorkspace(props: {
   );
 
   const latestSpecRun = workflowBoardLatestStageRun(card, "spec");
+  const latestSpecProvider = props.providers.find(
+    (provider) => provider.instanceId === latestSpecRun?.modelSelection.instanceId,
+  );
   const latestPlanRun = workflowBoardLatestStageRun(card, "plan");
+  const latestPlanProvider = props.providers.find(
+    (provider) => provider.instanceId === latestPlanRun?.modelSelection.instanceId,
+  );
   const latestExecuteRun = workflowBoardLatestStageRun(card, "execute");
   const latestReviewRun = workflowBoardLatestStageRun(card, "review");
 
@@ -649,6 +715,13 @@ export function WorkflowBoardCardWorkspace(props: {
             </Alert>
           ) : null}
 
+          {card.recoveryState?.workspaceGap !== undefined ? (
+            <Alert variant="warning" role="note">
+              <TriangleAlertIcon />
+              <AlertDescription>{card.recoveryState.workspaceGap}</AlertDescription>
+            </Alert>
+          ) : null}
+
           {invalidation.externalEditNotice ? (
             <Alert variant="warning" role="region" aria-labelledby={externalEditTitleId}>
               <TriangleAlertIcon />
@@ -701,6 +774,13 @@ export function WorkflowBoardCardWorkspace(props: {
                   </div>
                 </div>
 
+                {card.cliImport.sourceInputManifest ? (
+                  <WorkflowBoardCliSourceFiles manifest={card.cliImport.sourceInputManifest} />
+                ) : null}
+                {card.cliImport.assistanceHistory ? (
+                  <WorkflowBoardCliAssistance history={card.cliImport.assistanceHistory} />
+                ) : null}
+
                 {card.cliImport.assurancePolicySummary ? (
                   <p className="text-muted-foreground">{card.cliImport.assurancePolicySummary}</p>
                 ) : null}
@@ -731,6 +811,11 @@ export function WorkflowBoardCardWorkspace(props: {
                           <span className="font-mono text-2xs text-muted-foreground">
                             {receipt.sourcePath}
                           </span>
+                          {receipt.executionEvidence ? (
+                            <WorkflowBoardCliHistoricalExecutionEvidence
+                              evidence={receipt.executionEvidence}
+                            />
+                          ) : null}
                         </li>
                       ))}
                     </ul>
@@ -794,6 +879,75 @@ export function WorkflowBoardCardWorkspace(props: {
             aria-labelledby={`card-workspace-tab-${activeSubTab}`}
             className="flex flex-col gap-5"
           >
+            {(card.plan?.acceptanceMethodCatalog?.length ?? 0) > 0 &&
+            (activeSubTab === "execute" || activeSubTab === "ship") ? (
+              <WorkflowBoardAcceptanceMethodSelection
+                environmentId={props.environmentId}
+                card={card}
+                available={props.acceptanceMethodCatalogAvailable === true}
+              />
+            ) : null}
+            {props.nativeComponentAssuranceAvailable &&
+            (!props.nativeComponentAssuranceSetAvailable ||
+              workflowBoardComponentAssuranceSource(card) !== undefined) &&
+            (activeSubTab === "spec" || activeSubTab === "execute" || activeSubTab === "ship") ? (
+              <WorkflowBoardCliComponentAssurancePanel
+                key={card.cardId}
+                card={card}
+                environmentId={props.environmentId}
+                onActionError={setActionError}
+              />
+            ) : null}
+            {props.nativeComponentAssuranceSetAvailable &&
+            (activeSubTab === "spec" || activeSubTab === "execute" || activeSubTab === "ship") ? (
+              <WorkflowBoardCliComponentAssuranceSetPanel
+                key={`${card.cardId}:${card.cliAdoptionReview?.sourceDigest ?? ""}`}
+                card={card}
+                environmentId={props.environmentId}
+                onActionError={setActionError}
+              />
+            ) : null}
+            {props.nativeVerificationOutputAvailable &&
+            card.cliImport?.owner === "legioncode" &&
+            card.cliAdoptionReview &&
+            (activeSubTab === "execute" ||
+              activeSubTab === "ship" ||
+              activeSubTab === "history") ? (
+              <WorkflowBoardCliVerificationOutput
+                card={card}
+                environmentId={props.environmentId}
+                showRun={
+                  activeSubTab !== "history" &&
+                  card.status === "active" &&
+                  (card.stage === "execute" || card.stage === "ship")
+                }
+              />
+            ) : null}
+            {props.nativeTitleReconciliationAvailable &&
+            card.cliImport?.owner === "legioncode" &&
+            card.cliImport.adoption?.schemaVersion === "legioncode-cli-adoption/v1" &&
+            card.cliImport.adoption.preparationSource.policyVersion === 2 &&
+            (activeSubTab === "spec" || activeSubTab === "history") ? (
+              <WorkflowBoardCliTitleReconciliation
+                key={`${props.environmentId}:${card.projectId}:${card.cardId}:${activeSubTab}`}
+                environmentId={props.environmentId}
+                card={card}
+                historyOnly={activeSubTab === "history"}
+                sourceReviewAvailable={props.nativeTitleSourceReviewAvailable ?? false}
+                sourceReturnAvailable={props.nativeCliSourceReturnAvailable ?? false}
+                originalSourceRestorationAvailable={
+                  props.nativeCliOriginalSourceRestorationAvailable ?? false
+                }
+              />
+            ) : null}
+            {props.nativeReviewRemediationAvailable &&
+            (activeSubTab === "execute" || activeSubTab === "ship") ? (
+              <WorkflowBoardReviewRemediation
+                key={card.cardId}
+                card={card}
+                environmentId={props.environmentId}
+              />
+            ) : null}
             {activeSubTab === "spec" ? (
               <div
                 data-workspace-section="spec"
@@ -802,6 +956,10 @@ export function WorkflowBoardCardWorkspace(props: {
               >
                 <WorkflowBoardSpecEditor
                   environmentId={props.environmentId}
+                  brownfieldAvailable={props.workflowContextAvailable ?? false}
+                  intakeSourceAssessmentAvailable={props.intakeSourceAssessmentAvailable === true}
+                  criterionApplicabilityAvailable={props.criterionApplicabilityAvailable ?? false}
+                  preparationAvailable={props.preparationAvailable === true}
                   card={card}
                   providers={props.providers}
                   settings={props.settings}
@@ -819,6 +977,42 @@ export function WorkflowBoardCardWorkspace(props: {
                   onActionNotice={setActionNotice}
                 />
 
+                {props.nativeStageDraftAuthorizationAvailable &&
+                card.projectId === props.projectId &&
+                latestSpecRun?.projectId === props.projectId &&
+                latestSpecRun.status === "running" &&
+                latestSpecRun.threadId &&
+                latestSpecProvider?.driver === "codex" ? (
+                  <WorkflowBoardStageDraftAuthorization
+                    key={latestSpecRun.id}
+                    environmentId={props.environmentId}
+                    input={{
+                      projectId: props.projectId,
+                      cardId: card.cardId,
+                      stageRunId: latestSpecRun.id,
+                      threadId: latestSpecRun.threadId,
+                      expectedRevision: card.revision,
+                    }}
+                  />
+                ) : null}
+
+                {props.decisionGraphAvailable ? (
+                  <WorkflowBoardDecisionGraphEditor
+                    environmentId={props.environmentId}
+                    card={card}
+                  />
+                ) : null}
+                {props.nativeCliDecisionAdoptionAvailable &&
+                card.cliImport?.adoption?.specObligations?.obligations.some(
+                  ({ kind }) => kind === "decision" || kind === "decision_unknown",
+                ) ? (
+                  <WorkflowBoardCliDecisionAdoption
+                    card={card}
+                    environmentId={props.environmentId}
+                    onActionError={setActionError}
+                  />
+                ) : null}
+
                 <WorkflowBoardLaunchControls
                   environmentId={props.environmentId}
                   projectId={props.projectId}
@@ -835,9 +1029,33 @@ export function WorkflowBoardCardWorkspace(props: {
                   onWorkspaceStrategyChange={setWorkspaceStrategy}
                 />
 
+                {props.decisionDelegationAvailable ? (
+                  latestSpecRun ? (
+                    <WorkflowBoardDecisionDelegations
+                      key={`${card.cardId}:${latestSpecRun.id}`}
+                      environmentId={props.environmentId}
+                      card={card}
+                      stageRunId={latestSpecRun.id}
+                    />
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      <T>Start a Spec run to manage scoped decision delegation.</T>
+                    </p>
+                  )
+                ) : null}
+
                 <WorkflowBoardExplorationWizard
+                  decisionRevisionAvailable={props.decisionRevisionAvailable === true}
+                  decisionInvestigationProbeAvailable={
+                    props.decisionInvestigationProbeAvailable === true
+                  }
+                  followupAuthoringAvailable={props.decisionFollowupAvailable === true}
+                  key={`${card.cardId}:${props.selectedDecisionId ?? ""}`}
                   environmentId={props.environmentId}
                   card={card}
+                  {...(props.selectedDecisionId === undefined
+                    ? {}
+                    : { selectedDecisionId: props.selectedDecisionId })}
                   onActionError={setActionError}
                   onActionNotice={setActionNotice}
                 />
@@ -855,6 +1073,15 @@ export function WorkflowBoardCardWorkspace(props: {
                   onActionError={setActionError}
                   onActionNotice={setActionNotice}
                 />
+
+                {props.nativeAdoptionAvailable && card.cliAdoptionReview ? (
+                  <WorkflowBoardCliMappingPanel
+                    card={card}
+                    environmentId={props.environmentId}
+                    phase="spec"
+                    onActionError={setActionError}
+                  />
+                ) : null}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
                   <span className="text-xs text-muted-foreground">
@@ -890,8 +1117,60 @@ export function WorkflowBoardCardWorkspace(props: {
                 tabIndex={-1}
                 className="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
+                {props.nativePlanDraftAuthorizationAvailable &&
+                card.stage === "plan" &&
+                card.projectId === props.projectId &&
+                latestPlanRun?.projectId === props.projectId &&
+                latestPlanRun.status === "running" &&
+                latestPlanRun.threadId &&
+                latestPlanProvider?.driver === "codex" &&
+                specApprovalState === "approved" &&
+                card.specApproval &&
+                card.spec.specDigest ? (
+                  <div className="mb-3">
+                    <WorkflowBoardStageDraftAuthorization
+                      key={`${latestPlanRun.id}:${card.specApproval.id}`}
+                      environmentId={props.environmentId}
+                      specApprovalId={card.specApproval.id}
+                      input={{
+                        stage: "plan",
+                        projectId: props.projectId,
+                        cardId: card.cardId,
+                        stageRunId: latestPlanRun.id,
+                        threadId: latestPlanRun.threadId,
+                        expectedRevision: PositiveInt.make(card.revision),
+                        expectedSpecDigest: card.spec.specDigest,
+                      }}
+                    />
+                  </div>
+                ) : null}
                 <WorkflowBoardPlanEditor
+                  nativeAdoptionAvailable={props.nativeAdoptionAvailable === true}
+                  nativeMethodCompletionAvailable={props.nativeMethodCompletionAvailable === true}
+                  nativeIntegrationMethodsAvailable={
+                    props.nativeIntegrationMethodsAvailable === true
+                  }
+                  nativeMixedMethodsAvailable={props.nativeMixedMethodsAvailable === true}
+                  acceptanceMethodCatalogAvailable={props.acceptanceMethodCatalogAvailable === true}
                   environmentId={props.environmentId}
+                  requiredTaskOutputsAvailable={props.workflowContextAvailable ?? false}
+                  taskHierarchyAvailable={props.taskHierarchyAvailable === true}
+                  testingIntentAvailable={props.testingIntentAvailable === true}
+                  testingOrderEvidenceAvailable={props.testingOrderEvidenceAvailable === true}
+                  preparationAvailable={props.preparationAvailable === true}
+                  riskProbeAvailable={props.riskProbeAvailable === true}
+                  retirementGateAvailable={props.retirementGateAvailable === true}
+                  changedTaskOutputsAvailable={props.changedTaskOutputsAvailable ?? false}
+                  stdoutEqualsSupported={props.stdoutEqualsSupported === true}
+                  checkObservationSupported={props.checkObservationSupported === true}
+                  planOutcomesAvailable={props.planOutcomesAvailable === true}
+                  explicitOutcomeClearAvailable={props.explicitOutcomeClearAvailable === true}
+                  exclusiveResourcesAvailable={props.exclusiveResourcesAvailable === true}
+                  immutableCheckCandidatesAvailable={
+                    props.immutableCheckCandidatesAvailable === true
+                  }
+                  preventiveControlsAvailable={props.preventiveControlsAvailable === true}
+                  acceptanceProceduresAvailable={props.acceptanceProceduresAvailable ?? false}
                   workspaceRoot={props.workspaceRoot}
                   card={card}
                   providers={props.providers}
@@ -917,6 +1196,8 @@ export function WorkflowBoardCardWorkspace(props: {
               </div>
             ) : activeSubTab === "execute" ? (
               <WorkflowBoardExecutePanel
+                nativeReviewRemediationAvailable={props.nativeReviewRemediationAvailable === true}
+                changeDispositionAvailable={props.changeDispositionAvailable ?? false}
                 environmentId={props.environmentId}
                 projectId={props.projectId}
                 card={card}
@@ -1003,6 +1284,14 @@ export function WorkflowBoardCardWorkspace(props: {
                               {workflowBoardStageLabel(entry.stage, messages)}
                             </Badge>
                             <span className="font-mono text-muted-foreground">{entry.kind}</span>
+                            {entry.changeDisposition ? (
+                              <Badge variant="outline" size="sm">
+                                {workflowBoardChangeDispositionLabel(
+                                  entry.changeDisposition,
+                                  messages,
+                                )}
+                              </Badge>
+                            ) : null}
                           </div>
                           <span className="font-mono text-muted-foreground">{entry.createdAt}</span>
                         </div>
@@ -1011,6 +1300,10 @@ export function WorkflowBoardCardWorkspace(props: {
                     ))}
                   </ol>
                 )}
+                <WorkflowBoardUsageHistory
+                  stageRuns={card.stageRuns}
+                  stageUsage={card.stageUsage}
+                />
               </section>
             )}
           </div>

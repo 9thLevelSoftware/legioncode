@@ -141,6 +141,7 @@ fn seed_default_plan(
 fn default_tasks() -> [TaskContractInput<'static>; 2] {
     [
         TaskContractInput {
+            parent_id: None,
             task_id: "TSK-1",
             title: "Task 1",
             depends_on: &[],
@@ -154,6 +155,7 @@ fn default_tasks() -> [TaskContractInput<'static>; 2] {
             status: None,
         },
         TaskContractInput {
+            parent_id: None,
             task_id: "TSK-2",
             title: "Task 2",
             depends_on: &["TSK-1"],
@@ -172,6 +174,7 @@ fn default_tasks() -> [TaskContractInput<'static>; 2] {
 fn default_ac_mappings() -> [AcMappingInput<'static>; 2] {
     [
         AcMappingInput {
+            acceptance_procedure: None,
             criterion_id: "AC-01",
             method: "automated",
             check_ids: &["chk-1"],
@@ -181,6 +184,7 @@ fn default_ac_mappings() -> [AcMappingInput<'static>; 2] {
             external_source: None,
         },
         AcMappingInput {
+            acceptance_procedure: None,
             criterion_id: "AC-02",
             method: "manual",
             check_ids: &[],

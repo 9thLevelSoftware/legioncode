@@ -39,6 +39,18 @@ fn map_violation(row: &Row<'_>) -> rusqlite::Result<ContractViolationRow> {
 
 fn map_check_receipt(row: &Row<'_>) -> rusqlite::Result<CheckReceiptRow> {
     Ok(CheckReceiptRow {
+        immutable_input: row
+            .get::<_, Option<String>>(21)?
+            .map(|path| {
+                Ok::<_, rusqlite::Error>(
+                    legion_contracts::workflow_board::WorkflowBoardImmutableCheckInputReceipt {
+                        path,
+                        digest: row.get(22)?,
+                        sandbox_digest: row.get(23)?,
+                    },
+                )
+            })
+            .transpose()?,
         id: row.get(0)?,
         card_id: row.get(1)?,
         check_id: row.get(2)?,
@@ -61,6 +73,23 @@ fn map_check_receipt(row: &Row<'_>) -> rusqlite::Result<CheckReceiptRow> {
         invalidated_at: row.get(19)?,
         updated_at: row.get(20)?,
     })
+}
+
+fn load_check_receipts(
+    conn: &Connection,
+    card_id: &str,
+) -> Result<Vec<CheckReceiptRow>, WorkflowBoardRepoError> {
+    query_vec(conn,
+        "SELECT id, card_id, check_id, criterion_id, task_id, card_revision, argv_json,
+                snapshot_digest, commit_sha, spec_digest, plan_digest, status, exit_code,
+                log_ref, stdout_excerpt, stderr_excerpt, duration_ms, stale_reason,
+                executed_at, invalidated_at, updated_at,
+                (SELECT candidate_path FROM workflow_board_immutable_check_inputs i WHERE i.receipt_id=workflow_board_check_receipts.id),
+                (SELECT candidate_digest FROM workflow_board_immutable_check_inputs i WHERE i.receipt_id=workflow_board_check_receipts.id),
+                (SELECT sandbox_digest FROM workflow_board_immutable_check_inputs i WHERE i.receipt_id=workflow_board_check_receipts.id)
+         FROM workflow_board_check_receipts WHERE card_id = ?1
+         ORDER BY COALESCE(executed_at, updated_at) DESC, id DESC",
+        card_id, "load_check_receipts", map_check_receipt)
 }
 
 fn map_review_run(row: &Row<'_>) -> rusqlite::Result<ReviewRunRow> {
@@ -211,19 +240,7 @@ pub(crate) fn load_card_execution_detail_inner(
         "load_contract_violations",
         map_violation,
     )?;
-    let check_receipts = query_vec(
-        conn,
-        "SELECT id, card_id, check_id, criterion_id, task_id, card_revision, argv_json,
-                snapshot_digest, commit_sha, spec_digest, plan_digest, status, exit_code,
-                log_ref, stdout_excerpt, stderr_excerpt, duration_ms, stale_reason,
-                executed_at, invalidated_at, updated_at
-         FROM workflow_board_check_receipts
-         WHERE card_id = ?1
-         ORDER BY COALESCE(executed_at, updated_at) DESC, id DESC",
-        card_id,
-        "load_check_receipts",
-        map_check_receipt,
-    )?;
+    let check_receipts = load_check_receipts(conn, card_id)?;
     let review_runs = query_vec(
         conn,
         "SELECT id, card_id, stage_run_id, thread_id, card_revision, snapshot_digest, status,
@@ -296,7 +313,7 @@ pub(crate) fn load_card_execution_detail_inner(
         ship_blockers: Vec::new(),
         cli_import: get_cli_import_by_card(conn, card_id)?,
     };
-    detail.ship_blockers = compute_ship_blockers_from_detail(&detail);
+    detail.ship_blockers = compute_ship_blockers_from_detail(conn, &detail)?;
     Ok(detail)
 }
 

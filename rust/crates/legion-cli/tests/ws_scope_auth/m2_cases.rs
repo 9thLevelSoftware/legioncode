@@ -22,6 +22,10 @@ async fn ws_enforces_m2_client_only_and_scope_guards() -> TestResult {
         for method in [
             "workflowBoard.approvePlan",
             "workflowBoard.returnForRevision",
+            "workflowBoard.qualifyReviewFinding",
+            "workflowBoard.authorizeStageDraft",
+            "workflowBoard.getStageDraftAuthorization",
+            "workflowBoard.revokeStageDraftAuthorization",
         ] {
             let RpcExit::Failure { cause } = call_unary(
                 &mut ws,
@@ -37,6 +41,19 @@ async fn ws_enforces_m2_client_only_and_scope_guards() -> TestResult {
                 panic!("expected Fail cause, got {cause:?}");
             };
             assert_eq!(error["_tag"], "EnvironmentAuthorizationError");
+        }
+        for answer in [
+            json!({ "decisionId": "D-1", "action": "edit", "choice": "recommend", "answer": "Choice" }),
+            json!({ "decisionId": "D-1", "choice": "edit", "note": "Choice" }),
+        ] {
+            let exit = call_unary(
+                &mut ws,
+                "m2-edit-agent",
+                "workflowBoard.exploreStep",
+                json!({ "cardId": "card-missing", "expectedRevision": 1, "answers": [answer] }),
+            )
+            .await?;
+            assert_auth_denied(exit, "orchestration:operate", "client:interactive");
         }
     }
 
@@ -56,34 +73,16 @@ async fn ws_enforces_m2_client_only_and_scope_guards() -> TestResult {
         assert_auth_denied(exit, "orchestration:operate", "orchestration:operate");
     }
 
-    let mut ws_op = connect_ws(&server, &thread_op).await?;
-    for (method, payload) in [
-        (
-            "workflowBoard.exploreStep",
-            json!({ "cardId": "card-missing", "expectedRevision": 1, "action": "step" }),
-        ),
-        (
-            "workflowBoard.challengeStep",
-            json!({ "cardId": "card-missing", "expectedRevision": 1, "action": "start" }),
-        ),
-        (
-            "workflowBoard.updatePlan",
-            json!({ "cardId": "card-missing", "expectedRevision": 1 }),
-        ),
-    ] {
-        let RpcExit::Failure { cause } = call_unary(&mut ws_op, "m2-op", method, payload).await?
-        else {
-            panic!("expected card_not_found for {method}");
-        };
-        let Some(RpcCauseReason::Fail { error }) = cause.first() else {
-            panic!("expected Fail cause, got {cause:?}");
-        };
-        assert_eq!(error["_tag"], "WorkflowBoardRequestError");
-        assert_eq!(error["code"], "card_not_found");
-    }
+    assert_agent_operate_reaches_domain(&server, &thread_op).await?;
 
     let mut ws_client = connect_ws(&server, &client_tok).await?;
     for (method, payload) in [
+        (
+            "workflowBoard.exploreStep",
+            json!({ "cardId": "card-missing", "expectedRevision": 1,
+                "answers": [{ "decisionId": "D-1", "choice": "edit", "note": "Choice" }]
+            }),
+        ),
         (
             "workflowBoard.approvePlan",
             json!({ "cardId": "card-missing", "expectedRevision": 1 }),
@@ -106,5 +105,44 @@ async fn ws_enforces_m2_client_only_and_scope_guards() -> TestResult {
     }
 
     server.shutdown().await?;
+    Ok(())
+}
+
+async fn assert_agent_operate_reaches_domain(
+    server: &legion_cli::serve::RunningServer,
+    thread_op: &str,
+) -> TestResult {
+    let mut ws_op = connect_ws(server, thread_op).await?;
+    for (method, payload) in [
+        (
+            "workflowBoard.exploreStep",
+            json!({ "cardId": "card-missing", "expectedRevision": 1, "action": "step" }),
+        ),
+        (
+            "workflowBoard.exploreStep",
+            json!({ "cardId": "card-missing", "expectedRevision": 1,
+                "answers": [{ "decisionId": "D-1", "action": "recommend", "choice": "edit", "note": "Suggestion" }]
+            }),
+        ),
+        (
+            "workflowBoard.challengeStep",
+            json!({ "cardId": "card-missing", "expectedRevision": 1, "action": "start" }),
+        ),
+        (
+            "workflowBoard.updatePlan",
+            json!({ "cardId": "card-missing", "expectedRevision": 1 }),
+        ),
+    ] {
+        let RpcExit::Failure { cause } = call_unary(&mut ws_op, "m2-op", method, payload).await?
+        else {
+            panic!("expected card_not_found for {method}");
+        };
+        let Some(RpcCauseReason::Fail { error }) = cause.first() else {
+            panic!("expected Fail cause, got {cause:?}");
+        };
+        assert_eq!(error["_tag"], "WorkflowBoardRequestError");
+        assert_eq!(error["code"], "card_not_found");
+    }
+
     Ok(())
 }

@@ -70,6 +70,7 @@ fn amendment_stales_contract_violations_and_clears_pause_metadata() -> TestResul
     let amended = propose_amendment(
         conn,
         &ProposeAmendmentInput {
+            change_disposition: None,
             card_id: "card-amend",
             revision_id: "r-am-prop",
             amendment_id: "am-viol-1",
@@ -101,6 +102,7 @@ fn replan_and_claim_new_task(
     // Probe 7.2: update_plan + approve_plan allows claiming new task TSK-NEW
     let cmd = vec!["cargo".to_owned(), "test".to_owned()];
     let new_tasks = [TaskContractInput {
+        parent_id: None,
         task_id: "TSK-NEW",
         title: "Amended Task",
         depends_on: &[],
@@ -121,6 +123,7 @@ fn replan_and_claim_new_task(
     }];
     let new_acs = [
         AcMappingInput {
+            acceptance_procedure: None,
             criterion_id: "AC-01",
             method: "automated",
             check_ids: &["chk-1"],
@@ -130,6 +133,7 @@ fn replan_and_claim_new_task(
             external_source: None,
         },
         AcMappingInput {
+            acceptance_procedure: None,
             criterion_id: "AC-02",
             method: "manual",
             check_ids: &[],
@@ -222,6 +226,7 @@ fn propose_amendment_rejects_interrupted_external_actions_probe_812() -> TestRes
         propose_amendment(
             conn,
             &ProposeAmendmentInput {
+                change_disposition: None,
                 card_id: "card-amend-812",
                 revision_id: "r-am-812",
                 amendment_id: "am-812",

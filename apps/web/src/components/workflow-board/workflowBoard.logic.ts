@@ -75,13 +75,24 @@ export {
   type WorkflowBoardFixNavigation,
 };
 
-export type WorkflowBoardTab = "overview" | WorkflowBoardStage;
+export type WorkflowBoardTab =
+  | "overview"
+  | "product"
+  | "design"
+  | "decisions"
+  | "release"
+  | WorkflowBoardStage;
 
 export interface WorkflowBoardSearch {
   readonly env?: string;
   readonly projectId?: ProjectId;
   readonly card?: string;
   readonly stage?: WorkflowBoardStage;
+  readonly product?: boolean;
+  readonly design?: boolean;
+  readonly release?: boolean;
+  readonly decisions?: boolean;
+  readonly decision?: string;
 }
 
 const VALID_STAGES = new Set<WorkflowBoardStage>(["spec", "plan", "execute", "ship"]);
@@ -102,6 +113,13 @@ export function parseWorkflowBoardSearch(raw: Record<string, unknown>): Workflow
       ? { card: raw.card.trim().slice(0, 200) }
       : {}),
     ...(isWorkflowBoardStage(raw.stage) ? { stage: raw.stage } : {}),
+    ...(raw.product === true || raw.product === "true" ? { product: true } : {}),
+    ...(raw.design === true || raw.design === "true" ? { design: true } : {}),
+    ...(raw.release === true || raw.release === "true" ? { release: true } : {}),
+    ...(raw.decisions === true || raw.decisions === "true" ? { decisions: true } : {}),
+    ...(typeof raw.decision === "string" && raw.decision.trim() !== ""
+      ? { decision: raw.decision.trim().slice(0, 200) }
+      : {}),
   };
 }
 
@@ -536,9 +554,13 @@ export function parseSpecListLines(text: string): ReadonlyArray<string> {
 
 export function parseAcceptanceCriteriaLines(
   text: string,
+  existingIds: ReadonlyArray<string> = [],
 ): ReadonlyArray<{ readonly id: string; readonly text: string }> {
   const lines = parseSpecListLines(text);
+  const idsByLength = existingIds.toSorted((a, b) => b.length - a.length);
   return lines.map((line, index) => {
+    const existingId = idsByLength.find((id) => line.startsWith(`${id}: `));
+    if (existingId) return { id: existingId, text: line.slice(existingId.length + 2).trim() };
     const match = /^(AC-[A-Za-z0-9_-]+)\s*:\s*(.+)$/.exec(line);
     if (match?.[1] && match[2]) {
       return { id: match[1], text: match[2].trim() };

@@ -146,6 +146,11 @@ function makeGroup(): SidebarProjectSnapshot {
 
 describe("workflowBoard.logic", () => {
   it("parses route search params safely", () => {
+    expect(parseWorkflowBoardSearch({ design: "true" })).toEqual({ design: true });
+    expect(parseWorkflowBoardSearch({ decisions: "true", decision: " DEC-42 " })).toEqual({
+      decisions: true,
+      decision: "DEC-42",
+    });
     expect(
       parseWorkflowBoardSearch({
         env: " local ",
@@ -372,6 +377,12 @@ describe("workflowBoard.logic", () => {
       { id: "AC-2", text: "Second item" },
     ]);
     expect(formatAcceptanceCriteriaLines(criteria)).toBe("AC-10: First\nAC-2: Second item");
+    expect(
+      parseAcceptanceCriteriaLines("local: support: Keep the existing criterion.", [
+        "local",
+        "local: support",
+      ]),
+    ).toEqual([{ id: "local: support", text: "Keep the existing criterion." }]);
   });
 
   it("validates M2 intake paths, exploration/challenge readiness, Plan gates, and cross-column transitions", () => {
@@ -802,9 +813,15 @@ describe("workflowBoard.logic", () => {
       }),
     ).toEqual({ ok: false, reason: "unsafe_non_git_path" });
 
+    const sequentialAmendment = buildAmendedTaskContractsWithUnexpectedFiles({
+      tasks,
+      sourceTaskId: "TSK-01",
+      unexpectedFiles: ["src/two.ts"],
+    });
+    expect(sequentialAmendment).toMatchObject({ ok: true });
     expect(
       buildAmendedTaskContractsWithUnexpectedFiles({
-        tasks,
+        tasks: [{ ...tasks[0]!, blocks: [] }, { ...tasks[1]!, dependsOn: [] }, tasks[2]!],
         sourceTaskId: "TSK-01",
         unexpectedFiles: ["src/two.ts"],
       }),

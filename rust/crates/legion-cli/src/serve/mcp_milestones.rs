@@ -28,10 +28,12 @@ const PROTOCOL_2025: &str = "2025-06-18";
 /// Authenticated caller context on `/mcp`.
 #[derive(Debug, Clone)]
 pub(super) struct McpCallerContext {
+    pub(super) draft_authority: Option<legion_server_runtime::NativeStageDraftAuthority>,
     pub(super) session_id: Option<String>,
     pub(super) subject: Option<String>,
     pub(super) thread_id: Option<String>,
     pub(super) has_thread_scope: bool,
+    pub(super) managed_stage_run_id: Option<String>,
 }
 
 impl McpCallerContext {
@@ -48,6 +50,33 @@ pub(super) fn authorize_caller(state: &AppState, headers: &HeaderMap) -> Option<
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    let bearer = bearer_token(headers);
+    if let Some(token) =
+        bearer.filter(|token| legion_server_runtime::NativeStageDraftMcp::is_draft_bearer(token))
+    {
+        return super::mcp_stage_draft::authenticate(state, token, thread_id.as_deref());
+    }
+    if let Some(bearer) =
+        bearer.filter(|token| legion_server_runtime::ManagedSpecMcp::is_managed_bearer(token))
+    {
+        let broker = state.managed_spec_mcp.as_ref()?;
+        let conn = state.orchestrator.sink().db().lock().ok()?;
+        let identity = broker.authenticate(&conn, bearer).ok().flatten()?;
+        if thread_id
+            .as_deref()
+            .is_some_and(|requested| requested != identity.thread_id)
+        {
+            return None;
+        }
+        return Some(McpCallerContext {
+            session_id: Some(identity.session_id),
+            subject: Some(identity.subject),
+            thread_id: Some(identity.thread_id),
+            has_thread_scope: true,
+            managed_stage_run_id: Some(identity.stage_run_id),
+            draft_authority: None,
+        });
+    }
 
     if !state.runtime_http.require_auth {
         return Some(McpCallerContext {
@@ -55,18 +84,12 @@ pub(super) fn authorize_caller(state: &AppState, headers: &HeaderMap) -> Option<
             subject: None,
             has_thread_scope: thread_id.is_some(),
             thread_id,
+            managed_stage_run_id: None,
+            draft_authority: None,
         });
     }
 
-    let token = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|raw| {
-            let mut parts = raw.splitn(2, char::is_whitespace);
-            let scheme = parts.next()?.trim();
-            let rest = parts.next()?.trim();
-            (scheme.eq_ignore_ascii_case("Bearer") && !rest.is_empty()).then_some(rest)
-        })?;
+    let token = bearer?;
 
     if let Some(ref dev_tok) = state.runtime_http.dev_auth_token
         && dev_tok == token
@@ -76,6 +99,8 @@ pub(super) fn authorize_caller(state: &AppState, headers: &HeaderMap) -> Option<
             subject: None,
             has_thread_scope: thread_id.is_some(),
             thread_id,
+            managed_stage_run_id: None,
+            draft_authority: None,
         });
     }
 
@@ -111,7 +136,19 @@ pub(super) fn authorize_caller(state: &AppState, headers: &HeaderMap) -> Option<
         subject: Some(session.subject),
         thread_id: effective_thread_id,
         has_thread_scope,
+        managed_stage_run_id: None,
+        draft_authority: None,
     })
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?;
+    let (scheme, rest) = raw.split_once(char::is_whitespace)?;
+    let rest = rest.trim();
+    (scheme.trim().eq_ignore_ascii_case("Bearer") && !rest.is_empty()).then_some(rest)
 }
 
 pub(super) fn handle_server_discover(id: &Value) -> Response {

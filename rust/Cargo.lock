@@ -2127,6 +2127,7 @@ dependencies = [
 name = "legion-process-ffi"
 version = "0.1.11"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2237,6 +2238,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tempfile",
  "thiserror 2.0.21",

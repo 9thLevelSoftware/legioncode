@@ -283,22 +283,26 @@ export interface TaskContractLike {
   readonly filesForbidden?: ReadonlyArray<string> | undefined;
 }
 
-export function areDisjointTaskFiles(tasks: ReadonlyArray<TaskContractLike>): boolean {
-  const claimedAllowed = new Set<string>();
-  for (const task of tasks) {
-    const forbidden = new Set((task.filesForbidden ?? []).map((p) => p.trim()));
-    for (const allowed of task.filesAllowed) {
-      const normalized = allowed.trim();
-      if (forbidden.has(normalized) || claimedAllowed.has(normalized)) {
-        return false;
-      }
-      claimedAllowed.add(normalized);
+export function hasAcyclicTaskHierarchy(
+  tasks: readonly { readonly taskId: string; readonly parentId?: string | null | undefined }[],
+): boolean {
+  const parents = new Map(tasks.map(({ taskId, parentId }) => [taskId, parentId]));
+  const resolved = new Set<string>();
+  for (const [taskId, parentId] of parents) {
+    if (parentId == null || resolved.has(taskId)) continue;
+    const path = new Set([taskId]);
+    let parent: string | null | undefined = parentId;
+    while (parent != null && !resolved.has(parent)) {
+      if (!parents.has(parent) || path.has(parent)) return false;
+      path.add(parent);
+      parent = parents.get(parent);
     }
+    for (const id of path) resolved.add(id);
   }
   return true;
 }
 
-export function isAcyclicTaskDag(tasks: ReadonlyArray<TaskContractLike>): boolean {
+export function hasOrderedTaskFileClaims(tasks: ReadonlyArray<TaskContractLike>): boolean {
   const ids = new Set<string>();
   for (const task of tasks) {
     const id = task.taskId.trim();
@@ -364,7 +368,52 @@ export function isAcyclicTaskDag(tasks: ReadonlyArray<TaskContractLike>): boolea
     }
   }
 
-  return visited === ids.size;
+  if (visited !== ids.size) {
+    return false;
+  }
+
+  const claimants = new Map<string, string[]>();
+  for (const task of tasks) {
+    const id = task.taskId.trim();
+    const forbidden = new Set((task.filesForbidden ?? []).map((path) => path.trim()));
+    for (const rawPath of task.filesAllowed) {
+      const path = rawPath.trim();
+      const previous = claimants.get(path) ?? [];
+      if (
+        forbidden.has(path) ||
+        previous.some(
+          (other) => !reachesTask(dependents, id, other) && !reachesTask(dependents, other, id),
+        )
+      ) {
+        return false;
+      }
+      previous.push(id);
+      claimants.set(path, previous);
+    }
+  }
+  return true;
+}
+
+function reachesTask(
+  dependents: ReadonlyMap<string, ReadonlySet<string>>,
+  source: string,
+  target: string,
+): boolean {
+  const pending = [source];
+  const visited = new Set([source]);
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    for (const next of dependents.get(current) ?? []) {
+      if (next === target) {
+        return true;
+      }
+      if (!visited.has(next)) {
+        visited.add(next);
+        pending.push(next);
+      }
+    }
+  }
+  return false;
 }
 
 export interface AcMappingLike {

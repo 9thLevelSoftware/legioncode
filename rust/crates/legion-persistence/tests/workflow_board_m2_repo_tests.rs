@@ -47,6 +47,7 @@ fn plan_rejects_unapproved_spec_and_shell_wrapper_commands() -> TestResult {
                 lenses: Some(SIX_LENSES),
                 alternatives: Some(TWO_ALTS),
                 ac_mappings: Some(&[AcMappingInput {
+                    acceptance_procedure: None,
                     criterion_id: "AC-01",
                     method: "automated",
                     check_ids: &[],

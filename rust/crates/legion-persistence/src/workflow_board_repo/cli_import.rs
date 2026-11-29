@@ -146,17 +146,10 @@ fn apply_existing_cli_import(
     now: &str,
 ) -> Result<ApplyCliImportOutcome, WorkflowBoardRepoError> {
     let card = load_card_row(conn, &existing.card_id)?;
-    if card.revision > existing.last_imported_revision {
-        conn.execute(
-            "UPDATE workflow_board_cli_imports SET last_synced_at = ?2 WHERE card_id = ?1",
-            params![existing.card_id, now],
-        )
-        .map_err(|source| WorkflowBoardRepoError::Sqlite {
-            operation: "touch_cli_import_synced_at",
-            source,
-        })?;
-        let cli_import =
-            select_cli_import_by_card(conn, &existing.card_id)?.unwrap_or_else(|| existing.clone());
+    if card.revision > existing.last_imported_revision
+        || super::cli_adoption::has_adoption(existing)?
+    {
+        let cli_import = existing.clone();
         let card_detail = load_card_detail_inner(conn, &existing.card_id)?;
         return Ok(ApplyCliImportOutcome {
             card_id: card.card_id,

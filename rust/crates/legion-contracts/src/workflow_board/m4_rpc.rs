@@ -9,13 +9,15 @@ use crate::policy::RuntimeMode;
 use super::m2_models::WorkflowBoardTaskContract;
 use super::m4_models::{
     WorkflowBoardCliImportHistoricalReceipt, WorkflowBoardCliImportLockEntry,
-    WorkflowBoardCliImportMissingLogNote, WorkflowBoardCliImportTaskPreview,
-    WorkflowBoardCliImportUnsupportedPolicy,
+    WorkflowBoardCliImportMissingLogNote, WorkflowBoardCliImportSpecManifestEntry,
+    WorkflowBoardCliImportTaskPreview, WorkflowBoardCliImportUnsupportedPolicy,
+    WorkflowBoardCliSourceInputManifest,
 };
 use super::validators::{
     deserialize_artifact_key, deserialize_positive_revision, deserialize_present_input_path,
-    deserialize_present_some, deserialize_present_trimmed_non_empty_vec,
-    deserialize_trimmed_non_empty, deserialize_trimmed_non_empty_vec,
+    deserialize_present_some, deserialize_present_trimmed_non_empty,
+    deserialize_present_trimmed_non_empty_vec, deserialize_trimmed_non_empty,
+    deserialize_trimmed_non_empty_vec,
 };
 use super::{WorkflowBoardCardStatus, WorkflowBoardStage, WorkflowCardDetail};
 
@@ -32,17 +34,69 @@ pub struct WorkflowBoardPreviewCliImportInput {
         deserialize_with = "deserialize_present_input_path"
     )]
     pub cli_dir: Option<String>,
+    /// Explicit specification identity when `.legion-cli` contains multiple specifications.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_trimmed_non_empty"
+    )]
+    pub spec_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliImportReconciliation {
+    pub card_id: WorkflowCardId,
+    pub imported_source_digest: String,
+    pub current_source_digest: String,
+    pub last_imported_revision: u64,
+    pub card_revision: u64,
+    pub native_owned: bool,
+    pub source_changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_file_comparison: Option<WorkflowBoardCliSourceFileComparison>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliSourceFileComparison {
+    pub complete: bool,
+    pub omitted_change_count: usize,
+    pub changes: Vec<WorkflowBoardCliSourceFileChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliSourceFileChange {
+    #[serde(deserialize_with = "deserialize_artifact_key")]
+    pub path: String,
+    pub imported_digest: Option<String>,
+    pub current_digest: Option<String>,
 }
 
 /// Output for `workflowBoard.previewCliImport`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardPreviewCliImportResult {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub assistance_history: Option<super::WorkflowBoardCliAssistanceHistory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adoption_compatibility: Option<super::WorkflowBoardCliAdoptionCompatibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconciliation: Option<WorkflowBoardCliImportReconciliation>,
     /// Target project identifier.
     pub project_id: ProjectId,
     /// Relative `.legion-cli` source directory scanned.
     #[serde(deserialize_with = "deserialize_artifact_key")]
     pub source_path: String,
+    /// Digest binding all source records included in this preview.
+    #[serde(default, deserialize_with = "deserialize_trimmed_non_empty")]
+    pub source_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_input_manifest: Option<WorkflowBoardCliSourceInputManifest>,
+    /// Discovered specification identities and preparation source digests.
+    #[serde(default)]
+    pub spec_manifest: Vec<WorkflowBoardCliImportSpecManifestEntry>,
     /// Preserved CLI `specId`.
     #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
     pub spec_id: String,
@@ -61,7 +115,7 @@ pub struct WorkflowBoardPreviewCliImportResult {
     pub active_locks: Vec<WorkflowBoardCliImportLockEntry>,
     /// Stale dead-PID locks observed during scan.
     pub stale_locks: Vec<WorkflowBoardCliImportLockEntry>,
-    /// `true` when `applyCliImport` can proceed without active lock conflicts.
+    /// Whether this source is eligible for import or refresh.
     pub can_apply: bool,
     /// Explicit refusal reason when `canApply == false`.
     pub refusal_reason: Option<String>,
@@ -99,6 +153,20 @@ pub struct WorkflowBoardApplyCliImportInput {
         deserialize_with = "deserialize_present_input_path"
     )]
     pub cli_dir: Option<String>,
+    /// Explicit specification identity when `.legion-cli` contains multiple specifications.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_trimmed_non_empty"
+    )]
+    pub spec_id: Option<String>,
+    /// Source digest returned by preview; required for multi-spec and policy-2 imports.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_trimmed_non_empty"
+    )]
+    pub expected_source_digest: Option<String>,
     /// Optional upfront acknowledgement of unsupported adopted policies.
     #[serde(
         default,

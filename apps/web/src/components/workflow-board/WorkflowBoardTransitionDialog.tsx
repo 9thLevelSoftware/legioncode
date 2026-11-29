@@ -181,7 +181,7 @@ export function WorkflowBoardTransitionDialog(props: {
       if (result._tag === "Failure") {
         setErrorMessage(
           workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not approve delivery."),
+            gt("Could not accept change."),
         );
         return;
       }
@@ -228,7 +228,7 @@ export function WorkflowBoardTransitionDialog(props: {
             ) : transition.kind === "approve_plan" ? (
               <T>Approve plan and move to Execute</T>
             ) : transition.kind === "approve_delivery" ? (
-              <T>Approve delivery and mark shipped</T>
+              <T>Accept change?</T>
             ) : (
               <T>Return card for revision</T>
             )}
@@ -246,8 +246,7 @@ export function WorkflowBoardTransitionDialog(props: {
               </T>
             ) : transition.kind === "approve_delivery" ? (
               <T>
-                Approve delivery for <Var>{card.title}</Var> and create a durable delivery receipt
-                without auto-committing changes.
+                Record acceptance for the source snapshot of <Var>{card.title}</Var>.
               </T>
             ) : (
               <T>
@@ -277,7 +276,7 @@ export function WorkflowBoardTransitionDialog(props: {
                           props.onInspectShip?.(targetCardId);
                         }}
                       >
-                        <T>Inspect Ship blockers</T>
+                        <T>Inspect acceptance blockers</T>
                       </Button>
                     </div>
                   ) : null}
@@ -311,12 +310,12 @@ export function WorkflowBoardTransitionDialog(props: {
                 htmlFor="workflow-delivery-note"
                 className="text-xs font-medium text-foreground"
               >
-                <T>Delivery note (optional)</T>
+                <T>Acceptance note</T>
               </label>
               <Textarea
                 id="workflow-delivery-note"
                 rows={2}
-                placeholder={gt("Optional delivery note...")}
+                placeholder={gt("Optional acceptance note...")}
                 value={deliveryNote}
                 onChange={(event) => setDeliveryNote(event.target.value)}
                 disabled={submitting}
@@ -391,7 +390,7 @@ export function WorkflowBoardTransitionDialog(props: {
             ) : transition.kind === "approve_plan" ? (
               <T>Confirm plan approval</T>
             ) : transition.kind === "approve_delivery" ? (
-              <T>Confirm delivery approval</T>
+              <T>Accept change</T>
             ) : (
               <T>Confirm return for revision</T>
             )}

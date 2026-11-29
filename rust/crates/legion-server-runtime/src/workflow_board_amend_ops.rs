@@ -49,8 +49,15 @@ pub(crate) async fn propose_amendment_impl(
         .target_stage
         .unwrap_or(WorkflowBoardAmendmentTargetStage::Plan);
     let target_str = enum_as_str(&target_stage).unwrap_or_else(|| "plan".to_owned());
+    let change_disposition = input.change_disposition.as_ref().and_then(enum_as_str);
 
     let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
+    legion_persistence::workflow_board_repo::cli_source_return::require_explicit_route(
+        &conn,
+        card_id,
+        &target_str,
+    )
+    .map_err(map_repo_err)?;
     let invalidated = reconcile_card_external_edits(&conn, card_id, &now_iso)?;
     let current = get_card_execution_detail(&conn, card_id).map_err(map_repo_err)?;
     if invalidated {
@@ -84,6 +91,7 @@ pub(crate) async fn propose_amendment_impl(
     let mut updated = propose_amendment(
         &conn,
         &ProposeAmendmentInput {
+            change_disposition: change_disposition.as_deref(),
             card_id,
             revision_id: &rev_id,
             amendment_id: &amend_id,
@@ -146,6 +154,11 @@ fn apply_amended_plan_items(
 ) -> Result<(), WorkflowBoardRequestError> {
     let expected_rev_u64 = u64::try_from(expected_revision.max(1)).unwrap_or(1);
     let plan_input = WorkflowBoardUpdatePlanInput {
+        required_preventive_controls: None,
+        exclusive_resources: None,
+        immutable_check_candidates: None,
+        preparation_artifacts: None,
+        acceptance_method_catalog: None,
         card_id: WorkflowCardId::new(card_id).map_err(|e| internal(e.to_string()))?,
         expected_revision: expected_rev_u64,
         lenses: None,
@@ -178,8 +191,9 @@ fn apply_amended_plan_items(
         &plan_digest,
         &design_digest,
         now_iso,
+        None,
     )?;
     let updated = clear_deliverable_stale_if_clean_and_reload(conn, card_id, updated, now_iso)?;
-    cleanup_obsolete_task_files(card_dir, &updated.tasks);
+    cleanup_obsolete_task_files(conn, card_dir, &updated);
     Ok(())
 }

@@ -89,6 +89,7 @@ fn seed_execute_plan(conn: &Connection, card_id: &str) -> Result<i64, Box<dyn st
     let allowed = ["src/allowed.txt"];
     let forbidden = ["secrets/key.txt"];
     let tasks = [TaskContractInput {
+        parent_id: None,
         task_id: "TSK-1",
         title: "Allowed edit",
         depends_on: &[],
@@ -109,6 +110,7 @@ fn seed_execute_plan(conn: &Connection, card_id: &str) -> Result<i64, Box<dyn st
     }];
     let check_ids = ["chk-ok"];
     let acs = [AcMappingInput {
+        acceptance_procedure: None,
         criterion_id: "AC-01",
         method: "automated",
         check_ids: &check_ids,

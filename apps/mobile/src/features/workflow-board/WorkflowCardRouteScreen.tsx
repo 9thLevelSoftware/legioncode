@@ -1,5 +1,16 @@
+import { WorkflowCardVerificationOutput } from "./WorkflowCardVerificationOutput";
+import { WorkflowCardCliTitleReconciliation } from "./WorkflowCardCliTitleReconciliation";
+import { WorkflowCardComponentAssuranceSet } from "./WorkflowCardComponentAssuranceSet";
+import { WorkflowCardStageDraftAuthorization } from "./WorkflowCardStageDraftAuthorization";
+import { WorkflowCardReviewRemediation } from "./WorkflowCardReviewRemediation";
 import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@legioncode/client-runtime/state/runtime";
+import {
+  isAcceptanceMethodCatalogSupported,
+  supportsHumanAcceptanceObservation,
+  workflowBoardComponentAssuranceSource,
+  workflowBoardComponentAssuranceSources,
+} from "@legioncode/client-runtime/workflow-board";
 import {
   EnvironmentId,
   PositiveInt,
@@ -20,6 +31,7 @@ import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { WorkflowDecisionGraphInspect } from "./WorkflowDecisionGraphInspect";
 
 import { StatusPill } from "../../components/StatusPill";
 import { AppBar } from "../../components/ui/AppBar";
@@ -35,10 +47,15 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { startOpeningEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { workflowBoard } from "../../state/workflowBoard";
 import { openSettings } from "../settings/settings-navigation";
+import { WorkflowCardAcceptanceMethodSelection } from "./WorkflowCardAcceptanceMethodSelection";
+import { WorkflowCardCliMapping } from "./WorkflowCardCliMapping";
+import { WorkflowCardComponentAssurance } from "./WorkflowCardComponentAssurance";
+import { WorkflowCardCliComparisonChoices } from "./WorkflowCardCliComparisonChoices";
 import {
   ExecuteInspectSection,
   HistoryInspectSection,
@@ -89,12 +106,27 @@ function WorkflowCardBody(props: {
   readonly card: WorkflowCardDetail;
   readonly requestedStage?: string | undefined;
   readonly hasPairedEnvironment: boolean;
+  readonly changeDispositionAvailable: boolean;
+  readonly acceptanceMethodCatalogAvailable: boolean;
+  readonly decisionGraphAvailable: boolean;
+  readonly nativeAdoptionAvailable: boolean;
+  readonly nativeComparisonChoicesAvailable: boolean;
+  readonly nativeComponentAssuranceAvailable: boolean;
+  readonly componentAssuranceSetAvailable: boolean;
+  readonly verificationOutputAvailable?: boolean;
+  readonly cliTitleReconciliationAvailable?: boolean;
+  readonly cliTitleSourceReviewAvailable?: boolean;
+  readonly cliSourceReturnAvailable?: boolean;
+  readonly reviewRemediationAvailable: boolean;
+  readonly stageDraftAuthorizationAvailable: boolean;
+  readonly planDraftAuthorizationAvailable?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const navigation = useNavigation();
   const { card } = props;
 
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const canReadBoard = useAtomValue(workflowBoard.readPermissionAtom(props.environmentId));
   const canApproveSpec = useAtomValue(
     workflowBoard.approveSpec.permissionAtom(props.environmentId),
@@ -116,6 +148,17 @@ function WorkflowCardBody(props: {
   );
   const canResolveFinding = useAtomValue(
     workflowBoard.resolveFinding.permissionAtom(props.environmentId),
+  );
+  const canReadRemediation = useAtomValue(
+    workflowBoard.reviewRemediationReadPermissionAtom(props.environmentId),
+  );
+  const remediation = useEnvironmentQuery(
+    props.reviewRemediationAvailable && canReadRemediation
+      ? workflowBoard.reviewRemediation({
+          environmentId: props.environmentId,
+          input: { projectId: props.projectId, cardId: card.cardId },
+        })
+      : null,
   );
 
   const approveSpec = useAtomCommand(workflowBoard.approveSpec, {
@@ -299,9 +342,9 @@ function WorkflowCardBody(props: {
       cardDiffQuery.data?.productSnapshotDigest ??
       null;
     confirmGuarded({
-      title: gt("Approve delivery?"),
-      message: gt("Marks the card shipped without auto-committing changes."),
-      confirmText: gt("Approve delivery"),
+      title: gt("Accept change?"),
+      message: gt("Record acceptance for this source snapshot."),
+      confirmText: gt("Accept change"),
       onConfirm: () => {
         void runGuarded("approve-delivery", async () => {
           const trimmedNote = note.trim();
@@ -318,11 +361,11 @@ function WorkflowCardBody(props: {
             if (isAtomCommandInterrupted(result)) return;
             setActionError(
               workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-                gt("Could not approve delivery."),
+                gt("Could not accept change."),
             );
             return;
           }
-          setActionNotice(gt("Delivery approved. Card marked shipped."));
+          setActionNotice(gt("Change accepted."));
         });
       },
     });
@@ -377,7 +420,11 @@ function WorkflowCardBody(props: {
     });
   };
 
-  const handleRetryStep = (stepKind: "task" | "check" | "review" | "stage", targetId?: string) => {
+  const handleRetryStep = (
+    stepKind: "task" | "check" | "review" | "stage",
+    targetId?: string,
+    defectReason?: string,
+  ) => {
     const trimmedTargetId = targetId?.trim();
     if ((stepKind === "task" || stepKind === "check") && !trimmedTargetId) {
       setActionError(gt("Could not retry step."));
@@ -391,6 +438,9 @@ function WorkflowCardBody(props: {
           cardId: card.cardId,
           expectedRevision: PositiveInt.make(card.revision),
           stepKind,
+          ...(defectReason === undefined
+            ? {}
+            : { changeDisposition: "defect" as const, reason: defectReason }),
           ...(trimmedTargetId !== undefined && trimmedTargetId !== ""
             ? { targetId: trimmedTargetId }
             : {}),
@@ -404,7 +454,37 @@ function WorkflowCardBody(props: {
         );
         return;
       }
-      setActionNotice(gt("Step retry submitted."));
+      setActionNotice(
+        defectReason === undefined ? gt("Step retry submitted.") : gt("Defect recorded."),
+      );
+    });
+  };
+
+  const handleRecordDefect = (stepKind: "task" | "check", targetId: string) => {
+    if (
+      !props.changeDispositionAvailable ||
+      !canRetryStep ||
+      actingRef.current ||
+      openDialogRef.current
+    )
+      return;
+    openDialogRef.current = true;
+    Dialog.prompt({
+      title: gt("Record defect"),
+      message: gt("Enter a reason for the defect."),
+      initialValue: "",
+      confirmText: stepKind === "task" ? gt("Record and requeue task") : gt("Record and run check"),
+      onCancel: () => {
+        openDialogRef.current = false;
+      },
+      onConfirm: (reason) => {
+        openDialogRef.current = false;
+        if (!reason.trim()) {
+          setActionError(gt("Enter a reason for the defect."));
+          return;
+        }
+        handleRetryStep(stepKind, targetId, reason.trim());
+      },
     });
   };
 
@@ -450,8 +530,43 @@ function WorkflowCardBody(props: {
     readonly verdict: WorkflowBoardManualAcceptanceVerdict;
     readonly note: string;
     readonly evidenceRef: string;
+    readonly boundary: "real" | "simulated" | null;
+    readonly applicabilityObservation: string;
   }) => {
     const trimmedNote = input.note.trim();
+    const observation = card.acObservations?.find(
+      (entry) => entry.criterionId === input.criterionId,
+    );
+    const procedure =
+      (card.acMappings ?? card.plan?.acMappings ?? []).find(
+        (entry) => entry.criterionId === input.criterionId,
+      )?.acceptanceProcedure ?? observation?.acceptanceProcedure;
+    if (
+      procedure &&
+      (!observation?.procedureDigest ||
+        input.boundary !== "real" ||
+        !supportsHumanAcceptanceObservation(procedure) ||
+        !trimmedNote ||
+        (input.verdict === "not-applicable" &&
+          (!procedure.applicabilityCondition || !input.applicabilityObservation.trim())))
+    ) {
+      setActionError(
+        gt(
+          "Record a real observation of the current procedure and source. Not applicable also requires an applicability condition and observation.",
+        ),
+      );
+      return;
+    }
+    if (
+      procedure?.expectedObservation.kind === "checkObservation" &&
+      input.verdict === "not-applicable" &&
+      !input.evidenceRef.trim()
+    ) {
+      setActionError(
+        gt("Enter a current linked check receipt ID when marking an observation not applicable."),
+      );
+      return;
+    }
     if ((input.verdict === "fail" || input.verdict === "not-applicable") && trimmedNote === "") {
       setActionError(gt("A note is required when recording Fail or Not applicable."));
       return;
@@ -460,6 +575,14 @@ function WorkflowCardBody(props: {
       card.shipReadiness?.productSnapshotDigest ??
       cardDiffQuery.data?.productSnapshotDigest ??
       null;
+    if (procedure && snapshotDigest === null) {
+      setActionError(
+        gt(
+          "Record a real observation of the current procedure and source. Not applicable also requires an applicability condition and observation.",
+        ),
+      );
+      return;
+    }
     void runGuarded(`ac:${input.criterionId}`, async () => {
       const trimmedRef = input.evidenceRef.trim();
       const result = await recordManualAcceptance({
@@ -469,6 +592,15 @@ function WorkflowCardBody(props: {
           expectedRevision: PositiveInt.make(card.revision),
           criterionId: input.criterionId,
           verdict: input.verdict,
+          ...(procedure && observation?.procedureDigest && input.boundary
+            ? {
+                expectedProcedureDigest: observation.procedureDigest,
+                boundary: input.boundary,
+                ...(input.verdict === "not-applicable"
+                  ? { applicabilityObservation: input.applicabilityObservation.trim() }
+                  : {}),
+              }
+            : {}),
           ...(trimmedNote !== "" ? { note: trimmedNote } : {}),
           ...(trimmedRef !== "" ? { evidenceRef: trimmedRef } : {}),
           ...(snapshotDigest !== null ? { expectedProductSnapshotDigest: snapshotDigest } : {}),
@@ -541,6 +673,7 @@ function WorkflowCardBody(props: {
   const blocker = workflowBoardCardBlocker(card, messages);
   const nextAction = workflowBoardCardNextAction(card, messages);
   const needsRecovery = workflowBoardNeedsRecovery(card);
+  const workspaceGap = card.recoveryState?.workspaceGap;
   const invalidation = collectDownstreamInvalidationStates(card);
   const staleSummary = workflowBoardStaleEvidenceSummary(card);
   const unacknowledgedPolicies = workflowBoardUnacknowledgedBlockingPolicies(card);
@@ -603,16 +736,18 @@ function WorkflowCardBody(props: {
             }
           />
         </View>
-        {blocker !== null ? (
+        {blocker !== null && blocker !== workspaceGap ? (
           <Text textRole="footnote" className="font-legion-medium text-danger-foreground">
             {blocker}
           </Text>
         ) : null}
-        <Text textRole="footnote" className="text-foreground-secondary">
-          <T>
-            Next: <Var>{nextAction}</Var>
-          </T>
-        </Text>
+        {workspaceGap === undefined ? (
+          <Text textRole="footnote" className="text-foreground-secondary">
+            <T>
+              Next: <Var>{nextAction}</Var>
+            </T>
+          </Text>
+        ) : null}
 
         {card.status !== "completed" ? (
           <View className="flex-row flex-wrap gap-2 pt-1">
@@ -623,11 +758,11 @@ function WorkflowCardBody(props: {
                   size="compact"
                   tone="primary"
                   icon="play"
-                  disabled={!canResumeCard || busyAction !== null}
+                  disabled={!canResumeCard || busyAction !== null || workspaceGap !== undefined}
                   loading={busyAction === "resume"}
                   onPress={() => handleResume(false)}
                 />
-                {needsRecovery ? (
+                {needsRecovery && workspaceGap === undefined ? (
                   <Button
                     label={gt("Reconcile & resume")}
                     size="compact"
@@ -658,9 +793,12 @@ function WorkflowCardBody(props: {
         <Notice
           tone="danger"
           icon="exclamationmark.triangle"
-          message={gt(
-            "Pending journal entries or external file edits must be reconciled before continuing.",
-          )}
+          message={
+            workspaceGap ??
+            gt(
+              "Pending journal entries or external file edits must be reconciled before continuing.",
+            )
+          }
         />
       ) : null}
 
@@ -715,6 +853,83 @@ function WorkflowCardBody(props: {
         onSelect={(tab) => setSelectedSubTab(tab)}
       />
 
+      {(card.plan?.acceptanceMethodCatalog?.length ?? 0) > 0 &&
+      (activeSubTab === "execute" || activeSubTab === "ship") ? (
+        <WorkflowCardAcceptanceMethodSelection
+          card={card}
+          environmentId={props.environmentId}
+          available={props.acceptanceMethodCatalogAvailable}
+        />
+      ) : null}
+      {props.verificationOutputAvailable &&
+      (activeSubTab === "execute" || activeSubTab === "ship" || activeSubTab === "history") ? (
+        <WorkflowCardVerificationOutput
+          available
+          environmentId={props.environmentId}
+          projectId={props.projectId}
+          card={card}
+        />
+      ) : null}
+      {props.nativeComponentAssuranceAvailable &&
+      card.cliImport?.adoption?.assuranceSource &&
+      (activeSubTab === "spec" || activeSubTab === "execute" || activeSubTab === "ship") ? (
+        props.componentAssuranceSetAvailable && workflowBoardComponentAssuranceSources(card) ? (
+          <WorkflowCardComponentAssuranceSet card={card} environmentId={props.environmentId} />
+        ) : !props.componentAssuranceSetAvailable || workflowBoardComponentAssuranceSource(card) ? (
+          <WorkflowCardComponentAssurance card={card} environmentId={props.environmentId} />
+        ) : null
+      ) : null}
+
+      {activeSubTab === "spec" && props.decisionGraphAvailable ? (
+        <WorkflowDecisionGraphInspect card={card} environmentId={props.environmentId} />
+      ) : null}
+      {activeSubTab === "spec" &&
+      props.nativeComparisonChoicesAvailable &&
+      card.cliImport?.adoption?.specObligations?.obligations.some(
+        (row) => row.key === "preparation/comparisons",
+      ) ? (
+        <WorkflowCardCliComparisonChoices card={card} environmentId={props.environmentId} />
+      ) : null}
+      {props.nativeAdoptionAvailable &&
+      card.cliAdoptionReview &&
+      (activeSubTab === "spec" || activeSubTab === "plan") ? (
+        <WorkflowCardCliMapping
+          card={card}
+          environmentId={props.environmentId}
+          phase={activeSubTab}
+        />
+      ) : null}
+      {props.reviewRemediationAvailable &&
+      (activeSubTab === "execute" || activeSubTab === "ship") ? (
+        <WorkflowCardReviewRemediation
+          environmentId={props.environmentId}
+          projectId={props.projectId}
+          card={card}
+          canOpenThread={props.hasPairedEnvironment}
+          onOpenThread={handleThreadPress}
+        />
+      ) : null}
+      {(activeSubTab === "spec" && props.stageDraftAuthorizationAvailable) ||
+      (activeSubTab === "plan" && props.planDraftAuthorizationAvailable) ? (
+        <WorkflowCardStageDraftAuthorization
+          stage={activeSubTab === "plan" ? "plan" : "spec"}
+          environmentId={props.environmentId}
+          projectId={props.projectId}
+          card={card}
+          providers={providers}
+          canOpenThread={props.hasPairedEnvironment}
+          onOpenThread={handleThreadPress}
+        />
+      ) : null}
+      {activeSubTab === "spec" ? (
+        <WorkflowCardCliTitleReconciliation
+          available={props.cliTitleReconciliationAvailable ?? false}
+          sourceReviewAvailable={props.cliTitleSourceReviewAvailable ?? false}
+          sourceReturnAvailable={props.cliSourceReturnAvailable ?? false}
+          card={card}
+          environmentId={props.environmentId}
+        />
+      ) : null}
       {activeSubTab === "spec" ? (
         <SpecInspectSection
           card={card}
@@ -741,12 +956,24 @@ function WorkflowCardBody(props: {
           cardDiffLoading={cardDiffQuery.isPending}
           cardDiffError={diffErrorText}
           onRefreshDiff={() => cardDiffQuery.refresh()}
-          canRetryStep={canRetryStep}
+          canRetryStep={canRetryStep && workspaceGap === undefined}
+          changeDispositionAvailable={props.changeDispositionAvailable}
           canResolveFinding={canResolveFinding}
+          reviewRemediationAvailable={props.reviewRemediationAvailable}
+          remediationKnown={
+            remediation.isSuccess &&
+            !remediation.isPending &&
+            remediation.failure === null &&
+            remediation.data?.cardRevision === card.revision
+          }
+          managedFindingIds={
+            remediation.data?.obligations.map((obligation) => obligation.findingId) ?? []
+          }
           canOpenThread={props.hasPairedEnvironment}
           busyAction={busyAction}
           onOpenThread={handleThreadPress}
           onRetryStep={handleRetryStep}
+          onRecordDefect={handleRecordDefect}
           onResolveFinding={handleResolveFinding}
         />
       ) : activeSubTab === "ship" ? (
@@ -757,7 +984,7 @@ function WorkflowCardBody(props: {
           cardDiffError={diffErrorText}
           onRefreshDiff={() => cardDiffQuery.refresh()}
           canRecordAcceptance={canRecordAcceptance}
-          canApproveDelivery={canApproveDelivery}
+          canApproveDelivery={canApproveDelivery && workspaceGap === undefined}
           busyAction={busyAction}
           onRecordAcceptance={handleRecordAcceptance}
           onApproveDelivery={handleApproveDelivery}
@@ -861,9 +1088,11 @@ export function WorkflowCardRouteScreen({ route }: StaticScreenProps<WorkflowCar
         gt("Could not load workflow card."))
       : null;
 
-  const hasPairedEnvironment =
-    typedEnvironmentId !== null &&
-    environments.some((env) => env.environmentId === typedEnvironmentId);
+  const pairedEnvironment = environments.find((env) => env.environmentId === typedEnvironmentId);
+  const hasPairedEnvironment = pairedEnvironment !== undefined;
+  const changeDispositionAvailable =
+    (pairedEnvironment?.serverConfig?.environment.capabilities.projectProductWorkflowVersion ??
+      0) >= 13;
 
   return (
     <View className="flex-1 bg-screen">
@@ -950,6 +1179,58 @@ export function WorkflowCardRouteScreen({ route }: StaticScreenProps<WorkflowCar
                 card={cardQuery.data}
                 requestedStage={stage}
                 hasPairedEnvironment={hasPairedEnvironment}
+                changeDispositionAvailable={changeDispositionAvailable}
+                decisionGraphAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 34
+                }
+                nativeAdoptionAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 40
+                }
+                nativeComparisonChoicesAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 48
+                }
+                planDraftAuthorizationAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 57
+                }
+                stageDraftAuthorizationAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 55
+                }
+                reviewRemediationAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 54
+                }
+                verificationOutputAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 58
+                }
+                cliTitleReconciliationAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 59
+                }
+                cliSourceReturnAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 63
+                }
+                cliTitleSourceReviewAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 61
+                }
+                componentAssuranceSetAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 56
+                }
+                nativeComponentAssuranceAvailable={
+                  (pairedEnvironment?.serverConfig?.environment.capabilities
+                    .projectProductWorkflowVersion ?? 0) >= 50
+                }
+                acceptanceMethodCatalogAvailable={isAcceptanceMethodCatalogSupported(
+                  pairedEnvironment?.serverConfig?.environment.capabilities,
+                )}
               />
             </>
           )}

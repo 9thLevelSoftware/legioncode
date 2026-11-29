@@ -29,6 +29,8 @@ pub enum DesktopUserEvent {
     SmokeComplete,
     /// Headless smoke watchdog timer fired before JS signaled completion.
     SmokeTimeout,
+    #[cfg(all(test, target_os = "windows"))]
+    RendererProofNavigate,
 }
 
 /// Errors emitted while creating or running the native `tao` + `wry` desktop window.

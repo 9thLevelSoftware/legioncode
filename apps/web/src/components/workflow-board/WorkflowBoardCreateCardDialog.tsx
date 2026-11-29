@@ -13,7 +13,7 @@ import {
   type WorkflowCardId,
 } from "@legioncode/contracts";
 import * as Cause from "effect/Cause";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useId, useState, type FormEvent } from "react";
 
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -50,6 +50,7 @@ export function WorkflowBoardCreateCardDialog(props: {
   readonly projectId: ProjectId;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settings: ServerSettings;
+  readonly maintenanceAvailable: boolean;
   readonly existingWorktreePaths: ReadonlyArray<string>;
   readonly onCreated: (cardId: WorkflowCardId) => void;
 }) {
@@ -73,6 +74,8 @@ export function WorkflowBoardCreateCardDialog(props: {
   const [title, setTitle] = useState("");
   const [sourceType, setSourceType] = useState<WorkflowBoardSpecSourceType>("idea");
   const [intakeGoal, setIntakeGoal] = useState<WorkflowBoardIntakeGoal>("change");
+  const effectiveIntakeGoal =
+    intakeGoal === "maintenance" && !props.maintenanceAvailable ? "change" : intakeGoal;
   const [brief, setBrief] = useState("");
   const [briefPath, setBriefPath] = useState("");
   const [inputPathsText, setInputPathsText] = useState("");
@@ -138,7 +141,7 @@ export function WorkflowBoardCreateCardDialog(props: {
           ? { briefPath: WorkflowBoardSafeInputPath.make(trimmedBriefPath) }
           : {}),
         ...(safeInputPaths.length > 0 ? { inputPaths: safeInputPaths } : {}),
-        intakeGoal,
+        intakeGoal: effectiveIntakeGoal,
         wireframesEnabled,
         ...(wireframesEnabled ? {} : { wireframesIndex: null }),
         sourceType,
@@ -192,6 +195,8 @@ export function WorkflowBoardCreateCardDialog(props: {
         return gt("Greenfield", { $context: "workflow board intake goal" });
       case "change":
         return gt("Change", { $context: "workflow board intake goal" });
+      case "maintenance":
+        return messages(msg("Maintenance"));
       case "audit":
         return gt("Audit", { $context: "workflow board intake goal" });
     }
@@ -272,20 +277,28 @@ export function WorkflowBoardCreateCardDialog(props: {
                   <T>Intake goal</T>
                 </span>
                 <Select
-                  value={intakeGoal}
+                  value={effectiveIntakeGoal}
                   disabled={submitting}
                   onValueChange={(value) => {
-                    if (value === "greenfield" || value === "change" || value === "audit") {
+                    if (
+                      value === "greenfield" ||
+                      value === "change" ||
+                      value === "maintenance" ||
+                      value === "audit"
+                    ) {
                       setIntakeGoal(value);
                     }
                   }}
                 >
                   <SelectTrigger size="sm" aria-label={gt("Intake goal")}>
-                    <SelectValue>{intakeGoalLabel(intakeGoal)}</SelectValue>
+                    <SelectValue>{intakeGoalLabel(effectiveIntakeGoal)}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     <SelectItem value="greenfield">{intakeGoalLabel("greenfield")}</SelectItem>
                     <SelectItem value="change">{intakeGoalLabel("change")}</SelectItem>
+                    {props.maintenanceAvailable ? (
+                      <SelectItem value="maintenance">{intakeGoalLabel("maintenance")}</SelectItem>
+                    ) : null}
                     <SelectItem value="audit">{intakeGoalLabel("audit")}</SelectItem>
                   </SelectPopup>
                 </Select>

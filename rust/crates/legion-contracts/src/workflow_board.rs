@@ -1,10 +1,53 @@
 //! Typed Project Workflow Board domain contracts mirroring `packages/contracts/src/workflowBoard.ts`.
 
+mod plan_outcomes;
+mod stage_draft_challenge;
+pub use stage_draft_challenge::validate_native_draft_challenge;
+mod preparation;
+mod intake_source_assessment;
+pub use intake_source_assessment::*;
+pub use plan_outcomes::*;
+pub use preparation::*;
+mod testing_order;
+pub use testing_order::*;
+mod acceptance;
+mod method_catalog;
+pub use method_catalog::*;
+mod assurance;
+mod brownfield;
+mod cli_acceptance_plan;
+pub use cli_acceptance_plan::*;
+mod cli_acceptance;
+mod cli_comparisons;
+mod cli_planning_decisions;
+mod cli_strategy;
+mod cli_testing;
+pub use cli_acceptance::*;
+pub use cli_comparisons::*;
+pub use cli_planning_decisions::*;
+pub use cli_strategy::*;
+pub use cli_testing::*;
+mod decision_followup;
+mod decision_probe;
+pub use decision_probe::*;
+mod decision_revision;
+pub use decision_revision::*;
+mod decisions;
+pub use acceptance::*;
+pub use assurance::*;
+pub use brownfield::*;
+pub use decision_followup::*;
+pub mod cli_adoption;
+mod cli_adoption_review;
+pub use cli_adoption_review::*;
+pub mod design;
 mod error;
 mod m1_records;
 pub mod m2_models;
 mod m2_plan_models;
 mod m2_plan_validators;
+mod task_hierarchy;
+pub use task_hierarchy::validate_task_parent_relations;
 pub mod m2_rpc;
 mod m2_rpc_plan;
 mod m2_rpc_spec;
@@ -18,7 +61,15 @@ mod m3_rpc_ship;
 pub mod m3_ship_models;
 mod m3_validators;
 pub mod m4_models;
+pub use cli_adoption::*;
+mod cli_decision_adoption;
+pub use cli_decision_adoption::*;
 pub mod m4_rpc;
+pub mod objective;
+pub mod objective_rpc;
+pub mod product;
+pub mod product_decisions;
+pub mod release;
 pub mod rpc;
 mod rpc_spec;
 mod validators;
@@ -29,8 +80,12 @@ use crate::ids::{ProjectId, ThreadId, WorkflowBoardApprovalId, WorkflowCardId};
 use crate::orchestration::{ModelSelection, ProviderInteractionMode, WorkspaceStrategy};
 use crate::policy::RuntimeMode;
 
+pub use decisions::*;
+mod decision_graph;
+pub use decision_graph::*;
 pub use m1_records::*;
 pub use m2_models::*;
+pub use m2_plan_validators::validate_ordered_file_claims;
 pub use m2_validators::{
     is_credential_file_path, is_valid_argv_command, is_valid_input_path,
     is_valid_non_git_artifact_key,
@@ -39,6 +94,8 @@ pub use m3_models::*;
 pub use m3_ship_models::*;
 pub use m3_validators::normalize_review_finding_severity;
 pub use m4_models::*;
+mod cli_preparation_proposal;
+pub use cli_preparation_proposal::*;
 pub use rpc::*;
 pub use validators::is_valid_artifact_key;
 use validators::{
@@ -52,6 +109,10 @@ use validators::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardSpecDocument {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparation_obligations: Option<WorkflowBoardPreparationObligations>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brownfield_context: Option<WorkflowBoardBrownfieldContext>,
     /// Card title.
     #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
     pub title: String,
@@ -80,6 +141,9 @@ pub struct WorkflowBoardSpecDocument {
     /// Optional intake goal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intake_goal: Option<WorkflowBoardIntakeGoal>,
+    /// Tells current clients to retain the maintenance profile while legacy clients read Change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintenance_intake: Option<bool>,
     /// Optional workspace-relative brief file path.
     #[serde(
         default,
@@ -143,6 +207,9 @@ pub struct WorkflowBoardApprovalReceipt {
     /// Principal that approved (`"client"` or subject identifier).
     #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
     pub approved_by: String,
+    /// Authenticated session identifier recorded at approval, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_session: Option<String>,
     /// Plan digest bound by Plan approval, if applicable.
     #[serde(
         default,
@@ -255,6 +322,17 @@ pub struct ProjectWorkflowBoardSnapshot {
     pub project_id: ProjectId,
     /// Aggregate project board revision (`>= 0`).
     pub revision: u64,
+    /// Project intent projection revision when product workflows are available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_revision: Option<u64>,
+    /// Design projection revision used by on-demand Design readers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_revision: Option<u64>,
+    /// Release candidate projection revision used by on-demand release readers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective_version: Option<u64>,
     /// Compact card summaries ordered for display.
     pub cards: Vec<WorkflowBoardCardSummary>,
     /// Snapshot generation ISO-8601 timestamp.
@@ -265,6 +343,14 @@ pub struct ProjectWorkflowBoardSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowCardDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_adoption_review: Option<WorkflowBoardCliAdoptionReview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_method_catalog_identity: Option<AcceptanceMethodCatalogIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_method_selections: Option<Vec<AcceptanceMethodSelection>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assurance_profiles: Option<Vec<WorkflowBoardEffectiveAssurance>>,
     /// Flattened compact summary fields.
     #[serde(flatten)]
     pub summary: WorkflowBoardCardSummary,
@@ -282,6 +368,8 @@ pub struct WorkflowCardDetail {
     pub spec_approval: Option<WorkflowBoardApprovalReceipt>,
     /// Linked stage runs.
     pub stage_runs: Vec<WorkflowBoardStageRunLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_usage: Option<WorkflowBoardStageUsage>,
     /// Revision history ledger.
     pub revisions: Vec<WorkflowBoardRevisionEntry>,
     /// Relative artifact keys available for `workflowBoard.getArtifact`.
@@ -398,3 +486,61 @@ pub struct WorkflowCardDetail {
     )]
     pub cli_import: Option<WorkflowBoardCliImportProvenance>,
 }
+
+mod cli_adoption_obligations;
+pub use cli_adoption_obligations::*;
+mod cli_plan_obligations;
+pub use cli_plan_obligations::*;
+mod cli_literal_argv;
+pub use cli_literal_argv::cli_literal_argv;
+
+mod cli_assurance_source;
+pub use cli_assurance_source::*;
+mod cli_mixed_completion;
+pub use cli_mixed_completion::*;
+mod cli_integration_completion;
+pub use cli_integration_completion::*;
+mod cli_method_completion;
+pub use cli_method_completion::*;
+
+mod cli_assistance;
+pub use cli_assistance::*;
+
+mod cli_component_assurance;
+pub use cli_component_assurance::*;
+mod cli_component_assurance_rpc;
+pub use cli_component_assurance_rpc::*;
+mod cli_component_assurance_set;
+pub use cli_component_assurance_set::*;
+mod component_knowledge;
+pub use component_knowledge::*;
+mod verification_output;
+pub use verification_output::*;
+mod exclusive_resources;
+pub use exclusive_resources::*;
+mod integration_ref;
+pub use integration_ref::*;
+mod integration_ref_history;
+pub use integration_ref_history::*;
+mod review_remediation;
+pub use review_remediation::*;
+mod stage_draft_authority;
+pub use stage_draft_authority::*;
+
+mod cli_reconciliation;
+pub use cli_reconciliation::*;
+
+mod cli_title_transition;
+pub use cli_title_transition::*;
+
+mod cli_source_revision;
+pub use cli_source_revision::*;
+
+mod cli_source_return;
+pub use cli_source_return::*;
+
+mod cli_execution_history;
+pub use cli_execution_history::*;
+
+mod cli_original_source_restoration;
+pub use cli_original_source_restoration::*;

@@ -292,6 +292,15 @@ pub async fn execute_non_acp_subprocess_turn(
     launch: &ProviderLaunchSpec,
     input: &NonAcpSubprocessInput,
 ) -> Result<(), ServerRuntimeError> {
+    execute_scoped_non_acp_turn(sink, registry, launch, input, None).await
+}
+pub(crate) async fn execute_scoped_non_acp_turn(
+    sink: &EventSink,
+    registry: &NonAcpProcessRegistry,
+    launch: &ProviderLaunchSpec,
+    input: &NonAcpSubprocessInput,
+    managed_mcp: Option<&crate::managed_spec_mcp::ManagedSpecMcpLease>,
+) -> Result<(), ServerRuntimeError> {
     let cwd = launch
         .cwd
         .as_deref()
@@ -331,6 +340,7 @@ pub async fn execute_non_acp_subprocess_turn(
         ..NonAcpStreamSummary::default()
     };
     let mut loop_ctx = SubprocessLoopCtx {
+        managed_mcp,
         rx: &mut rx,
         sub: &mut sub,
         writer: &spawned.writer,
@@ -347,6 +357,7 @@ pub async fn execute_non_acp_subprocess_turn(
     let mut stream_res = drive_non_acp_lines(&mut loop_ctx).await;
 
     registry.remove(&input.run.id);
+    rx.close();
     spawned.writer.close();
     let was_interrupted = started.interrupted.load(Ordering::SeqCst);
     let mut early_exit_status: Option<std::process::ExitStatus> = None;
@@ -366,10 +377,12 @@ pub async fn execute_non_acp_subprocess_turn(
         stream_res = check_silent_exit_failure(
             driver_slug,
             early_exit_status,
-            spawned.stderr_capture.as_ref(),
+            redacted_stderr(spawned.stderr_capture.as_ref(), managed_mcp).as_ref(),
             &started.ctx,
         );
     }
+
+    stream_res = settle_output_capture(&mut rx, stream_res).await;
 
     finalize_non_acp_turn(
         sink,
@@ -377,7 +390,28 @@ pub async fn execute_non_acp_subprocess_turn(
         &mut started.ctx,
         &summary,
         stream_res,
-        spawned.stderr_capture.as_ref(),
+        redacted_stderr(spawned.stderr_capture.as_ref(), managed_mcp).as_ref(),
         was_interrupted,
     )
+}
+async fn settle_output_capture(
+    receiver: &mut crate::non_acp_subprocess_proto::LineReceiver,
+    result: Result<(), ServerRuntimeError>,
+) -> Result<(), ServerRuntimeError> {
+    let captured = receiver.finish().await.map_err(ServerRuntimeError::Process);
+    result.and(captured)
+}
+
+fn redacted_stderr(
+    raw: Option<&Arc<StdMutex<String>>>,
+    lease: Option<&crate::managed_spec_mcp::ManagedSpecMcpLease>,
+) -> Option<Arc<StdMutex<String>>> {
+    let raw = raw?;
+    match lease {
+        None => Some(Arc::clone(raw)),
+        Some(lease) => {
+            let captured = raw.lock().ok()?;
+            Some(Arc::new(StdMutex::new(lease.redact(&captured))))
+        }
+    }
 }

@@ -322,9 +322,11 @@ pub(crate) fn stage_brief_and_upsert_run(
         })?;
     let rt_str = enum_as_str(&cfg.runtime_mode).unwrap_or_else(|| "approval-required".to_owned());
     let im_str = enum_as_str(&cfg.interaction_mode).unwrap_or_else(|| "default".to_owned());
-    let ws_json = serde_json::to_string(&cfg.workspace_strategy).map_err(|e| {
+    let legacy_ws_json = serde_json::to_string(&cfg.workspace_strategy).map_err(|e| {
         WorkflowBoardRequestError::new(WorkflowBoardRequestErrorCode::InternalError, e.to_string())
     })?;
+    let ws_json =
+        crate::workflow_board_execute_admission::bind_workspace_json(stage, cfg, &legacy_ws_json);
 
     let conn = env.orchestrator.sink().db().lock().map_err(|_| {
         WorkflowBoardRequestError::new(
@@ -339,8 +341,11 @@ pub(crate) fn stage_brief_and_upsert_run(
         &writes,
         now_iso,
         |tx_conn| {
+            let admission = tx_conn
+                .unchecked_transaction()
+                .map_err(|error| crate::workflow_board_types::internal(error.to_string()))?;
             let outcome = upsert_or_get_stage_run_by_launch_key(
-                tx_conn,
+                &admission,
                 &UpsertStageRunInput {
                     id: &sr_id,
                     card_id: &detail.card.card_id,
@@ -362,9 +367,42 @@ pub(crate) fn stage_brief_and_upsert_run(
                 now_iso,
             )
             .map_err(map_repo_err)?;
-            Ok(match outcome {
-                UpsertStageRunOutcome::Created(row) | UpsertStageRunOutcome::Existing(row) => row,
-            })
+            let (row, fresh) = match outcome {
+                UpsertStageRunOutcome::Created(row) => (row, true),
+                UpsertStageRunOutcome::Existing(row)
+                    if row.card_revision == detail.card.revision
+                        && row.brief_digest.as_deref() == Some(brief_digest)
+                        && row.provider_instance_id == cfg.model_selection.instance_id.as_str()
+                        && row.model == cfg.model_selection.model
+                        && row.model_options_json == model_opts_json
+                        && row.runtime_mode == rt_str
+                        && row.interaction_mode == im_str
+                        && (row.workspace_strategy_json == ws_json
+                            || row.workspace_strategy_json == legacy_ws_json) =>
+                {
+                    (row, false)
+                }
+                UpsertStageRunOutcome::Existing(_) => {
+                    return Err(WorkflowBoardRequestError::new(
+                        WorkflowBoardRequestErrorCode::ContractConflict,
+                        "This launch key belongs to an earlier dispatch context. Start a new attempt with a new launch key.",
+                    ));
+                }
+            };
+            commit_stage_admission(admission, &detail.card, row, fresh)
         },
     )
+}
+
+fn commit_stage_admission(
+    admission: rusqlite::Transaction<'_>,
+    card: &legion_persistence::workflow_board_repo::types::CardRow,
+    row: StageRunRow,
+    fresh: bool,
+) -> Result<StageRunRow, WorkflowBoardRequestError> {
+    crate::workflow_board_stage_resources::reserve(&admission, card, &row, fresh)?;
+    admission
+        .commit()
+        .map_err(|error| crate::workflow_board_types::internal(error.to_string()))?;
+    Ok(row)
 }

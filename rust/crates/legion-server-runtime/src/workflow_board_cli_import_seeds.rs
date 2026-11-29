@@ -6,7 +6,7 @@ use legion_persistence::workflow_board_repo::{
     CliImportPlannedCheckSeed, CliImportTaskSeed,
 };
 
-use crate::workflow_board_cli_render::{RenderedCliImportArtifacts, blocked_task_id};
+use crate::workflow_board_cli_render::RenderedCliImportArtifacts;
 use crate::workflow_board_cli_scan::ScannedCliProject;
 use crate::workflow_board_types::enum_as_str;
 
@@ -51,6 +51,8 @@ pub(crate) struct OwnedPlannedCheck {
 }
 
 pub(crate) struct OwnedReceipt {
+    pub spec_digest: Option<String>,
+    pub plan_digest: Option<String>,
     pub id: String,
     pub check_id: String,
     pub criterion_id: Option<String>,
@@ -82,11 +84,7 @@ pub(crate) struct OwnedCliImportSeeds {
 }
 
 impl OwnedCliImportSeeds {
-    pub(crate) fn build(
-        scan: &ScannedCliProject,
-        rendered: &RenderedCliImportArtifacts,
-        current_task_id: Option<&str>,
-    ) -> Self {
+    pub(crate) fn build(scan: &ScannedCliProject, rendered: &RenderedCliImportArtifacts) -> Self {
         let decisions = scan
             .decisions
             .iter()
@@ -99,7 +97,7 @@ impl OwnedCliImportSeeds {
             })
             .collect();
         let tasks = build_owned_tasks(scan, rendered);
-        let planned_checks = build_owned_checks(scan, rendered, current_task_id);
+        let planned_checks = build_owned_checks(scan, rendered);
         let receipts = build_owned_receipts(scan, &planned_checks);
         let acs = build_owned_acs(scan, rendered);
         Self {
@@ -174,6 +172,8 @@ impl OwnedCliImportSeeds {
         self.receipts
             .iter()
             .map(|r| CliImportCheckReceiptSeed {
+                spec_digest: r.spec_digest.as_deref(),
+                plan_digest: r.plan_digest.as_deref(),
                 id: &r.id,
                 check_id: &r.check_id,
                 criterion_id: r.criterion_id.as_deref(),
@@ -250,94 +250,87 @@ fn build_owned_tasks(
 fn build_owned_checks(
     scan: &ScannedCliProject,
     rendered: &RenderedCliImportArtifacts,
-    current_task_id: Option<&str>,
 ) -> Vec<OwnedPlannedCheck> {
     rendered
         .plan_doc
         .checks
         .iter()
-        .map(|c| {
-            let argv_json = serde_json::to_string(&c.argv).unwrap_or_else(|_| "[]".to_owned());
-            let owner_task_id = scan
+        .map(|check| OwnedPlannedCheck {
+            check_id: check.id.clone(),
+            owner_task_id: scan
                 .tasks
                 .iter()
-                .find(|t| check_belongs_to_task(&c.id, &t.id))
-                .map(|t| t.id.clone());
-            let is_blocked_task = owner_task_id.as_deref() == current_task_id
-                && scan.execution_state.missing_log_relpath.is_some();
-            OwnedPlannedCheck {
-                check_id: c.id.clone(),
-                owner_task_id,
-                argv_json,
-                label: c.description.clone(),
-                last_exit_code: if is_blocked_task { Some(1_i64) } else { None },
-                last_log_ref: if is_blocked_task {
-                    scan.execution_state.missing_log_relpath.clone()
-                } else {
-                    None
-                },
-                stale_reason: Some("imported_historical_cli_receipt".to_owned()),
-                last_receipt_id: if is_blocked_task {
-                    Some("hist-chk-1".to_owned())
-                } else {
-                    None
-                },
-                last_run_at: scan.execution_state.updated_at.clone(),
-                last_output_excerpt: if is_blocked_task {
-                    scan.execution_state.blocker.clone()
-                } else {
-                    None
-                },
-            }
+                .find(|task| check_belongs_to_task(&check.id, &task.id))
+                .map(|task| task.id.clone()),
+            argv_json: serde_json::to_string(&check.argv).unwrap_or_else(|_| "[]".to_owned()),
+            label: check.description.clone(),
+            last_exit_code: None,
+            last_log_ref: None,
+            stale_reason: Some("imported_historical_cli_receipt".to_owned()),
+            last_receipt_id: None,
+            last_run_at: None,
+            last_output_excerpt: None,
         })
         .collect()
 }
 
 fn check_belongs_to_task(check_id: &str, task_id: &str) -> bool {
     let base = format!("chk-{}", task_id.to_ascii_lowercase());
-    if check_id == base {
-        return true;
-    }
-    check_id
-        .strip_prefix(&format!("{base}-"))
-        .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+    check_id == base
+        || check_id
+            .strip_prefix(&format!("{base}-"))
+            .is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            })
 }
 
 fn build_owned_receipts(
     scan: &ScannedCliProject,
-    planned_checks: &[OwnedPlannedCheck],
+    checks: &[OwnedPlannedCheck],
 ) -> Vec<OwnedReceipt> {
-    let mut receipts = Vec::new();
-    if let Some(ref blocker) = scan.execution_state.blocker {
-        let failed_task = blocked_task_id(scan);
-        let failed_check = planned_checks
-            .iter()
-            .find(|c| c.owner_task_id == failed_task)
-            .map_or_else(
-                || {
-                    (
-                        "chk-cli-exec-1".to_owned(),
-                        "[\"node\",\"--test\"]".to_owned(),
-                    )
-                },
-                |c| (c.check_id.clone(), c.argv_json.clone()),
-            );
-        receipts.push(OwnedReceipt {
-            id: "chk-exec-1".to_owned(),
-            check_id: failed_check.0,
-            criterion_id: scan.acceptance_criterion_ids.first().cloned(),
-            task_id: failed_task,
-            argv_json: failed_check.1,
-            exit_code: Some(1_i64),
-            log_ref: scan.execution_state.missing_log_relpath.clone(),
-            stderr_excerpt: Some(blocker.clone()),
-            stale_reason: Some("imported_historical_cli_receipt".to_owned()),
-            executed_at: scan.execution_state.updated_at.clone(),
-        });
+    let Some(blocker) = &scan.execution_state.blocker else {
+        return vec![];
+    };
+    let Some(observation) = blocker.strip_prefix("verification command failed") else {
+        return vec![];
+    };
+    let Some((exit, command)) = observation.split_once(':') else {
+        return vec![];
+    };
+    let exit_code = exit
+        .strip_prefix(" with exit ")
+        .and_then(|exit| exit.trim().parse::<i64>().ok());
+    let command = command
+        .split_once("(log:")
+        .map_or(command, |(command, _)| command)
+        .trim();
+    let Some(argv) = crate::workflow_board_cli_scan_tasks::source_command(command) else {
+        return vec![];
+    };
+    let mut matched = checks.iter().filter(|check| {
+        serde_json::from_str::<Vec<String>>(&check.argv_json).is_ok_and(|expected| expected == argv)
+    });
+    let Some(check) = matched.next() else {
+        return vec![];
+    };
+    if matched.next().is_some() {
+        return vec![];
     }
-    receipts
+    vec![OwnedReceipt {
+        spec_digest: scan.execution_state.spec_digest.clone(),
+        plan_digest: scan.execution_state.plan_digest.clone(),
+        id: "chk-exec-1".to_owned(),
+        check_id: check.check_id.clone(),
+        criterion_id: None,
+        task_id: check.owner_task_id.clone(),
+        argv_json: check.argv_json.clone(),
+        exit_code,
+        log_ref: scan.execution_state.missing_log_relpath.clone(),
+        stderr_excerpt: Some(blocker.clone()),
+        stale_reason: Some("imported_historical_cli_receipt".to_owned()),
+        executed_at: scan.execution_state.executed_at.clone(),
+    }]
 }
-
 fn build_owned_acs(
     scan: &ScannedCliProject,
     rendered: &RenderedCliImportArtifacts,

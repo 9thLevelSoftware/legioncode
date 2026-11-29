@@ -371,3 +371,15 @@ passed as `--wsl-runtime`; see the
 Add `--signed` after configuring the platform credentials in the
 [release runbook](./release.md). macOS passkeys need a signed, provisioned app; follow the
 [Connect setup](./connect-setup.md#desktop-passkeys) for local signing and renderer HMR.
+
+### Trusted workflow component assets
+
+Set `LEGIONCODE_WORKFLOW_COMPONENT_ASSET_CATALOG` to the absolute path of an operator-controlled JSON file when starting the native environment. Use `schemaVersion` equal to `legion-component-assets/v1` and an `entries` array. Each entry needs an `id`, absolute `hostPath` and `componentPath`, the pinned `componentSha256`, and an `identity` record. Use the host's verified `hostSha256`, `hostBytes`, `version`, `abi`, `target`, `settingsDigest`, `guard` and `guardVerified`. Keep the catalog and asset paths outside writable projects and share only the entry ID with users.
+
+The supported component is the pinned `json-contract` validator using the `legion-validator/v1` ABI, with `windows-job-committed` or `unix-address-space` on the matching platform. Changing either asset or its pinned catalog entry stops a bound criterion from counting until the environment can verify the approved identity again.
+
+### Local artifact delivery target
+
+Set `LEGIONCODE_WORKFLOW_LOCAL_DELIVERY_CONFIG` to the absolute path of an operator-controlled JSON file when starting the native environment. The file needs `schemaVersion` set to `1`, the exact `projectId`, an absolute `targetRoot` for an existing directory outside the project checkout, and an absolute `artifactPath` for the packaged regular file. Keep the configuration and target under operator control. The artifact must be at most 8 MiB and match the release candidate's SHA-256. Use `targetRoot` as the candidate's delivery destination.
+
+The configured target installs one file and records its exact operation and artifact identity. After an interruption, **Reconcile local artifact delivery** reads the installed bytes and commitment. If either cannot be verified, the operation stays unresolved.

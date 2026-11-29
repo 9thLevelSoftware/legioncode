@@ -5,6 +5,8 @@ use legion_contracts::permissions::{
     client_only_required_response, requires_human_client_caller, server_required_scopes_for_rpc,
     session_grants_scope,
 };
+use legion_contracts::workflow_board::WorkflowBoardExploreStepInput;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::auth::WsPrincipal;
@@ -25,7 +27,12 @@ pub(super) fn authorize_ws_request(
         })
     })?;
 
-    if requires_human_client_caller(&method) && principal.caller_kind != RpcCallerKind::Client {
+    if principal.caller_kind != RpcCallerKind::Client
+        && (requires_human_client_caller(&method)
+            || (tag == "workflowBoard.exploreStep"
+                && WorkflowBoardExploreStepInput::deserialize(payload)
+                    .is_ok_and(|input| input.resolves_decision())))
+    {
         return Err(client_only_required_response());
     }
 

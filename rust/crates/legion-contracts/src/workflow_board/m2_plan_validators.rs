@@ -1,6 +1,7 @@
 //! M2 Plan structural validators for lenses, alternatives, task DAGs, and AC mappings.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::BuildHasher;
 
 use super::m2_models::{
     WorkflowBoardAcEvidenceMapping, WorkflowBoardEvidenceMethod, WorkflowBoardPlanAlternative,
@@ -61,6 +62,42 @@ pub fn validate_alternatives(alternatives: &[WorkflowBoardPlanAlternative]) -> R
 
 /// Validates a single task contract's file ownership and non-self-dependency invariants.
 pub fn validate_single_task_contract(task: &WorkflowBoardTaskContract) -> Result<(), String> {
+    super::validate_task_testing_order(task)?;
+    if let Some(intent) = &task.testing_intent
+        && intent
+            .behavior
+            .iter()
+            .chain(&intent.test_interface)
+            .any(|text| text.trim().is_empty() || text.len() > 8192)
+    {
+        return Err("Declared testing intent requires 1–8192 UTF-8 bytes per field".into());
+    }
+    if let Some(outputs) = &task.required_outputs {
+        let mut seen = HashSet::new();
+        if outputs.len() > 20 {
+            return Err("A task may declare at most 20 required outputs".into());
+        }
+        for output in outputs {
+            if output.path.trim() != output.path
+                || !is_valid_non_git_artifact_key(&output.path)
+                || output.path.contains(['*', '?', '[', ']'])
+                || output.path == ".legion/workflows"
+                || output.path.starts_with(".legion/workflows/")
+                || !seen.insert(&output.path)
+            {
+                return Err(
+                    "Required outputs must have unique exact workspace-relative file paths".into(),
+                );
+            }
+        }
+    }
+    if task
+        .parent_id
+        .as_ref()
+        .is_some_and(|parent| parent.trim().is_empty() || parent.trim() == task.task_id.trim())
+    {
+        return Err("Task parentId must be nonempty and distinct from taskId".into());
+    }
     let tid = task.task_id.trim();
     if tid.is_empty() {
         return Err("taskId cannot be empty".to_owned());
@@ -77,6 +114,7 @@ pub fn validate_single_task_contract(task: &WorkflowBoardTaskContract) -> Result
         .iter()
         .map(|s| s.trim())
         .collect();
+    let mut seen_allowed = HashSet::new();
     for allowed in &task.files_allowed {
         let trimmed = allowed.trim();
         if !is_valid_non_git_artifact_key(trimmed) {
@@ -87,6 +125,11 @@ pub fn validate_single_task_contract(task: &WorkflowBoardTaskContract) -> Result
         if forbidden.contains(trimmed) {
             return Err(format!(
                 "task `{tid}` has `{trimmed}` in both filesAllowed and filesForbidden"
+            ));
+        }
+        if !seen_allowed.insert(trimmed) {
+            return Err(format!(
+                "task `{tid}` repeats filesAllowed path `{trimmed}`"
             ));
         }
     }
@@ -113,10 +156,15 @@ pub fn validate_single_task_contract(task: &WorkflowBoardTaskContract) -> Result
     Ok(())
 }
 
-/// Validates task contract uniqueness, disjoint file ownership, and acyclic task DAG invariants.
+/// Validates task uniqueness, dependency-ordered file claims, and acyclic task DAG invariants.
 pub fn validate_tasks_dag_and_contracts(tasks: &[WorkflowBoardTaskContract]) -> Result<(), String> {
+    super::validate_task_parent_relations(
+        tasks
+            .iter()
+            .map(|task| (task.task_id.as_str(), task.parent_id.as_deref())),
+    )?;
     let mut ids: HashSet<&str> = HashSet::new();
-    let mut claimed_allowed: HashSet<&str> = HashSet::new();
+    let mut claimants: HashMap<&str, Vec<&str>> = HashMap::new();
 
     for task in tasks {
         validate_single_task_contract(task)?;
@@ -125,12 +173,7 @@ pub fn validate_tasks_dag_and_contracts(tasks: &[WorkflowBoardTaskContract]) -> 
             return Err(format!("duplicate or empty taskId `{tid}`"));
         }
         for allowed in &task.files_allowed {
-            let norm = allowed.trim();
-            if !claimed_allowed.insert(norm) {
-                return Err(format!(
-                    "file `{norm}` appears in filesAllowed of multiple tasks"
-                ));
-            }
+            claimants.entry(allowed.trim()).or_default().push(tid);
         }
     }
 
@@ -197,7 +240,48 @@ pub fn validate_tasks_dag_and_contracts(tasks: &[WorkflowBoardTaskContract]) -> 
     if visited != ids.len() {
         return Err("task dependency graph contains a cycle".to_owned());
     }
+    validate_ordered_file_claims(&claimants, &dependents)
+}
+
+/// Checks that every pair of tasks claiming an exact path has a dependency path between them.
+pub fn validate_ordered_file_claims<'a, S: BuildHasher>(
+    claimants: &HashMap<&'a str, Vec<&'a str>, S>,
+    dependents: &HashMap<&'a str, Vec<&'a str>, S>,
+) -> Result<(), String> {
+    for (&path, tasks) in claimants {
+        for (index, &first) in tasks.iter().enumerate() {
+            for &second in &tasks[index + 1..] {
+                if !reaches_task(dependents, first, second)
+                    && !reaches_task(dependents, second, first)
+                {
+                    return Err(format!(
+                        "file `{path}` is claimed by unordered tasks `{first}` and `{second}`"
+                    ));
+                }
+            }
+        }
+    }
     Ok(())
+}
+
+fn reaches_task<'a, S: BuildHasher>(
+    dependents: &HashMap<&'a str, Vec<&'a str>, S>,
+    start: &'a str,
+    goal: &'a str,
+) -> bool {
+    let mut pending = vec![start];
+    let mut visited = HashSet::from([start]);
+    while let Some(current) = pending.pop() {
+        for &dependent in dependents.get(current).into_iter().flatten() {
+            if dependent == goal {
+                return true;
+            }
+            if visited.insert(dependent) {
+                pending.push(dependent);
+            }
+        }
+    }
+    false
 }
 
 /// Validates acceptance-criterion evidence mapping uniqueness and method fields.
@@ -209,6 +293,27 @@ pub fn validate_ac_mappings_partial(
         let cid = mapping.criterion_id.trim();
         if !seen.insert(cid) {
             return Err(format!("duplicate criterionId `{cid}` in acMappings"));
+        }
+        if let Some(procedure) = &mapping.acceptance_procedure {
+            super::validate_acceptance_procedure(procedure)?;
+            if matches!(
+                procedure.expected_observation,
+                super::WorkflowBoardExpectedObservation::StdoutEquals { .. }
+                    | super::WorkflowBoardExpectedObservation::CheckObservation { .. }
+            ) && (mapping.method != WorkflowBoardEvidenceMethod::Automated
+                || mapping.check_ids.as_ref().is_none_or(Vec::is_empty))
+            {
+                return Err(format!(
+                    "Exact stdout for `{cid}` requires linked planned checks"
+                ));
+            }
+            if mapping
+                .procedure
+                .as_deref()
+                .is_some_and(|legacy| legacy.trim() != procedure.procedure.trim())
+            {
+                return Err(format!("AC mapping `{cid}` has conflicting procedure text"));
+            }
         }
         match mapping.method {
             WorkflowBoardEvidenceMethod::Automated => {
@@ -224,11 +329,12 @@ pub fn validate_ac_mappings_partial(
                 }
             }
             WorkflowBoardEvidenceMethod::Manual => {
-                if mapping
-                    .procedure
-                    .as_deref()
-                    .map(str::trim)
-                    .is_none_or(str::is_empty)
+                if mapping.acceptance_procedure.is_none()
+                    && mapping
+                        .procedure
+                        .as_deref()
+                        .map(str::trim)
+                        .is_none_or(str::is_empty)
                 {
                     return Err(format!("manual AC mapping `{cid}` requires procedure"));
                 }
@@ -244,11 +350,12 @@ pub fn validate_ac_mappings_partial(
                     .as_deref()
                     .map(str::trim)
                     .is_some_and(|s| !s.is_empty());
-                let has_proc = mapping
-                    .procedure
-                    .as_deref()
-                    .map(str::trim)
-                    .is_some_and(|s| !s.is_empty());
+                let has_proc = mapping.acceptance_procedure.is_some()
+                    || mapping
+                        .procedure
+                        .as_deref()
+                        .map(str::trim)
+                        .is_some_and(|s| !s.is_empty());
                 if !has_ref && !has_src && !has_proc {
                     return Err(format!(
                         "external AC mapping `{cid}` requires externalRef, externalSource, or procedure"

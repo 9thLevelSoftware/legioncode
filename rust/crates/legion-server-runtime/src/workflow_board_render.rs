@@ -23,6 +23,12 @@ use crate::workflow_board_types::{enum_as_str, parse_workspace_strategy};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StoredSpecFields {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparation_obligations:
+        Option<legion_contracts::workflow_board::WorkflowBoardPreparationObligations>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brownfield_context:
+        Option<legion_contracts::workflow_board::WorkflowBoardBrownfieldContext>,
     #[serde(default)]
     pub acceptance_criteria: Vec<WorkflowBoardAcceptanceCriterion>,
     #[serde(default)]
@@ -119,6 +125,9 @@ pub(crate) fn render_spec_markdown(
     } else {
         for ac in &fields.acceptance_criteria {
             let _ = writeln!(out, "- **{}**: {}", ac.id.trim(), ac.text.trim());
+            if let Some(condition) = &ac.not_applicable_when {
+                let _ = writeln!(out, "  - Not applicable when: {condition}");
+            }
         }
         let _ = writeln!(out);
     }
@@ -143,6 +152,16 @@ pub(crate) fn render_spec_markdown(
         let _ = writeln!(out);
     }
 
+    if let Some(context) = &fields.brownfield_context {
+        out.push_str(&crate::workflow_board_brownfield::render(context));
+    }
+    if let Some(preparation) = &fields.preparation_obligations {
+        let _ = writeln!(
+            out,
+            "## Native Preparation Obligations\n\n```json\n{}\n```\n",
+            serde_json::to_string_pretty(preparation).unwrap_or_default()
+        );
+    }
     let _ = writeln!(out, "## Wireframes");
     match fields
         .wireframes_index

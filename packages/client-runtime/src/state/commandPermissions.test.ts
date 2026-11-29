@@ -10,6 +10,7 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
@@ -171,9 +172,35 @@ describe("command permissions", () => {
     { method: WS_METHODS.workflowBoardApproveSpec, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.workflowBoardStartStage, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.workflowBoardExploreStep, scope: AuthOrchestrationOperateScope },
+    {
+      method: WS_METHODS.workflowBoardRecordDecisionFollowup,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardGetDecisionInvestigationProbeState,
+      scope: AuthOrchestrationReadScope,
+    },
+    { method: WS_METHODS.workflowBoardPreviewDecisionRevision, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardDecisionRevisionHistory, scope: AuthOrchestrationReadScope },
+    {
+      method: WS_METHODS.workflowBoardProposeDecisionRevision,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardAcceptDecisionRevision,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardWithdrawDecisionRevision,
+      scope: AuthOrchestrationOperateScope,
+    },
     { method: WS_METHODS.workflowBoardChallengeStep, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.workflowBoardUpdatePlan, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.workflowBoardApprovePlan, scope: AuthOrchestrationOperateScope },
+    {
+      method: WS_METHODS.workflowBoardSelectAcceptanceMethod,
+      scope: AuthOrchestrationOperateScope,
+    },
     { method: WS_METHODS.workflowBoardReturnForRevision, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.workflowBoardGetCardDiff, scope: AuthOrchestrationReadScope },
     { method: WS_METHODS.workflowBoardPauseCard, scope: AuthOrchestrationOperateScope },
@@ -186,6 +213,152 @@ describe("command permissions", () => {
       scope: AuthOrchestrationOperateScope,
     },
     { method: WS_METHODS.workflowBoardApproveDelivery, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.workflowBoardGetProductTarget, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardListDecisions, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardGetDecisionGraph, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardSetDecisionGraph, scope: AuthOrchestrationOperateScope },
+    {
+      method: WS_METHODS.workflowBoardGetDecisionDelegations,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardManageDecisionDelegation,
+      scope: AuthOrchestrationOperateScope,
+    },
+    { method: WS_METHODS.workflowBoardGetDesign, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardInspectDesignSources, scope: AuthFilesystemReadScope },
+    { method: WS_METHODS.workflowBoardApplyDesignCommand, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.workflowBoardGetRelease, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardGetRequirementTracePage, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardApplyReleaseCommand, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.workflowBoardRunReleaseNativeCheck, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.workflowBoardPreviewIntegrationRef, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardIntegrationRefRecovery, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardGetReviewRemediation, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardQualifyReviewFinding, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.workflowBoardAuthorizeStageDraft, scope: AuthOrchestrationOperateScope },
+    {
+      method: WS_METHODS.workflowBoardGetStageDraftAuthorization,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardRevokeStageDraftAuthorization,
+      scope: AuthOrchestrationOperateScope,
+    },
+    { method: WS_METHODS.workflowBoardAdoptAssessedCliDraft, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.workflowBoardConfirmCliSpecMapping, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.workflowBoardConfirmCliPlanMapping, scope: AuthOrchestrationOperateScope },
+    {
+      method: WS_METHODS.workflowBoardCompleteCliMethodCatalog,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardPreviewCliDecisionAdoption,
+      scope: AuthOrchestrationReadScope,
+    },
+    { method: WS_METHODS.workflowBoardAdoptCliDecisionGraph, scope: AuthOrchestrationOperateScope },
+    {
+      method: WS_METHODS.workflowBoardSelectCliComparisonOption,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardPreviewCliComponentAssurance,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardBindCliComponentAssurance,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardRunCliComponentAssurance,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardPreviewCliComponentAssuranceSet,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardBindCliComponentAssuranceSet,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardGetCliComponentAssuranceSet,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardPreviewCliVerificationOutput,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardGetCliVerificationOutputHistory,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardRunCliVerificationOutput,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardPreviewCliTitleReconciliation,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardGetCliTitleReconciliationHistory,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardAcceptCliTitleReconciliation,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardGetCliTitleSourceReviewHistory,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardProposeCliTitleSourceRevision,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardReviewCliTitleSourceRevision,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardPreviewCliSourceReturn,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardGetCliSourceReturnHistory,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardReturnCliSourceForRevision,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardPreviewCliOriginalSourceRestoration,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardGetCliOriginalSourceRestorationHistory,
+      scope: AuthOrchestrationReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardAcceptCliOriginalSourceRestoration,
+      scope: AuthOrchestrationOperateScope,
+    },
+    { method: WS_METHODS.workflowBoardAssessIntakeSources, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardGetLocalDeliveryTarget, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardRunLocalDelivery, scope: AuthOrchestrationOperateScope },
+    {
+      method: WS_METHODS.workflowBoardReconcileLocalDelivery,
+      scope: AuthOrchestrationOperateScope,
+    },
+    { method: WS_METHODS.workflowBoardGetExecutionObjective, scope: AuthOrchestrationReadScope },
+    {
+      method: WS_METHODS.workflowBoardApplyExecutionObjectiveCommand,
+      scope: AuthOrchestrationOperateScope,
+    },
+    { method: WS_METHODS.workflowBoardExportProductIntent, scope: AuthOrchestrationReadScope },
+    { method: WS_METHODS.workflowBoardApplyProductCommand, scope: AuthOrchestrationOperateScope },
   ])("requires the destination $scope grant for $method", ({ method, scope }) =>
     Effect.gen(function* () {
       const registry = yield* setup;
@@ -214,6 +387,43 @@ describe("command permissions", () => {
       yield* command.authorize(registry, env);
       registry.set(sessions(other), AsyncResult.success(grant(false)));
       expect(registry.get(command.permissionAtom(other))).toBe(false);
+    }),
+  );
+
+  it.effect.each([
+    {
+      method: WS_METHODS.workflowBoardAdvanceIntegrationRef,
+      secondaryScope: AuthSourceControlWriteScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardReconcileIntegrationRef,
+      secondaryScope: AuthSourceControlWriteScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardRunDecisionInvestigationProbe,
+      secondaryScope: AuthFilesystemReadScope,
+    },
+  ])("requires both destination grants for $method", ({ method, secondaryScope }) =>
+    Effect.gen(function* () {
+      const registry = yield* setup;
+      const command = createCommandPermissions(runtime, method);
+      const scopes = [secondaryScope, AuthOrchestrationOperateScope];
+      for (const scope of scopes) {
+        registry.set(
+          sessions(env),
+          AsyncResult.success({ ...grant(true), scopes: [scope], permissions: [scope] }),
+        );
+        expect(registry.get(command.permissionAtom(env))).toBe(false);
+        expect((yield* command.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
+          "EnvironmentAuthorizationError",
+        );
+      }
+      registry.set(
+        sessions(env),
+        AsyncResult.success({ ...grant(true), scopes, permissions: scopes }),
+      );
+      expect(registry.get(command.permissionAtom(env))).toBe(true);
+      yield* command.authorize(registry, env);
     }),
   );
 

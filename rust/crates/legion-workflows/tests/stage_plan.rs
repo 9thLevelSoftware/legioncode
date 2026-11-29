@@ -100,6 +100,7 @@ fn build_plan_brief_renders_all_sections_deterministically() {
         spec_brief: "Deliver four-column workflow board.".to_owned(),
         spec_markdown: "# Add Workflow Board\nBody".to_owned(),
         acceptance_criteria: vec![WorkflowBoardAcceptanceCriterion {
+            not_applicable_when: None,
             id: "AC-01".to_owned(),
             text: "Survives restart".to_owned(),
         }],

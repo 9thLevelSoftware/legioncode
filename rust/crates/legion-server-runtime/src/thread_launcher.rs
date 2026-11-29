@@ -140,6 +140,12 @@ impl ThreadLauncher {
             )
             .await?;
 
+        crate::workflow_board_preparation::require_materialized_launch(
+            &self.orchestrator,
+            &req,
+            worktree_path.as_deref().unwrap_or(&project.workspace_root),
+            canonical_project_id.as_str(),
+        )?;
         self.dispatch_and_finalize_thread(
             req,
             canonical_project_id,

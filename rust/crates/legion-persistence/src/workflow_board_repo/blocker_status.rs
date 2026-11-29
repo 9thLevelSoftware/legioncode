@@ -56,10 +56,11 @@ pub(crate) fn compute_card_blocker_status(
          JOIN workflow_board_review_runs r ON r.id = f.review_run_id
          WHERE f.card_id = ?1
            AND r.status NOT IN ('historical', 'stale')
-           AND (f.status = 'open' OR (f.status = 'resolved' AND f.disposition = 'fix'))",
+           AND (f.status = 'open' OR (f.status = 'resolved' AND f.disposition = 'fix'))
+           AND NOT EXISTS(SELECT 1 FROM workflow_board_review_remediation_obligations o WHERE o.card_id=f.card_id AND o.finding_id=f.id)",
         card_id,
         "count_unresolved_findings_blocker",
-    )?;
+    )? + i64::try_from(super::review_remediation::pending(conn,card_id)?.len()).map_err(|_|WorkflowBoardRepoError::PreconditionFailed("Too many remediation obligations".into()))?;
     let failed_reviews = count_rows(
         conn,
         "SELECT COUNT(*) FROM workflow_board_review_runs

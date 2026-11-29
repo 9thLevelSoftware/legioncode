@@ -344,12 +344,12 @@ pub fn seed_exploration_decisions(
 pub(crate) fn maybe_stale_on_explore(
     conn: &Connection,
     card_id: &str,
-    has_answers: bool,
-    is_first_round: bool,
+    commitment_changed: bool,
+    check_initial_seeds: bool,
     now: &str,
 ) -> Result<bool, WorkflowBoardRepoError> {
-    let has_decisions = has_answers
-        || (is_first_round
+    let has_decisions = commitment_changed
+        || (check_initial_seeds
             && conn
                 .query_row(
                     "SELECT 1 FROM workflow_board_decisions WHERE card_id = ?1 LIMIT 1",

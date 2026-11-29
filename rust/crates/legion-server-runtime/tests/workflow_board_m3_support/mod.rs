@@ -23,6 +23,7 @@ pub fn m3_task(
     depends_on: &[&str],
 ) -> WorkflowBoardTaskContract {
     WorkflowBoardTaskContract {
+        parent_id: None,
         id: None,
         task_id: id.to_owned(),
         title: format!("Task {id}"),
@@ -34,8 +35,10 @@ pub fn m3_task(
         files_forbidden: (!forbidden.is_empty())
             .then(|| forbidden.into_iter().map(str::to_owned).collect()),
         expected_artifacts: None,
+        required_outputs: None,
         verification_commands: Some(vec![vec!["git".to_owned(), "status".to_owned()]]),
         testing_method: WorkflowBoardTaskTestingMethod::TestFirst,
+        testing_intent: None,
         testing_limitations: None,
         status: None,
     }
@@ -128,12 +131,15 @@ pub async fn setup_approved_m3_card(
     let criteria: Vec<WorkflowBoardAcceptanceCriterion> = ac_mappings
         .iter()
         .map(|m| WorkflowBoardAcceptanceCriterion {
+            not_applicable_when: None,
             id: m.criterion_id.clone(),
             text: format!("Criterion {}", m.criterion_id),
         })
         .collect();
     let upd_spec = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid.clone(),
             expected_revision: created.summary.revision,
             title: None,
@@ -161,6 +167,11 @@ pub async fn setup_approved_m3_card(
     let (lenses, alternatives) = default_lenses_and_alts();
     let upd_plan = board
         .update_plan(&WorkflowBoardUpdatePlanInput {
+            required_preventive_controls: None,
+            exclusive_resources: None,
+            immutable_check_candidates: None,
+            preparation_artifacts: None,
+            acceptance_method_catalog: None,
             card_id: cid.clone(),
             expected_revision: app_spec.revision,
             lenses: Some(lenses),

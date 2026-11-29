@@ -85,18 +85,25 @@ pub(super) fn upsert_imported_children(
     upsert_historical_approvals(conn, card_id, card_revision, input.historical_approvals)?;
     if let Some(summary) = input.historical_review_summary {
         let rev_id = format!("hist-rev-{card_id}");
-        let recorded = input.historical_review_at.unwrap_or(now);
         conn.execute(
             "INSERT INTO workflow_board_review_runs (
                id, card_id, card_revision, status, verdict, summary,
                stale_reason, created_at, completed_at, updated_at
              ) VALUES (?1, ?2, ?3, 'historical', 'stale', ?4,
-                       'imported_historical_cli_review', ?5, ?5, ?6)
+                       'imported_historical_cli_review', ?5, ?6, ?5)
              ON CONFLICT(id) DO UPDATE SET
                card_revision = excluded.card_revision,
                summary = excluded.summary,
+               completed_at = excluded.completed_at,
                updated_at = excluded.updated_at",
-            params![rev_id, card_id, card_revision, summary, recorded, now],
+            params![
+                rev_id,
+                card_id,
+                card_revision,
+                summary,
+                now,
+                input.historical_review_at
+            ],
         )
         .map_err(|source| WorkflowBoardRepoError::Sqlite {
             operation: "upsert_historical_review_run",
@@ -302,8 +309,8 @@ fn upsert_check_receipts(
                 r.task_id,
                 card_revision,
                 r.argv_json,
-                input.spec_digest,
-                input.plan_digest,
+                r.spec_digest,
+                r.plan_digest,
                 r.exit_code,
                 r.log_ref,
                 r.stderr_excerpt,

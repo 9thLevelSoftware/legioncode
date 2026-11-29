@@ -5,12 +5,10 @@ use std::sync::Arc;
 
 use legion_contracts::orchestration::DomainEventPayload;
 use legion_orchestrator::Orchestrator;
-use legion_persistence::workflow_board_repo::types_m3::{
-    CompleteTaskInput, RecordReviewRunInput, ReviewFindingInput,
-};
+use legion_persistence::workflow_board_repo::types_m3::{RecordReviewRunInput, ReviewFindingInput};
 use legion_persistence::workflow_board_repo::{
-    complete_task, get_card_execution_detail, get_latest_stage_run_for_thread,
-    link_stage_run_thread, record_review_run,
+    get_card_execution_detail, get_latest_stage_run_for_thread, link_stage_run_thread,
+    record_review_run,
 };
 use legion_workflows::definitions::WorkflowDefinitionsManager;
 use legion_workflows::traits::AgentEnding;
@@ -21,26 +19,41 @@ use uuid::Uuid;
 use crate::outbox_state::utc_now_iso;
 use crate::workflow_board::ProjectWorkflowBoardService;
 use crate::workflow_board_checks::sync_card_json_file;
-use crate::workflow_board_diff::{
-    classify_contract_files, compute_turn_changed_files, load_task_baseline,
-};
 use crate::workflow_board_fs::{ensure_confined_card_dir, resolve_card_workspace_root};
 use crate::workflow_board_locks::acquire_card_lock;
 use crate::workflow_board_review_parse::parse_review_settlement;
-use crate::workflow_board_snapshot::compute_product_snapshot_digest;
 use crate::workflow_board_stage_m3_preflight::get_stage_run_by_id;
+use crate::workflow_board_task_settlement::settle_execute_attempt;
 use crate::workflow_driver_pump::read_turn_settlement;
+
+#[path = "workflow_board_result_recovery.rs"]
+pub(crate) mod result_recovery;
 
 /// Spawns the event-driven observer watching orchestrator turn settlements for board stage runs.
 pub(crate) fn spawn_board_turn_observer(
     board: ProjectWorkflowBoardService,
 ) -> tokio::task::JoinHandle<()> {
     let mut sub = board.orchestrator_ref().subscribe();
+    let mut changes = board.subscribe_changes();
     tokio::spawn(async move {
         process_settled_board_turns(&board).await;
-        while let Some(persisted) = sub.recv().await {
-            if let DomainEventPayload::RunUpdated { .. } = persisted.event.payload {
-                maybe_settle_thread_turn(&board, persisted.event.thread_id.as_str()).await;
+        board.process_execution_objectives().await;
+        loop {
+            tokio::select! {
+                event = sub.recv() => {
+                    let Some(persisted) = event else {break;};
+                    if let DomainEventPayload::RunUpdated { .. } = persisted.event.payload {
+                        maybe_settle_thread_turn(&board, persisted.event.thread_id.as_str()).await;
+                        board.process_execution_objectives().await;
+                    }
+                },
+                notification = changes.recv() => {
+                    match notification {
+                        Ok(project)=>board.process_project_execution_objectives(&project).await,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed)=>break,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_))=>board.process_execution_objectives().await,
+                    }
+                },
             }
         }
     })
@@ -70,6 +83,7 @@ pub(crate) async fn process_settled_board_turns(board: &ProjectWorkflowBoardServ
     for (thread_id, _) in candidates {
         maybe_settle_thread_turn(board, &thread_id).await;
     }
+    result_recovery::recover_execute_waits(board).await;
 }
 
 async fn maybe_settle_thread_turn(board: &ProjectWorkflowBoardService, thread_id: &str) {
@@ -143,7 +157,7 @@ async fn settle_execute_turn(
     let err_msg = (outcome_status == "failed").then_some(settlement.detail.as_str());
     let signal_info =
         persist_execute_settlement(orchestrator, stage_run_id, outcome_status, err_msg);
-    if let Some((pid, wf_run_id)) = signal_info {
+    if let Some((pid, wf_run_id, outcome)) = signal_info {
         notify_project(&pid);
         if let Some(rid) = wf_run_id
             && let Some(mgr) = workflow_manager
@@ -155,7 +169,7 @@ async fn settle_execute_turn(
                         run_id: rid.clone(),
                         wait: "await_execute_completion".to_owned(),
                     },
-                    json!({ "status": outcome_status }),
+                    json!({ "status": outcome }),
                     &format!("exec-{stage_run_id}"),
                     None,
                 )
@@ -169,95 +183,14 @@ fn persist_execute_settlement(
     stage_run_id: &str,
     outcome_status: &str,
     err_msg: Option<&str>,
-) -> Option<(String, Option<String>)> {
+) -> Option<(String, Option<String>, String)> {
     let conn = orchestrator.sink().db().lock().ok()?;
     let sr = get_stage_run_by_id(&conn, stage_run_id).ok().flatten()?;
-    if sr.status != "running" {
-        return None;
-    }
     let task_id = sr.task_id.as_deref()?;
-    let exec = get_card_execution_detail(&conn, &sr.card_id).ok()?;
-    let card = &exec.planning.card_detail.card;
-    let ws_root = resolve_card_workspace_root(&conn, card).ok()?;
-    let card_dir = ensure_confined_card_dir(&ws_root, &sr.card_id).ok()?;
-    let baseline = load_task_baseline(&card_dir, &sr.id);
-    let changed = compute_turn_changed_files(&ws_root, baseline.as_ref());
-    let task_row = exec.planning.tasks.iter().find(|t| t.task_id == task_id);
-    let allowed: Vec<String> = task_row
-        .and_then(|t| serde_json::from_str(&t.files_allowed_json).ok())
-        .unwrap_or_default();
-    let forbidden: Vec<String> = task_row
-        .and_then(|t| serde_json::from_str(&t.files_forbidden_json).ok())
-        .unwrap_or_default();
-    let classified = classify_contract_files(&ws_root, &changed, &allowed, &forbidden);
-    let snap = compute_product_snapshot_digest(&ws_root);
-    let now = utc_now_iso();
-
-    let changed_refs: Vec<&str> = classified
-        .changed_files
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let unexp_refs: Vec<&str> = classified
-        .unexpected_files
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let forb_refs: Vec<&str> = classified
-        .forbidden_files
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let rev_id = format!("rev-{}", Uuid::new_v4().simple());
-    let viol_id = format!("viol-{}", Uuid::new_v4().simple());
-
-    let updated = complete_task(
-        &conn,
-        &CompleteTaskInput {
-            card_id: &sr.card_id,
-            revision_id: &rev_id,
-            expected_revision: card.revision,
-            task_id,
-            outcome_status,
-            stage_run_id: Some(&sr.id),
-            thread_id: sr.thread_id.as_deref(),
-            workflow_run_id: sr.workflow_run_id.as_deref(),
-            diff_digest: Some(&classified.diff_digest),
-            product_snapshot_digest: Some(&snap),
-            error_message: err_msg,
-            violation_id: Some(&viol_id),
-            changed_files: &changed_refs,
-            unexpected_files: &unexp_refs,
-            forbidden_files: &forb_refs,
-        },
-        &now,
-    )
-    .ok()?;
-    let sr_status =
-        if unexp_refs.is_empty() && forb_refs.is_empty() && outcome_status == "completed" {
-            "completed"
-        } else {
-            "failed"
-        };
-    let _ = link_stage_run_thread(
-        &conn,
-        &legion_persistence::workflow_board_repo::types::LinkStageRunThreadInput {
-            id: &sr.id,
-            status: sr_status,
-            thread_id: sr.thread_id.as_deref(),
-            workflow_run_id: sr.workflow_run_id.as_deref(),
-            worktree_path: sr.worktree_path.as_deref(),
-            branch: sr.branch.as_deref(),
-            last_error: err_msg,
-            ended_at: Some(&now),
-        },
-        &now,
-    );
-    let _ = sync_card_json_file(&card_dir, &updated.planning.card_detail.card);
-    Some((
-        updated.planning.card_detail.card.project_id,
-        sr.workflow_run_id,
-    ))
+    let settled =
+        settle_execute_attempt(&conn, &sr, task_id, outcome_status, err_msg, &utc_now_iso())
+            .ok()?;
+    Some((settled.project_id, sr.workflow_run_id, settled.outcome))
 }
 
 async fn settle_review_turn(
@@ -313,25 +246,23 @@ fn persist_review_settlement(
     let mut failure_reason: Option<String> = None;
     if !already_recorded {
         let parsed = parse_review_settlement(settlement);
-        verdict_str.clone_from(&parsed.verdict);
-        if parsed.verdict == "failed" {
-            failure_reason.clone_from(&parsed.summary);
+        let proof = crate::workflow_board_review_source::review_source_proof(
+            &conn,
+            &sr.id,
+            &ws_root,
+            card.product_snapshot_digest.as_deref(),
+            &parsed.verdict,
+            parsed.summary.as_deref(),
+        )
+        .ok()?;
+
+        verdict_str.clone_from(&proof.verdict);
+        if proof.verdict == "failed" {
+            failure_reason.clone_from(&proof.summary);
         }
-        let snap = compute_product_snapshot_digest(&ws_root);
         let review_id = format!("rvw-{}", Uuid::new_v4().simple());
         let rev_id = format!("rev-{}", Uuid::new_v4().simple());
-        let finding_refs: Vec<ReviewFindingInput<'_>> = parsed
-            .findings
-            .iter()
-            .map(|f| ReviewFindingInput {
-                id: f.id.as_str(),
-                severity: f.severity.as_str(),
-                criterion_id: f.criterion_id.as_deref(),
-                file_path: f.file.as_deref(),
-                line: f.line,
-                message: f.message.as_str(),
-            })
-            .collect();
+        let finding_refs: Vec<_> = parsed.findings.iter().map(review_finding_input).collect();
         match record_review_run(
             &conn,
             &RecordReviewRunInput {
@@ -341,9 +272,9 @@ fn persist_review_settlement(
                 expected_revision: card.revision,
                 stage_run_id: Some(&sr.id),
                 thread_id: sr.thread_id.as_deref(),
-                snapshot_digest: Some(&snap),
-                verdict: &parsed.verdict,
-                summary: parsed.summary.as_deref(),
+                snapshot_digest: proof.snapshot_digest.as_deref(),
+                verdict: &proof.verdict,
+                summary: proof.summary.as_deref(),
                 findings: &finding_refs,
             },
             &now,
@@ -392,4 +323,17 @@ fn persist_review_settlement(
         &now,
     );
     Some((card.project_id.clone(), sr.workflow_run_id, verdict_str))
+}
+
+fn review_finding_input(
+    finding: &crate::workflow_board_review_parse::ParsedReviewFinding,
+) -> ReviewFindingInput<'_> {
+    ReviewFindingInput {
+        id: &finding.id,
+        severity: &finding.severity,
+        criterion_id: finding.criterion_id.as_deref(),
+        file_path: finding.file.as_deref(),
+        line: finding.line,
+        message: &finding.message,
+    }
 }

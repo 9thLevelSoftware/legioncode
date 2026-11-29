@@ -9,6 +9,7 @@
 pub mod async_log;
 pub mod env;
 pub mod ffi_boundary;
+pub mod file_identity;
 pub mod keep_awake;
 pub mod pipes;
 pub mod pty;
@@ -26,6 +27,8 @@ mod resource_monitor_sampler;
 mod resource_monitor_types;
 pub mod spawn_flags;
 pub mod supervisor;
+#[cfg(unix)]
+pub mod unix_process_group;
 pub mod win32_job;
 
 /// Returns the `ABI` version implemented by this quarantined `FFI` crate.

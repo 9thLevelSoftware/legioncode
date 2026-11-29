@@ -1,12 +1,16 @@
+import { WorkflowDecisionFollowupRecord } from "./workflowBoardDecisionFollowup.ts";
+import { WorkflowBoardAcceptanceProcedure } from "./workflowBoardAcceptance.ts";
+import { WorkflowBoardPreparationArtifacts } from "./workflowBoardPreparation.ts";
+import { WorkflowBoardImmutableCheckCandidates } from "./workflowBoardImmutableCheck.ts";
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
-  areDisjointTaskFiles,
   areDistinctPlanAlternatives,
   areUniqueAcCriterionIds,
   areUniqueLenses,
-  isAcyclicTaskDag,
+  hasAcyclicTaskHierarchy,
+  hasOrderedTaskFileClaims,
   isNotCredentialFilePath,
   isNotGitMetadataPath,
   isSafeArgvCommandFilter,
@@ -30,7 +34,12 @@ export const WorkflowBoardSafeInputPath = WorkflowBoardArtifactKey.check(
 );
 export type WorkflowBoardSafeInputPath = typeof WorkflowBoardSafeInputPath.Type;
 
-export const WorkflowBoardIntakeGoal = Schema.Literals(["greenfield", "change", "audit"]);
+export const WorkflowBoardIntakeGoal = Schema.Literals([
+  "greenfield",
+  "change",
+  "maintenance",
+  "audit",
+]);
 export type WorkflowBoardIntakeGoal = typeof WorkflowBoardIntakeGoal.Type;
 
 export const WorkflowBoardSourceInputDigest = Schema.Struct({
@@ -44,6 +53,16 @@ export const WorkflowBoardSpecIntakeAnalysis = Schema.Struct({
   inferredDecisions: Schema.Array(TrimmedNonEmptyString),
   missingDecisions: Schema.Array(TrimmedNonEmptyString),
   sourceDigest: Schema.NullOr(TrimmedNonEmptyString),
+  observedSources: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        path: WorkflowBoardArtifactKey,
+        digest: TrimmedNonEmptyString,
+        entryPoints: Schema.Array(TrimmedNonEmptyString),
+      }),
+    ),
+  ),
+  unexaminedScope: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type WorkflowBoardSpecIntakeAnalysis = typeof WorkflowBoardSpecIntakeAnalysis.Type;
 
@@ -73,6 +92,7 @@ export type WorkflowBoardExplorationDecisionStatus =
   typeof WorkflowBoardExplorationDecisionStatus.Type;
 
 export const WorkflowBoardExplorationDecision = Schema.Struct({
+  followup: Schema.optional(WorkflowDecisionFollowupRecord),
   id: TrimmedNonEmptyString,
   prompt: Schema.String,
   status: WorkflowBoardExplorationDecisionStatus,
@@ -81,6 +101,7 @@ export const WorkflowBoardExplorationDecision = Schema.Struct({
   explanation: Schema.optional(Schema.NullOr(Schema.String)),
   recommendation: Schema.optional(Schema.NullOr(Schema.String)),
   updatedAt: IsoDateTime,
+  dependsOn: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type WorkflowBoardExplorationDecision = typeof WorkflowBoardExplorationDecision.Type;
 
@@ -285,7 +306,40 @@ export const WorkflowBoardPlanningStrategy = Schema.Literals([
 ]);
 export type WorkflowBoardPlanningStrategy = typeof WorkflowBoardPlanningStrategy.Type;
 
+export const WorkflowBoardPlanOutcome = Schema.Struct({
+  id: Schema.String,
+  statement: Schema.String,
+  criterionIds: Schema.Array(Schema.String),
+  taskIds: Schema.Array(Schema.String),
+});
+export type WorkflowBoardPlanOutcome = typeof WorkflowBoardPlanOutcome.Type;
+
 export const WorkflowBoardStrategyMetadata = Schema.Struct({
+  outcomes: Schema.optional(Schema.NullOr(Schema.Array(WorkflowBoardPlanOutcome))),
+  probeExitCriterion: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        checkId: TrimmedNonEmptyString,
+        expectedExitCode: Schema.Literal(0),
+      }),
+    ),
+  ),
+  retirementGate: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        taskChecks: Schema.Array(
+          Schema.Struct({
+            taskId: TrimmedNonEmptyString,
+            checkId: TrimmedNonEmptyString,
+            expectedExitCode: Schema.Literal(0),
+          }),
+        ),
+        prerequisiteInputs: Schema.Array(
+          Schema.Struct({ path: WorkflowBoardSafeInputPath, digest: TrimmedNonEmptyString }),
+        ),
+      }),
+    ),
+  ),
   uncertainty: Schema.optional(TrimmedNonEmptyString),
   probeTaskId: Schema.optional(TrimmedNonEmptyString),
   dependentTaskIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
@@ -324,26 +378,89 @@ export const WorkflowBoardArgvCommand =
   Schema.NonEmptyArray(TrimmedNonEmptyString).check(isSafeArgvCommandFilter);
 export type WorkflowBoardArgvCommand = typeof WorkflowBoardArgvCommand.Type;
 
+export const WorkflowBoardRequiredTaskOutput = Schema.Struct({
+  path: WorkflowBoardNonGitArtifactKey.check(
+    Schema.makeFilter(
+      (path) =>
+        !["*", "?", "[", "]"].some((part) => path.includes(part)) &&
+        path !== ".legion/workflows" &&
+        !path.startsWith(".legion/workflows/"),
+      { expected: "an exact workspace file outside workflow metadata" },
+    ),
+  ),
+  change: Schema.Literal("newOrChanged"),
+  content: Schema.Literals(["present", "nonempty"]),
+});
+export type WorkflowBoardRequiredTaskOutput = typeof WorkflowBoardRequiredTaskOutput.Type;
+
+const RequiredTaskOutputs = Schema.Array(WorkflowBoardRequiredTaskOutput).check(
+  maxLengthFilter(20, "required outputs"),
+  Schema.makeFilter(
+    (outputs) => new Set(outputs.map((output) => output.path)).size === outputs.length,
+    { expected: "unique required output paths" },
+  ),
+);
+
+const testingIntentEncoder = new TextEncoder();
+const TestingIntentText = Schema.String.check(
+  Schema.makeFilter(
+    (text) => text.trim().length > 0 && testingIntentEncoder.encode(text).byteLength <= 8192,
+    { message: "Declared testing intent requires 1–8192 UTF-8 bytes per field." },
+  ),
+);
+
+const OrderedCheckPath = WorkflowBoardSafeInputPath.check(Schema.isPattern(/^[^*?[\]]+$/));
+export const WorkflowBoardTaskTestingOrderEvidence = Schema.Struct({
+  checkId: TrimmedNonEmptyString.check(
+    Schema.makeFilter((id) => testingIntentEncoder.encode(id).byteLength <= 256),
+  ),
+  testPaths: Schema.NonEmptyArray(OrderedCheckPath),
+  implementationPaths: Schema.NonEmptyArray(OrderedCheckPath),
+}).check(
+  Schema.makeFilter(
+    ({ testPaths, implementationPaths }) => {
+      const paths = [...testPaths, ...implementationPaths];
+      return paths.length <= 20 && new Set(paths).size === paths.length;
+    },
+    { expected: "at most 20 unique, disjoint test and implementation paths" },
+  ),
+);
+export type WorkflowBoardTaskTestingOrderEvidence =
+  typeof WorkflowBoardTaskTestingOrderEvidence.Type;
+
 export const WorkflowBoardTaskContract = Schema.Struct({
   id: Schema.optional(TrimmedNonEmptyString),
   taskId: TrimmedNonEmptyString,
   title: TrimmedNonEmptyString,
+  parentId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   dependsOn: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   blockedBy: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   blocks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   filesAllowed: Schema.NonEmptyArray(WorkflowBoardNonGitArtifactKey),
   filesForbidden: Schema.optional(Schema.Array(WorkflowBoardNonGitArtifactKey)),
   expectedArtifacts: Schema.optional(Schema.Array(WorkflowBoardArtifactKey)),
+  requiredOutputs: Schema.optional(RequiredTaskOutputs),
   verificationCommands: Schema.optional(Schema.Array(WorkflowBoardArgvCommand)),
   testingMethod: WorkflowBoardTaskTestingMethod,
+  testingIntent: Schema.optional(
+    Schema.Struct({
+      behavior: Schema.optional(TestingIntentText),
+      testInterface: Schema.optional(TestingIntentText),
+      orderEvidence: Schema.optional(Schema.NullOr(WorkflowBoardTaskTestingOrderEvidence)),
+    }),
+  ),
   testingLimitations: Schema.optional(Schema.NullOr(Schema.String)),
   status: Schema.optional(WorkflowBoardTaskStatus),
 }).check(
   Schema.makeFilter(
     (task) => {
       const taskId = task.taskId.trim();
+      if (task.parentId === taskId) return false;
+      if (task.testingIntent?.orderEvidence && task.testingMethod === "existing-checks")
+        return false;
       const forbidden = new Set((task.filesForbidden ?? []).map((p) => p.trim()));
-      if (!task.filesAllowed.every((p) => !forbidden.has(p.trim()))) {
+      const allowed = new Set(task.filesAllowed.map((p) => p.trim()));
+      if (allowed.size !== task.filesAllowed.length || [...allowed].some((p) => forbidden.has(p))) {
         return false;
       }
       const selfEdges = [
@@ -355,7 +472,7 @@ export const WorkflowBoardTaskContract = Schema.Struct({
     },
     {
       expected:
-        "a task contract whose `filesAllowed` and `filesForbidden` do not intersect and that does not depend on or block itself",
+        "a task contract with unique allowed files, no forbidden overlap, and no self-dependencies",
     },
   ),
 );
@@ -363,6 +480,7 @@ export type WorkflowBoardTaskContract = typeof WorkflowBoardTaskContract.Type;
 
 export const WorkflowBoardPlannedCheck = Schema.Struct({
   id: TrimmedNonEmptyString,
+  ownerTaskId: Schema.optionalKey(TrimmedNonEmptyString),
   criterionId: Schema.optional(TrimmedNonEmptyString),
   argv: WorkflowBoardArgvCommand,
   description: Schema.optional(Schema.NullOr(Schema.String)),
@@ -374,6 +492,7 @@ export type WorkflowBoardEvidenceMethod = typeof WorkflowBoardEvidenceMethod.Typ
 
 export const WorkflowBoardAcEvidenceMapping = Schema.Struct({
   criterionId: TrimmedNonEmptyString,
+  acceptanceProcedure: Schema.optional(WorkflowBoardAcceptanceProcedure),
   method: WorkflowBoardEvidenceMethod,
   checkIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   command: Schema.optional(WorkflowBoardArgvCommand),
@@ -384,13 +503,31 @@ export const WorkflowBoardAcEvidenceMapping = Schema.Struct({
 }).check(
   Schema.makeFilter(
     (mapping) => {
+      const procedure = mapping.acceptanceProcedure;
+      if (
+        (procedure?.expectedObservation.kind === "stdoutEquals" ||
+          procedure?.expectedObservation.kind === "checkObservation") &&
+        (mapping.method !== "automated" || !mapping.checkIds?.length)
+      ) {
+        return false;
+      }
+      if (
+        mapping.acceptanceProcedure &&
+        mapping.procedure !== undefined &&
+        mapping.procedure.trim() !== mapping.acceptanceProcedure.procedure.trim()
+      )
+        return false;
       if (mapping.method === "automated") {
         return mapping.command !== undefined || (mapping.checkIds?.length ?? 0) > 0;
       }
       if (mapping.method === "manual") {
-        return mapping.procedure !== undefined && mapping.procedure.trim().length > 0;
+        return (
+          mapping.acceptanceProcedure !== undefined ||
+          (mapping.procedure !== undefined && mapping.procedure.trim().length > 0)
+        );
       }
       return (
+        mapping.acceptanceProcedure !== undefined ||
         (mapping.externalRef !== undefined && mapping.externalRef.trim().length > 0) ||
         (mapping.externalSource !== undefined && mapping.externalSource.trim().length > 0) ||
         (mapping.procedure !== undefined && mapping.procedure.trim().length > 0)
@@ -404,7 +541,130 @@ export const WorkflowBoardAcEvidenceMapping = Schema.Struct({
 );
 export type WorkflowBoardAcEvidenceMapping = typeof WorkflowBoardAcEvidenceMapping.Type;
 
+export const OrdinaryAcceptanceMethodOption = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: Schema.Literals(["taskCheck", "integrationCheck", "manual", "external"]),
+  taskIds: Schema.Array(TrimmedNonEmptyString),
+  mapping: WorkflowBoardAcEvidenceMapping,
+});
+export type OrdinaryAcceptanceMethodOption = typeof OrdinaryAcceptanceMethodOption.Type;
+export const ComponentAssuranceMethodOption = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: Schema.Literal("assurance"),
+  taskIds: Schema.Array(TrimmedNonEmptyString),
+  assurance: Schema.Struct({
+    expectedObservation: TrimmedNonEmptyString,
+    phase: Schema.Literal("preDelivery"),
+    boundary: Schema.Literal("real"),
+    predicate: Schema.Struct({
+      kind: Schema.Literal("assuranceResult"),
+      validatorId: TrimmedNonEmptyString,
+      assetEntryId: TrimmedNonEmptyString,
+      assetEntryDigest: TrimmedNonEmptyString,
+      bindingDigest: TrimmedNonEmptyString,
+    }),
+  }),
+});
+export const AcceptanceMethodOption = Schema.Union([
+  OrdinaryAcceptanceMethodOption,
+  ComponentAssuranceMethodOption,
+]);
+export const AcceptanceMethodCatalogEntry = Schema.Struct({
+  criterionId: TrimmedNonEmptyString,
+  methods: Schema.Array(AcceptanceMethodOption).check(maxLengthFilter(8, "method options")),
+});
+export const AcceptanceMethodCatalog = Schema.Array(AcceptanceMethodCatalogEntry).check(
+  maxLengthFilter(100, "criterion method catalogs"),
+);
+export type AcceptanceMethodCatalogEntry = typeof AcceptanceMethodCatalogEntry.Type;
+export type AcceptanceMethodOption = typeof AcceptanceMethodOption.Type;
+export const AcceptanceMethodSelection = Schema.Struct({
+  selectionId: TrimmedNonEmptyString,
+  criterionId: TrimmedNonEmptyString,
+  methodId: TrimmedNonEmptyString,
+  catalogDigest: TrimmedNonEmptyString,
+  methodDigest: TrimmedNonEmptyString,
+  planApprovalId: TrimmedNonEmptyString,
+  cardRevision: PositiveInt,
+  selectedBy: TrimmedNonEmptyString,
+  selectedSession: TrimmedNonEmptyString,
+  selectedAt: TrimmedNonEmptyString,
+});
+export type AcceptanceMethodSelection = typeof AcceptanceMethodSelection.Type;
+export const AcceptanceMethodCatalogIdentity = Schema.Struct({
+  catalogDigest: TrimmedNonEmptyString,
+  methods: Schema.Array(
+    Schema.Struct({
+      criterionId: TrimmedNonEmptyString,
+      methodId: TrimmedNonEmptyString,
+      methodDigest: TrimmedNonEmptyString,
+    }),
+  ),
+});
+export type AcceptanceMethodCatalogIdentity = typeof AcceptanceMethodCatalogIdentity.Type;
+
+export const WorkflowBoardResourceKind = Schema.Literals([
+  "sharedSchema",
+  "port",
+  "database",
+  "generatedOutput",
+  "deploymentTarget",
+]);
+export type WorkflowBoardResourceKind = typeof WorkflowBoardResourceKind.Type;
+export const WorkflowBoardExclusiveResource = Schema.Struct({
+  taskId: TrimmedNonEmptyString,
+  kind: WorkflowBoardResourceKind,
+  key: Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9_.:-]{0,94}[a-z0-9])?$/)),
+}).check(
+  Schema.makeFilter(
+    (resource) => {
+      return (
+        resource.kind !== "port" ||
+        (/^(tcp|udp):[1-9][0-9]{0,4}$/.test(resource.key) &&
+          Number(resource.key.slice(4)) <= 65_535)
+      );
+    },
+    { description: "a canonical tcp:<port> or udp:<port> resource key" },
+  ),
+);
+export type WorkflowBoardExclusiveResource = typeof WorkflowBoardExclusiveResource.Type;
+export const WorkflowBoardExclusiveResources = Schema.Array(WorkflowBoardExclusiveResource).check(
+  maxLengthFilter(64, "exclusive resources"),
+);
+
+export const WorkflowBoardRequiredPreventiveControl = Schema.Union([
+  Schema.Struct({
+    control: Schema.Literal("networkDenied"),
+    stage: Schema.Literals(["execute", "review"]),
+    checkId: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    control: Schema.Literal("networkDenied"),
+    stage: Schema.Literal("check"),
+    checkId: TrimmedNonEmptyString,
+  }),
+]);
+export type WorkflowBoardRequiredPreventiveControl =
+  typeof WorkflowBoardRequiredPreventiveControl.Type;
+export const WorkflowBoardRequiredPreventiveControls = Schema.Array(
+  WorkflowBoardRequiredPreventiveControl,
+).check(
+  maxLengthFilter(16, "preventive controls"),
+  Schema.makeFilter(
+    (controls) =>
+      new Set(
+        controls.map((item) => (item.stage === "check" ? `check:${item.checkId}` : item.stage)),
+      ).size === controls.length,
+    { expected: "unique preventive controls per stage or Check" },
+  ),
+);
+
 export const WorkflowBoardPlanDocument = Schema.Struct({
+  exclusiveResources: Schema.optionalKey(WorkflowBoardExclusiveResources),
+  requiredPreventiveControls: Schema.optionalKey(WorkflowBoardRequiredPreventiveControls),
+  acceptanceMethodCatalog: Schema.optional(AcceptanceMethodCatalog),
+  immutableCheckCandidates: Schema.optional(WorkflowBoardImmutableCheckCandidates),
+  preparationArtifacts: Schema.optional(WorkflowBoardPreparationArtifacts),
   lenses: Schema.Array(WorkflowBoardPlanLensEntry),
   alternatives: Schema.Array(WorkflowBoardPlanAlternative),
   alternativesRevisionCount: NonNegativeInt,
@@ -445,9 +705,12 @@ export const WorkflowBoardPlanAlternativesPair = Schema.Array(WorkflowBoardPlanA
 );
 
 export const WorkflowBoardTaskContractsArray = Schema.Array(WorkflowBoardTaskContract).check(
-  Schema.makeFilter((tasks) => areDisjointTaskFiles(tasks) && isAcyclicTaskDag(tasks), {
+  Schema.makeFilter(hasAcyclicTaskHierarchy, {
+    expected: "in-plan parent task references without hierarchy cycles",
+  }),
+  Schema.makeFilter(hasOrderedTaskFileClaims, {
     expected:
-      "an acyclic task DAG with unique task IDs, valid dependency references, and mutually exclusive filesAllowed",
+      "an acyclic task DAG with valid dependencies and explicit ordering for shared filesAllowed",
   }),
 );
 

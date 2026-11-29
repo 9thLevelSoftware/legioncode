@@ -1,11 +1,46 @@
 //! SQLite queries for active pairing links, active sessions, and peer environment links.
 
-use rusqlite::{Connection, params};
+use legion_contracts::permissions::{EnvironmentScope, RpcCallerKind, caller_kind_from_subject};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
     AuthRecordsError, AuthSessionRow, ClientMetadataRow, PairingLinkRow, PeerLinkRecord, json_err,
     sqlite_err,
 };
+
+/// Checks an exact current grant without storing or reusing its bearer credential.
+pub fn active_human_session_grants(
+    conn: &Connection,
+    subject: &str,
+    session_id: &str,
+    scope: EnvironmentScope,
+    now_ms: i64,
+) -> Result<bool, AuthRecordsError> {
+    if caller_kind_from_subject(subject) != RpcCallerKind::Client {
+        return Ok(false);
+    }
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT scopes, expires_at FROM auth_sessions
+             WHERE session_id = ?1 AND subject = ?2 AND revoked_at IS NULL",
+            params![session_id, subject],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|err| sqlite_err("active_human_session_grants:select", err))?;
+    let Some((scopes, expires_at)) = row else {
+        return Ok(false);
+    };
+    if crate::ownership::parse_iso8601_utc_millis(&expires_at).is_none_or(|expiry| now_ms >= expiry)
+    {
+        return Ok(false);
+    }
+    let scopes: Vec<String> = serde_json::from_str(&scopes)
+        .map_err(|err| json_err("active_human_session_grants:scopes", err))?;
+    Ok(scopes
+        .iter()
+        .any(|grant| grant == "*" || grant == scope.as_str()))
+}
 
 /// Lists active non-bootstrap pairing links ordered by `created_at ASC, id ASC`.
 ///

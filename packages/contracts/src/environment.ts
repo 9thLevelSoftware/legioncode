@@ -228,6 +228,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
   /** Serves `workflowBoard.*` Project Workflow Board RPCs and subscriptions. */
   projectWorkflowBoard: Schema.optionalKey(Schema.Boolean),
+  /** Highest supported project product target contract version. */
+  projectProductWorkflowVersion: Schema.optionalKey(Schema.Int),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

@@ -144,7 +144,7 @@ async fn drive_spec_explore_challenge(
         let unres: Vec<Value> = exp["decisions"].as_array().map_or_default(|arr| {
             arr.iter()
                 .filter(|d| d["status"] == "unresolved")
-                .map(|d| json!({ "decisionId": d["id"], "action": "recommend" }))
+                .map(|d| json!({ "decisionId": d["id"], "action": "edit", "answer": d["recommendation"].as_str().unwrap_or("Persist host workflow state in SQLite and verify its approved meaning after restart.") }))
                 .collect()
         });
         if unres.is_empty() {
@@ -159,6 +159,14 @@ async fn drive_spec_explore_challenge(
         .await?;
         rev = exp["revision"].as_u64().ok_or("rev")?;
     }
+    assert!(
+        exp["decisions"]
+            .as_array()
+            .is_some_and(|decisions| decisions
+                .iter()
+                .all(|decision| decision["status"] != "unresolved")),
+        "all exploration recommendations require an explicit operator answer"
+    );
     let ch1 = call_ok(
         ws,
         "ch1",

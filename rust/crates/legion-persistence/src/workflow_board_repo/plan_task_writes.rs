@@ -153,6 +153,7 @@ fn serialize_task_contract_fields(
         }
     })?;
     let contract_digest = compute_task_contract_digest(&TaskDigestFields {
+        parent_id: t.parent_id,
         task_id: tid,
         title,
         blocked_by_json: &blocked_by_json,
@@ -298,14 +299,14 @@ fn insert_one_task_contract(
            verification_commands_json, testing_method, testing_boundary,
            contract_digest, active_stage_run_id, started_at, completed_at,
            attempt_count, last_error, last_diff_digest, blocker_reason,
-           created_at, updated_at
+           created_at, updated_at, parent_id
          ) VALUES (
            ?1, ?2, ?3, ?4, ?5, ?6, ?7,
            ?8, ?9, ?10,
            ?11, ?12, ?13,
            ?14, ?15, ?16, ?17,
            ?18, ?19, ?20, ?21,
-           ?22, ?23
+           ?22, ?23, ?24
          )",
         params![
             card_id,
@@ -331,6 +332,7 @@ fn insert_one_task_contract(
             rt.blocker_reason,
             rt.created_at,
             now,
+            t.parent_id,
         ],
     )
     .map_err(|source| WorkflowBoardRepoError::Sqlite {

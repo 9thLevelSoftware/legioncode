@@ -90,6 +90,7 @@ fn builtins_register_execute_and_review_and_briefs_render_contracts() {
         plan_digest: "sha256:plan1".to_owned(),
         product_snapshot_digest: Some("sha256:snap1".to_owned()),
         task: WorkflowBoardTaskContract {
+            parent_id: None,
             id: None,
             task_id: "TSK-1".to_owned(),
             title: "Write widget".to_owned(),
@@ -100,18 +101,22 @@ fn builtins_register_execute_and_review_and_briefs_render_contracts() {
             files_allowed: vec!["src/**".to_owned()],
             files_forbidden: Some(vec!["secrets/**".to_owned()]),
             expected_artifacts: Some(vec!["src/widget.rs".to_owned()]),
+            required_outputs: None,
             verification_commands: Some(vec![vec!["cargo".to_owned(), "test".to_owned()]]),
             testing_method: WorkflowBoardTaskTestingMethod::RegressionFirst,
+            testing_intent: None,
             testing_limitations: None,
         },
         completed_task_ids: Vec::new(),
         planned_checks: vec![WorkflowBoardPlannedCheck {
+            owner_task_id: None,
             id: "chk-1".to_owned(),
             argv: vec!["cargo".to_owned(), "test".to_owned()],
             criterion_id: Some("AC-01".to_owned()),
             description: Some("Run tests".to_owned()),
         }],
         acceptance_criteria: vec![WorkflowBoardAcceptanceCriterion {
+            not_applicable_when: None,
             id: "AC-01".to_owned(),
             text: "Must compile".to_owned(),
         }],
@@ -139,10 +144,12 @@ fn builtins_register_execute_and_review_and_briefs_render_contracts() {
         product_snapshot_digest: "sha256:snap1".to_owned(),
         spec_summary: "Widget feature spec".to_owned(),
         acceptance_criteria: vec![WorkflowBoardAcceptanceCriterion {
+            not_applicable_when: None,
             id: "AC-01".to_owned(),
             text: "Must compile".to_owned(),
         }],
         ac_mappings: vec![WorkflowBoardAcEvidenceMapping {
+            acceptance_procedure: None,
             criterion_id: "AC-01".to_owned(),
             method: WorkflowBoardEvidenceMethod::Automated,
             check_ids: Some(vec!["chk-1".to_owned()]),

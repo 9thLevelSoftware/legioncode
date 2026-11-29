@@ -40,11 +40,14 @@ pub fn sample_summary() -> WorkflowBoardCardSummary {
 
 fn sample_spec() -> WorkflowBoardSpecDocument {
     WorkflowBoardSpecDocument {
+        preparation_obligations: None,
+        brownfield_context: None,
         title: "Add project workflow board".to_owned(),
         brief: "Ship a 4-stage board".to_owned(),
         source_type: WorkflowBoardSpecSourceType::Idea,
         assistance_mode: WorkflowBoardAssistanceMode::Balanced,
         acceptance_criteria: vec![WorkflowBoardAcceptanceCriterion {
+            not_applicable_when: None,
             id: "AC-01".to_owned(),
             text: "Card persists across restart".to_owned(),
         }],
@@ -54,6 +57,7 @@ fn sample_spec() -> WorkflowBoardSpecDocument {
         spec_digest: Some("sha256:abc123".to_owned()),
         updated_at: "2026-11-24T00:30:00Z".to_owned(),
         intake_goal: None,
+        maintenance_intake: None,
         brief_path: None,
         brief_digest: None,
         source_digest: None,
@@ -63,12 +67,37 @@ fn sample_spec() -> WorkflowBoardSpecDocument {
     }
 }
 
+fn sample_spec_approval() -> WorkflowBoardApprovalReceipt {
+    WorkflowBoardApprovalReceipt {
+        id: WorkflowBoardApprovalId::new("apr-1").expect("approval id"),
+        gate: WorkflowBoardApprovalGate::Spec,
+        status: WorkflowBoardApprovalStatus::Valid,
+        revision: 3,
+        artifact_digest: "sha256:abc123".to_owned(),
+        spec_digest: Some("sha256:abc123".to_owned()),
+        wireframes_digest: None,
+        approved_at: "2026-11-24T00:45:00Z".to_owned(),
+        approved_by: "client".to_owned(),
+        approved_session: None,
+        plan_digest: None,
+        tasks_digest: None,
+        checks_digest: None,
+        acceptance_criteria_ids: None,
+        product_snapshot_digest: None,
+    }
+}
+
 pub fn sample_detail() -> WorkflowCardDetail {
     let summary = sample_summary();
     let model_selection: ModelSelection =
         serde_json::from_value(json!({ "instanceId": "devReplay", "model": "dev-replay" }))
             .expect("model selection");
     WorkflowCardDetail {
+        cli_adoption_review: None,
+        acceptance_method_catalog_identity: None,
+        acceptance_method_selections: None,
+        assurance_profiles: None,
+        stage_usage: None,
         summary,
         workspace_strategy: WorkspaceStrategy::ExistingWorktree {
             worktree_path: "/repo/.worktrees/card-1".to_owned(),
@@ -78,22 +107,7 @@ pub fn sample_detail() -> WorkflowCardDetail {
         runtime_mode: Some(RuntimeMode::AutoAcceptEdits),
         interaction_mode: Some(ProviderInteractionMode::Plan),
         spec: sample_spec(),
-        spec_approval: Some(WorkflowBoardApprovalReceipt {
-            id: WorkflowBoardApprovalId::new("apr-1").expect("approval id"),
-            gate: WorkflowBoardApprovalGate::Spec,
-            status: WorkflowBoardApprovalStatus::Valid,
-            revision: 3,
-            artifact_digest: "sha256:abc123".to_owned(),
-            spec_digest: Some("sha256:abc123".to_owned()),
-            wireframes_digest: None,
-            approved_at: "2026-11-24T00:45:00Z".to_owned(),
-            approved_by: "client".to_owned(),
-            plan_digest: None,
-            tasks_digest: None,
-            checks_digest: None,
-            acceptance_criteria_ids: None,
-            product_snapshot_digest: None,
-        }),
+        spec_approval: Some(sample_spec_approval()),
         stage_runs: vec![WorkflowBoardStageRunLink {
             id: WorkflowBoardStageRunId::new("sr-1").expect("stage run id"),
             stage: WorkflowBoardStageRunStage::Plan,
@@ -117,6 +131,7 @@ pub fn sample_detail() -> WorkflowCardDetail {
             ended_at: None,
         }],
         revisions: vec![WorkflowBoardRevisionEntry {
+            change_disposition: None,
             revision: 1,
             stage: WorkflowBoardStage::Spec,
             kind: "card_created".to_owned(),

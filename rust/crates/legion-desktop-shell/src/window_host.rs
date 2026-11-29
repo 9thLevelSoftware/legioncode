@@ -29,6 +29,9 @@ pub use crate::window_host_types::{
     BaseDirOrigin, DesktopExitReason, DesktopHostError, DesktopLaunchConfig, DesktopRunReport,
     DesktopSidecarPolicy, DesktopUserEvent, WebviewSmokeChecks,
 };
+#[cfg(all(test, target_os = "windows"))]
+#[path = "window_host_renderer_proof.rs"]
+mod renderer_proof;
 
 struct WebviewRuntimeSpec<'a> {
     config: &'a DesktopLaunchConfig,
@@ -107,9 +110,10 @@ pub fn launch_desktop_window(
         &window,
         &mut web_context,
     )?;
-    let watchdog = config
-        .headless_smoke
-        .then(|| spawn_smoke_watchdog(config.smoke_timeout_ms, proxy));
+    let watch = config.headless_smoke;
+    #[cfg(all(test, target_os = "windows"))]
+    let watch = watch || renderer_proof::active();
+    let watchdog = watch.then(|| spawn_smoke_watchdog(config.smoke_timeout_ms, proxy));
 
     let event_tracker = tracker.clone();
     event_loop.run_return(move |event, _, control_flow| {
@@ -274,6 +278,10 @@ fn build_desktop_webview(
             resp
         })
         .with_ipc_handler(move |request| {
+            #[cfg(all(test, target_os = "windows"))]
+            if renderer_proof::receive(request.body(), &ipc_proxy) {
+                return;
+            }
             handle_webview_ipc(request.body(), &ipc_router, &ipc_tracker, &ipc_proxy);
         })
         .with_on_page_load_handler(move |event, _url| {
@@ -286,6 +294,10 @@ fn build_desktop_webview(
         .with_url(spec.initial_url);
     if let Some(script) = spec.init_script {
         web_builder = web_builder.with_initialization_script(script);
+    }
+    #[cfg(all(test, target_os = "windows"))]
+    if renderer_proof::active() {
+        web_builder = web_builder.with_initialization_script(renderer_proof::SCRIPT);
     }
 
     #[cfg(target_os = "linux")]
@@ -315,6 +327,10 @@ fn handle_loop_event(
     control_flow: &mut ControlFlow,
 ) {
     match event {
+        #[cfg(all(test, target_os = "windows"))]
+        Event::UserEvent(DesktopUserEvent::RendererProofNavigate) => {
+            let _ = webview.evaluate_script(renderer_proof::NAVIGATION_SCRIPT);
+        }
         Event::WindowEvent {
             event: WindowEvent::CloseRequested,
             ..

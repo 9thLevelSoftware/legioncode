@@ -93,6 +93,38 @@ function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
 }
 
 describe("FileBrowserPanel", () => {
+  it("does not present an incomplete path search as an exhaustive zero or known additional matches", async () => {
+    const original = { ...pathSearch };
+    using _restore = { [Symbol.dispose]: () => Object.assign(pathSearch, original) };
+    pathSearch.truncated = true;
+    const view = () => (
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-partial-search"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />
+    );
+    await using screen = await render(view());
+    await page.getByRole("searchbox", { name: "Search repo files" }).fill("no-known-path");
+    await expect
+      .element(
+        page.getByText("Search incomplete. Refine your search or try again.", { exact: true }),
+      )
+      .toBeVisible();
+    await expect
+      .element(page.getByText("No matches in searched paths.", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(page.getByText("No matching files.", { exact: true }))
+      .not.toBeInTheDocument();
+    pathSearch.truncated = false;
+    await screen.rerender(view());
+    await expect.element(page.getByText("No matching files.", { exact: true })).toBeVisible();
+  });
   it("copies with the pointer and returns to the row after keyboard dismissal", async () => {
     await using _screen = await render(
       <FileBrowserPanel

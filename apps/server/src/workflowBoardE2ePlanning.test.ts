@@ -2064,7 +2064,7 @@ it.live(
 );
 
 it.live(
-  "[F11-T2-01] rejects overlapping filesAllowed across sequential or parallel tasks",
+  "[F11-T2-01] allows ordered file handoff and rejects overlap between parallel tasks",
   runPlanningTest(async (harness) => {
     const projectId = await registerProject(
       harness,
@@ -2074,10 +2074,10 @@ it.live(
     );
     const specCard = await createSpecAndApprove(harness, projectId, "F11-T2-01");
 
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.updatePlan", {
+    const update = (dependsOn: ReadonlyArray<string>, expectedRevision: number) =>
+      harness.rpc.callUnary<{ readonly revision: number }>("workflowBoard.updatePlan", {
         cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
+        expectedRevision,
         strategy: "outcomes",
         granularity: "balanced",
         tasks: [
@@ -2092,14 +2092,15 @@ it.live(
           {
             taskId: "TSK-0002",
             title: "Task 2",
-            dependsOn: ["TSK-0001"],
+            dependsOn,
             filesAllowed: ["src/shared.ts"],
             filesForbidden: [],
             testingMethod: "existing-checks",
           },
         ],
-      }),
-    );
+      });
+    await expectRpcFailure(() => update([], specCard.revision));
+    await update(["TSK-0001"], specCard.revision);
   }),
 );
 

@@ -173,6 +173,9 @@ pub struct WorkflowBoardExternalEditRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardRecoveryState {
+    /// Current bound workspace availability gap, without asserting an external file edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_gap: Option<String>,
     /// Count of incomplete write-journal entries.
     pub incomplete_journal_count: u64,
     /// Incomplete write-journal entries.
@@ -190,6 +193,8 @@ pub struct WorkflowBoardRecoveryState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardPlannedCheckReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub immutable_input: Option<WorkflowBoardImmutableCheckInputReceipt>,
     /// Receipt row ID, if persisted.
     #[serde(
         default,
@@ -264,6 +269,14 @@ pub struct WorkflowBoardPlannedCheckReceipt {
     pub executed_at: Option<String>,
     /// Last update timestamp.
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBoardImmutableCheckInputReceipt {
+    pub path: String,
+    pub digest: String,
+    pub sandbox_digest: String,
 }
 
 /// Structured finding produced during an independent fresh-thread review.
@@ -348,6 +361,20 @@ pub struct WorkflowBoardReviewReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardAcObservationRecord {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::acceptance::deserialize_applicability_observation"
+    )]
+    pub applicability_observation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_procedure: Option<super::WorkflowBoardAcceptanceProcedure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub procedure_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_procedure_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_boundary: Option<super::WorkflowBoardAcceptanceBoundary>,
     /// Acceptance criterion ID (`AC-*`).
     #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
     pub criterion_id: String,

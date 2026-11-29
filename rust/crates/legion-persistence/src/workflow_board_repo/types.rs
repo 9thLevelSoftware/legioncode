@@ -62,6 +62,7 @@ pub struct CardSummary {
     pub spec_approval_status: Option<String>,
     pub plan_approved_revision: Option<i64>,
     pub plan_approval_status: Option<String>,
+    pub delivery_receipt_status: Option<String>,
     pub active_thread_id: Option<String>,
     pub incomplete_journal_count: i64,
     pub external_edit_state: Option<String>,

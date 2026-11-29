@@ -38,8 +38,16 @@ mod tasks_webhooks_mcp;
 mod vcs_git;
 mod vcs_review;
 mod workflow_board;
+mod workflow_board_cli_adoption;
+mod workflow_board_cli_component_assurance;
+mod workflow_board_cli_confirm;
+mod workflow_board_cli_decisions;
+mod workflow_board_cli_method_completion;
+mod workflow_board_local_delivery;
 mod workflow_board_m3;
 mod workflow_board_m4;
+mod workflow_board_title_reconciliation;
+mod workflow_board_verification_output;
 pub(crate) mod workflows_feedback;
 mod workspace_folders_rpc;
 mod workspace_walk;
@@ -64,6 +72,29 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::AppState;
+pub(super) use workflow_board::dispatch_advance_integration_ref;
+pub(super) use workflow_board::dispatch_authenticated_board_action;
+pub(super) use workflow_board::dispatch_execution_objective_command;
+pub(super) use workflow_board::dispatch_manual_acceptance;
+pub(super) use workflow_board::dispatch_reconcile_integration_ref;
+pub(super) use workflow_board::dispatch_workflow_approval;
+pub(super) use workflow_board_local_delivery::dispatch_local_delivery;
+pub(super) use workflow_board_title_reconciliation::dispatch_title_reconciliation;
+pub(super) use workflow_board_verification_output::dispatch_verification_output;
+mod workflow_board_authority;
+pub(super) use workflow_board::{dispatch_release_command, dispatch_release_native_check};
+pub(super) use workflow_board_authority::{
+    dispatch_review_remediation, dispatch_stage_draft_authorization,
+};
+pub(super) use workflow_board_cli_adoption::dispatch_assessed_cli_adoption;
+pub(super) use workflow_board_cli_component_assurance::{
+    dispatch_component_assurance, dispatch_component_assurance_set,
+};
+pub(super) use workflow_board_cli_confirm::dispatch_cli_mapping_confirmation;
+pub(super) use workflow_board_cli_decisions::{
+    dispatch_cli_comparison_selection, dispatch_cli_decision_adoption,
+};
+pub(super) use workflow_board_cli_method_completion::dispatch_cli_method_completion;
 
 /// Dispatches a single unary WebSocket RPC call against live `legioncode serve` state.
 pub(crate) async fn dispatch(state: &Arc<AppState>, tag: &str, payload: Value) -> RpcExit {

@@ -161,6 +161,8 @@ pub async fn create_and_approve_card(
 
     let updated = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid.clone(),
             expected_revision: created.summary.revision,
             title: None,
@@ -168,6 +170,7 @@ pub async fn create_and_approve_card(
             intake_goal: None,
             input_paths: None,
             acceptance_criteria: Some(vec![WorkflowBoardAcceptanceCriterion {
+                not_applicable_when: None,
                 id: "AC-01".to_owned(),
                 text: "Persists across restart".to_owned(),
             }]),
@@ -327,7 +330,7 @@ pub async fn verify_journal_recovery_and_external_edit(
     orig_spec: &str,
     created_rev: u64,
 ) -> TestResult {
-    let torn_tmp = card_dir.join("spec.md.wj-torn.tmp");
+    let torn_tmp = card_dir.join("spec.md.wj-uncommitted-staged.tmp");
     fs::write(&torn_tmp, "torn bytes")?;
     let orphan_tmp = card_dir.join("spec.md.tmp");
     fs::write(&orphan_tmp, "orphan bytes")?;
@@ -357,11 +360,13 @@ pub async fn verify_journal_recovery_and_external_edit(
         assert!(report.temp_files_cleaned >= 1);
     }
     assert!(!torn_tmp.exists());
-    assert!(!orphan_tmp.exists());
+    assert_eq!(fs::read_to_string(&orphan_tmp)?, "orphan bytes");
     assert_eq!(fs::read_to_string(spec_path)?, orig_spec);
 
     let updated = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid.clone(),
             expected_revision: created_rev,
             title: None,
@@ -369,6 +374,7 @@ pub async fn verify_journal_recovery_and_external_edit(
             intake_goal: None,
             input_paths: None,
             acceptance_criteria: Some(vec![WorkflowBoardAcceptanceCriterion {
+                not_applicable_when: None,
                 id: "AC-01".to_owned(),
                 text: "Journal rollback preserves the spec".to_owned(),
             }]),

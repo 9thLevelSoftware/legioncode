@@ -214,15 +214,43 @@ fn append_expected_contract(md: &mut String, custom: &str) {
     }
     let _ = writeln!(
         md,
-        "- Address all six design lenses (UX, functional, architecture, quality, infrastructure, delivery) with explicit applicability decisions."
+        "- For this native card, first call `legion_workflow_board_read_brief`. If it advertises `plan` in `allowedProposalKinds`, use `legion_workflow_board_propose` with `stage: \"plan\"`, `kind: \"plan\"`, the current `expectedRevision`, and recognized Plan sections at the top level. Re-read after each accepted proposal."
     );
     let _ = writeln!(
         md,
-        "- Compare two materially different design alternatives for applicable stages and record selection rationale."
+        "- If bound Plan tools are unavailable, keep the draft in your reply and ask the operator to authorize this Plan thread and start a fresh turn. Local CLI planning applies only to a separately identified CLI-owned workflow; do not substitute it or direct native metadata edits for this card's bound proposal."
     );
     let _ = writeln!(
         md,
-        "- Produce a task DAG with strategy, granularity, exclusive file ownership (`filesAllowed` / `filesForbidden`), planned checks (argv-only), and criterion-to-evidence mappings for every `AC-*`."
+        "- Propose task contracts without task execution `status`. Human approval, acceptance evidence and stage completion are separate operations; this draft grant does not authorize them."
+    );
+    let _ = writeln!(
+        md,
+        "- Address all six design lenses in the `lenses` array. Use the exact `lens` values `ux`, `functional`, `architecture`, `quality`, `infrastructure`, and `delivery`. Include `applicable` and provide `summary` when true or `reason` when false."
+    );
+    let _ = writeln!(
+        md,
+        "- Compare two materially different design alternatives. Each `alternatives` item requires `id`, `title`, `summary`, and a `tradeoffs` string. Put your preferred ID in `selectedAlternativeId` and explain the choice in `selectionRationale`."
+    );
+    let _ = writeln!(
+        md,
+        "- In a complete Plan proposal send `strategy`, `granularity`, `tasks`, `checks`, and `acMappings` together with the lenses and alternatives. Link each accepted `AC-*` in `acMappings` to its evidence method and, for automated evidence, its `checkIds`."
+    );
+    let _ = writeln!(
+        md,
+        "- Every task needs `taskId`, `title`, `filesAllowed`, and `testingMethod` set to `test-first`, `regression-first`, or `existing-checks`. Use `blockedBy` for prerequisites. Each planned check uses an `id` and a direct `argv` array."
+    );
+    let _ = writeln!(
+        md,
+        "- List exact workspace-relative file paths with slash separators in `filesAllowed` and `filesForbidden`, such as `src/session.ts`."
+    );
+    let _ = writeln!(
+        md,
+        "- Supply `strategyRationale` for `custom`. Supply `uncertainty` and `probeTaskId` in `strategyMetadata` for `risk-first`, or `compatibilityWindow`, `transitionStep`, and `retirementPrereq` for `expand-contract`."
+    );
+    let _ = writeln!(
+        md,
+        "- Share an exact `filesAllowed` path only when an explicit dependency path orders the tasks. Keep unordered tasks' allowed paths disjoint and respect each task's forbidden paths."
     );
     let _ = writeln!(
         md,

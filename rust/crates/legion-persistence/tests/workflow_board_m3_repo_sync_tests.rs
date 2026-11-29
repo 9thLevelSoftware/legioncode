@@ -124,6 +124,7 @@ fn retry_step_task_and_stage_guards_clear_current_task() -> TestResult {
         retry_step(
             conn,
             &RetryStepInput {
+                change_disposition: None,
                 card_id: "card-retry",
                 revision_id: "r-bad-ip",
                 expected_revision: started.planning.card_detail.card.revision,
@@ -175,6 +176,7 @@ fn resolve_violation_and_fail_clean(
         retry_step(
             conn,
             &RetryStepInput {
+                change_disposition: None,
                 card_id: "card-retry",
                 revision_id: "r-open-viol",
                 expected_revision: viol_rev,
@@ -246,6 +248,7 @@ fn assert_task_and_stage_retry_clear_current_task(
     let retried_task = retry_step(
         conn,
         &RetryStepInput {
+            change_disposition: None,
             card_id: "card-retry",
             revision_id: "r-ret-t1",
             expected_revision: rev,
@@ -288,6 +291,7 @@ fn assert_task_and_stage_retry_clear_current_task(
     let stage_retried = retry_step(
         conn,
         &RetryStepInput {
+            change_disposition: None,
             card_id: "card-retry",
             revision_id: "r-st-reset",
             expected_revision: started2.planning.card_detail.card.revision,

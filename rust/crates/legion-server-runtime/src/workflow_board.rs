@@ -3,6 +3,28 @@
 //! `challengeStep`, `updatePlan`, `approvePlan`, `returnForRevision`, `startStage`, `getCard`,
 //! `getArtifact`, `getBoardSnapshot`, `subscribe_changes`, and startup crash recovery).
 
+#[path = "workflow_board_design.rs"]
+mod design;
+#[path = "workflow_board_method_selection.rs"]
+mod method_selection;
+#[path="workflow_board_decision_probe.rs"]
+mod decision_probe;
+#[path = "workflow_board_decision_revision.rs"]
+mod decision_revision;
+#[path = "workflow_board_objective.rs"]
+mod objective;
+#[path = "workflow_board_objective_rpc.rs"]
+mod objective_rpc;
+#[path = "workflow_board_product.rs"]
+mod product;
+pub(crate) use objective::process::record as record_objective_process_owner;
+pub(crate) use objective::{verify_objective_launch, verify_objective_review_launch};
+#[path = "workflow_board_release.rs"]
+mod release;
+#[path = "workflow_board_review_remediation.rs"]
+mod review_remediation;
+pub(crate) use release::verify_accepted_commit_source;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,13 +35,15 @@ use legion_contracts::workflow_board::{
     WorkflowBoardApproveSpecInput, WorkflowBoardApproveSpecResult, WorkflowBoardArtifact,
     WorkflowBoardArtifactKind, WorkflowBoardChallengeStepInput, WorkflowBoardChallengeStepResult,
     WorkflowBoardCreateCardInput, WorkflowBoardExploreStepInput, WorkflowBoardExploreStepResult,
-    WorkflowBoardGetArtifactInput, WorkflowBoardGetCardInput, WorkflowBoardRequestError,
+    WorkflowBoardGetArtifactInput, WorkflowBoardGetCardInput, WorkflowBoardIntakeSourceAssessment,
+    WorkflowBoardRequestError,
     WorkflowBoardRequestErrorCode, WorkflowBoardReturnForRevisionInput,
     WorkflowBoardReturnForRevisionResult, WorkflowBoardStartStageInput,
     WorkflowBoardStartStageResult, WorkflowBoardUpdatePlanInput, WorkflowBoardUpdatePlanResult,
     WorkflowBoardUpdateSpecInput, WorkflowBoardUpdateSpecResult, WorkflowCardDetail,
 };
 use legion_orchestrator::Orchestrator;
+use legion_persistence::product_target_repo::get_product_revision;
 use legion_persistence::workflow_board_repo::{get_board_snapshot, get_card_detail};
 use legion_workflows::definitions::WorkflowDefinitionsManager;
 use legion_workflows::sha256_prefixed;
@@ -55,6 +79,9 @@ pub struct ProjectWorkflowBoardService {
     environment_id: EnvironmentId,
     workflow_manager: Option<Arc<WorkflowDefinitionsManager>>,
     changes: broadcast::Sender<String>,
+    objective_worker: Arc<tokio::sync::Mutex<()>>,
+    component_asset_catalog: Option<PathBuf>,
+    local_delivery_config: Option<PathBuf>,
 }
 
 impl ProjectWorkflowBoardService {
@@ -75,7 +102,36 @@ impl ProjectWorkflowBoardService {
             environment_id,
             workflow_manager,
             changes,
+            objective_worker: Arc::new(tokio::sync::Mutex::new(())),
+            local_delivery_config: std::env::var_os("LEGIONCODE_WORKFLOW_LOCAL_DELIVERY_CONFIG")
+                .map(PathBuf::from),
+            component_asset_catalog: std::env::var_os(
+                "LEGIONCODE_WORKFLOW_COMPONENT_ASSET_CATALOG",
+            )
+            .map(PathBuf::from),
         }
+    }
+
+    #[must_use]
+    pub fn with_component_asset_catalog(mut self, path: PathBuf) -> Self {
+        self.component_asset_catalog = Some(path);
+        self
+    }
+
+    #[must_use]
+    pub fn with_local_delivery_config(mut self, path: PathBuf) -> Self {
+        self.local_delivery_config = Some(path);
+        self
+    }
+    pub(crate) fn local_delivery_config_path(&self) -> Option<&std::path::Path> {
+        self.local_delivery_config.as_deref()
+    }
+
+    pub(crate) fn component_asset_catalog_path(&self) -> Option<&std::path::Path> {
+        self.component_asset_catalog.as_deref()
+    }
+    pub(crate) fn configured_settings_path(&self) -> Option<&std::path::Path> {
+        self.settings_path.as_deref()
     }
 
     /// Subscribes to project IDs whenever board cards or stage runs change.
@@ -127,7 +183,30 @@ impl ProjectWorkflowBoardService {
         }
         let snap =
             get_board_snapshot(&conn, project_id.as_str(), &utc_now_iso()).map_err(map_repo_err)?;
-        to_board_snapshot(&snap)
+        let product_revision = get_product_revision(&conn, project_id.as_str())
+            .map_err(|err| crate::workflow_board_types::internal(err.to_string()))?;
+        let design_revision = legion_persistence::product_design_repo::get_design_revision(
+            &conn,
+            project_id.as_str(),
+        )
+        .map_err(|err| crate::workflow_board_types::internal(err.to_string()))?;
+        let release_revision = legion_persistence::product_release_repo::get_release_revision(
+            &conn,
+            project_id.as_str(),
+        )
+        .map_err(|err| crate::workflow_board_types::internal(err.to_string()))?;
+        let objective_version = legion_persistence::execution_objective_repo::objective_version(
+            &conn,
+            project_id.as_str(),
+        )
+        .map_err(|err| crate::workflow_board_types::internal(err.to_string()))?;
+        to_board_snapshot(
+            &snap,
+            product_revision,
+            design_revision,
+            release_revision,
+            objective_version,
+        )
     }
 
     /// Loads full card detail, reconciling external edits on disk first.
@@ -136,6 +215,13 @@ impl ProjectWorkflowBoardService {
         input: &WorkflowBoardGetCardInput,
     ) -> Result<WorkflowCardDetail, WorkflowBoardRequestError> {
         get_card_detail_impl(&self.orchestrator, input, |pid| self.notify_project(pid))
+    }
+
+    pub fn assess_intake_sources(
+        &self,
+        input: &WorkflowBoardGetCardInput,
+    ) -> Result<WorkflowBoardIntakeSourceAssessment, WorkflowBoardRequestError> {
+        crate::workflow_board_intake_sources::assess(&self.orchestrator, input)
     }
 
     /// Reads an on-demand deliverable artifact from `<card-workspace>/.legion/workflows/<card-id>/`.
@@ -227,15 +313,34 @@ impl ProjectWorkflowBoardService {
         update_spec_impl(&self.orchestrator, input, |pid| self.notify_project(pid)).await
     }
 
+    pub async fn propose_brownfield_spec(
+        &self,
+        input: &WorkflowBoardUpdateSpecInput,
+    ) -> Result<WorkflowBoardUpdateSpecResult, WorkflowBoardRequestError> {
+        crate::workflow_board_mutations::propose_brownfield_spec_impl(
+            &self.orchestrator,
+            input,
+            |pid| self.notify_project(pid),
+        )
+        .await
+    }
+
     /// Records a client-authenticated Spec approval bound to `(revision, spec_digest)`.
     pub async fn approve_spec(
         &self,
         input: &WorkflowBoardApproveSpecInput,
         approved_by: &str,
     ) -> Result<WorkflowBoardApproveSpecResult, WorkflowBoardRequestError> {
-        approve_spec_impl(&self.orchestrator, input, approved_by, |pid| {
-            self.notify_project(pid);
-        })
+        approve_spec_impl(
+            &self.orchestrator,
+            input,
+            approved_by,
+            None,
+            self.component_asset_catalog_path(),
+            |pid| {
+                self.notify_project(pid);
+            },
+        )
         .await
     }
 
@@ -269,9 +374,16 @@ impl ProjectWorkflowBoardService {
         input: &WorkflowBoardApprovePlanInput,
         approved_by: &str,
     ) -> Result<WorkflowBoardApprovePlanResult, WorkflowBoardRequestError> {
-        approve_plan_impl(&self.orchestrator, input, approved_by, |pid| {
-            self.notify_project(pid);
-        })
+        approve_plan_impl(
+            &self.orchestrator,
+            input,
+            approved_by,
+            None,
+            self.component_asset_catalog_path(),
+            |pid| {
+                self.notify_project(pid);
+            },
+        )
         .await
     }
 
@@ -288,6 +400,21 @@ impl ProjectWorkflowBoardService {
         &self,
         input: &WorkflowBoardStartStageInput,
     ) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
+        if input.stable_launch_key.as_deref().is_some_and(|key| {
+            legion_contracts::workflow_board::objective::is_objective_launch_key(key)
+        }) {
+            return Err(WorkflowBoardRequestError::new(
+                WorkflowBoardRequestErrorCode::InvalidStageTransition,
+                "Objective launch keys are reserved for Continue approved work; inspect or resume the objective to dispatch its frozen scope.",
+            ));
+        }
+        self.start_stage_internal(input).await
+    }
+
+    async fn start_stage_internal(
+        &self,
+        input: &WorkflowBoardStartStageInput,
+    ) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
         let env = StageLaunchEnv {
             orchestrator: &self.orchestrator,
             worktrees_dir: &self.worktrees_dir,
@@ -295,7 +422,19 @@ impl ProjectWorkflowBoardService {
             environment_id: self.environment_id.as_str(),
             workflow_manager: self.workflow_manager.as_ref(),
         };
-        start_stage_impl(&env, input, |pid| self.notify_project(pid)).await
+        let mut result = start_stage_impl(&env, input, |pid| self.notify_project(pid)).await?;
+        if let Ok(conn) = self.orchestrator.sink().db().lock()
+            && let Ok(Some(row)) = crate::workflow_board_stage_m3_preflight::get_stage_run_by_id(
+                &conn,
+                result.stage_run_id.as_str(),
+            )
+        {
+            result.effective_assurance = crate::workflow_board_assurance::from_row(
+                &row,
+                legion_contracts::workflow_board::WorkflowBoardAssuranceAssessment::ResolvedLaunch,
+            );
+        }
+        Ok(result)
     }
 
     pub(crate) fn orchestrator_ref(&self) -> &Arc<Orchestrator> {

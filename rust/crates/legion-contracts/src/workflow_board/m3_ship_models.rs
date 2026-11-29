@@ -179,6 +179,8 @@ pub enum WorkflowBoardAmendmentStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardPlanAmendmentRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_disposition: Option<super::WorkflowBoardChangeDisposition>,
     /// Amendment identifier.
     #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
     pub id: String,

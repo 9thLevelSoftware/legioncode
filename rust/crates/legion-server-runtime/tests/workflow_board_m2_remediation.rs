@@ -59,6 +59,36 @@ async fn custom_wireframe_recovery_orphan_tasks_and_external_task_edits() -> Tes
             },
             "2026-11-24T12:00:00Z",
         )?;
+        let unavailable = card_dir.with_extension("unavailable");
+        fs::rename(&card_dir, &unavailable)?;
+        let report = reconcile_incomplete_write_journal(&conn, "2026-11-24T12:00:01Z")?;
+        assert_eq!(report.conflicts, 1);
+        assert_eq!(report.rolled_back, 0);
+        fs::rename(&unavailable, &card_dir)?;
+
+        let concurrent_edit = "<p>Edited after the projection was staged</p>";
+        fs::write(&custom_wf, concurrent_edit)?;
+        let report = reconcile_incomplete_write_journal(&conn, "2026-11-24T12:00:01Z")?;
+        assert_eq!(fs::read_to_string(&custom_wf)?, concurrent_edit);
+        assert_eq!(fs::read(&staged)?, wf_bytes);
+        assert_eq!(report.committed, 0);
+        assert_eq!(report.rolled_back, 0);
+        assert_eq!(report.conflicts, 1);
+        let pending = legion_persistence::workflow_board_repo::list_incomplete_journal_entries(
+            &conn,
+            Some(cid.as_str()),
+        )?;
+        assert_eq!(pending.len(), 1);
+        assert!(
+            pending[0]
+                .last_error
+                .as_deref()
+                .is_some_and(|message| message.contains("changed since staging"))
+        );
+        fs::rename(
+            &custom_wf,
+            card_dir.join("externally-edited-wireframe.html"),
+        )?;
         let report = reconcile_incomplete_write_journal(&conn, "2026-11-24T12:00:01Z")?;
         assert_eq!(report.committed, 1);
         assert_eq!(report.rolled_back, 0);
@@ -72,19 +102,64 @@ async fn custom_wireframe_recovery_orphan_tasks_and_external_task_edits() -> Tes
             vec![
                 make_task("TSK-1", "src/a.rs"),
                 make_task("TSK-2", "src/b.rs"),
+                make_task("TSK-3", "src/c.rs"),
             ],
         ))
         .await?;
+    let active_task = card_dir.join("tasks/TSK-1.md");
+    let earlier_task = fs::read(&active_task)?;
     assert!(card_dir.join("tasks/TSK-2.md").exists());
+    fs::write(
+        card_dir.join("tasks/TSK-3.md"),
+        "Notes added to an obsolete contract",
+    )?;
+    fs::write(card_dir.join("tasks/notes.md"), "User-authored task notes")?;
     let p2 = board
         .update_plan(&make_plan_input(
             cid.clone(),
             p1.revision,
-            vec![make_task("TSK-1", "src/a.rs")],
+            vec![make_task("TSK-1", "src/new.rs")],
         ))
         .await?;
     assert!(!card_dir.join("tasks/TSK-2.md").exists());
     assert!(!p2.card.artifact_keys.iter().any(|k| k == "tasks/TSK-2.md"));
+    assert_eq!(
+        fs::read_to_string(card_dir.join("tasks/TSK-3.md"))?,
+        "Notes added to an obsolete contract"
+    );
+    assert_eq!(
+        fs::read_to_string(card_dir.join("tasks/notes.md"))?,
+        "User-authored task notes"
+    );
+
+    let current_task = card_dir.join("tasks/current-contract-backup");
+    fs::rename(&active_task, &current_task)?;
+    let old_staging = card_dir.join("tasks_TSK-1.md.wj-old-task.tmp");
+    fs::write(&old_staging, &earlier_task)?;
+    {
+        let db = orch.sink().db();
+        let conn = db.lock().map_err(|_| "db lock")?;
+        stage_write(
+            &conn,
+            &StageWriteInput {
+                id: "wj-old-task",
+                card_id: cid.as_str(),
+                target_path: &active_task.to_string_lossy(),
+                staging_path: Some(&old_staging.to_string_lossy()),
+                operation: "write",
+                expected_digest: Some(&sha256_prefixed(&earlier_task)),
+                previous_digest: None,
+                revision: Some(i64::try_from(p1.revision)?),
+            },
+            "2026-11-24T12:00:02Z",
+        )?;
+        let report = reconcile_incomplete_write_journal(&conn, "2026-11-24T12:00:03Z")?;
+        assert_eq!(report.committed, 0);
+        assert_eq!(report.rolled_back, 1);
+        assert!(!active_task.exists());
+        assert!(!old_staging.exists());
+    }
+    fs::rename(&current_task, &active_task)?;
 
     let app_plan = board
         .approve_plan(
@@ -114,6 +189,18 @@ async fn custom_wireframe_recovery_orphan_tasks_and_external_task_edits() -> Tes
         reconciled.plan_approval.as_ref().map(|a| a.status),
         Some(WorkflowBoardApprovalStatus::Stale)
     );
+    let edits = &reconciled
+        .recovery_state
+        .as_ref()
+        .ok_or("recovery state")?
+        .external_edits;
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].relative_path, "tasks/TSK-1.md");
+    assert_eq!(
+        edits[0].actual_digest.as_deref(),
+        Some(sha256_prefixed(b"# TAMPERED\n").as_str())
+    );
+    assert_ne!(edits[0].expected_digest, edits[0].actual_digest);
     Ok(())
 }
 
@@ -126,6 +213,8 @@ async fn noop_wireframes_card_json_sync_and_explore_post_approve_spec() -> TestR
 
     let noop_null = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid.clone(),
             expected_revision: rev,
             title: None,
@@ -147,6 +236,8 @@ async fn noop_wireframes_card_json_sync_and_explore_post_approve_spec() -> TestR
 
     let set_wf = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid.clone(),
             expected_revision: rev,
             title: None,
@@ -178,6 +269,8 @@ async fn noop_wireframes_card_json_sync_and_explore_post_approve_spec() -> TestR
         .await?;
     let noop_set = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid.clone(),
             expected_revision: reapp_spec.revision,
             title: None,

@@ -27,30 +27,64 @@ use crate::workflow_board_journal::{
 use crate::workflow_board_locks::acquire_card_lock;
 use crate::workflow_board_recovery::reconcile_card_external_edits;
 use crate::workflow_board_render::{
-    StoredSpecFields, WireframeEditCtx, apply_wireframe_edit, compute_spec_diff,
-    parse_stored_spec_fields, render_card_json, render_spec_if_changed,
+    StoredSpecFields, WireframeEditCtx, apply_wireframe_edit, compute_spec_diff, render_card_json,
+    render_spec_if_changed,
 };
 use crate::workflow_board_snapshot::clear_deliverable_stale_if_clean;
 use crate::workflow_board_types::{
     check_revision, db_lock_err, enum_as_str, internal, map_repo_err, parse_expected_rev,
 };
 
-struct PreparedSpecUpdate {
-    next_title: String,
+pub(crate) struct PreparedSpecUpdate {
+    pub(crate) next_title: String,
     next_brief: String,
     next_intake_goal: Option<String>,
     next_input_paths_json: Option<String>,
     next_spec_json: String,
-    spec_digest: String,
+    pub(crate) spec_digest: String,
     next_wireframes_digest: Option<String>,
     clear_wireframes_digest: bool,
     diff: Option<WorkflowBoardSpecDiff>,
-    writes: Vec<JournaledWriteSpec>,
+    pub(crate) writes: Vec<JournaledWriteSpec>,
 }
 
 pub(crate) async fn update_spec_impl(
     orchestrator: &Arc<Orchestrator>,
     input: &WorkflowBoardUpdateSpecInput,
+    notify_project: impl Fn(&str),
+) -> Result<WorkflowBoardUpdateSpecResult, WorkflowBoardRequestError> {
+    update_spec_with_context_policy(orchestrator, input, false, None, notify_project).await
+}
+
+pub(crate) async fn propose_brownfield_spec_impl(
+    orchestrator: &Arc<Orchestrator>,
+    input: &WorkflowBoardUpdateSpecInput,
+    notify_project: impl Fn(&str),
+) -> Result<WorkflowBoardUpdateSpecResult, WorkflowBoardRequestError> {
+    update_spec_with_context_policy(orchestrator, input, true, None, notify_project).await
+}
+
+pub(crate) async fn update_spec_with_draft(
+    orchestrator: &Arc<Orchestrator>,
+    input: &WorkflowBoardUpdateSpecInput,
+    guard: crate::workflow_board_stage_draft::DraftGuard<'_>,
+    notify: impl Fn(&str),
+) -> Result<WorkflowBoardUpdateSpecResult, WorkflowBoardRequestError> {
+    update_spec_with_context_policy(
+        orchestrator,
+        input,
+        input.brownfield_context.is_some(),
+        Some(guard),
+        notify,
+    )
+    .await
+}
+
+async fn update_spec_with_context_policy(
+    orchestrator: &Arc<Orchestrator>,
+    input: &WorkflowBoardUpdateSpecInput,
+    brownfield_proposal: bool,
+    draft_guard: Option<crate::workflow_board_stage_draft::DraftGuard<'_>>,
     notify_project: impl Fn(&str),
 ) -> Result<WorkflowBoardUpdateSpecResult, WorkflowBoardRequestError> {
     let card_id = validate_safe_card_id(input.card_id.as_str())?;
@@ -62,6 +96,10 @@ pub(crate) async fn update_spec_impl(
     let expected_rev_i64 = parse_expected_rev(input.expected_revision)?;
 
     let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
+    if let Some(guard) = draft_guard {
+        guard.require(&conn, card_id)?;
+    }
+    require_source_spec_edit_route(&conn, input, &now_iso, brownfield_proposal)?;
     let invalidated = reconcile_card_external_edits(&conn, card_id, &now_iso)?;
     let planning = get_card_planning_detail(&conn, card_id).map_err(map_repo_err)?;
     let current = &planning.card_detail;
@@ -72,30 +110,52 @@ pub(crate) async fn update_spec_impl(
 
     let ws_root = resolve_card_workspace_root(&conn, &current.card)?;
     let card_dir = ensure_confined_card_dir(&ws_root, card_id)?;
-    let prep = prepare_spec_update(current, &ws_root, &card_dir, input, card_id, &now_iso)?;
+    let mut effective_input = input.clone();
+    if brownfield_proposal {
+        effective_input.brownfield_context =
+            Some(crate::workflow_board_brownfield::merge_proposal(
+                &ws_root,
+                current,
+                input
+                    .brownfield_context
+                    .as_ref()
+                    .ok_or_else(|| internal("Brownfield proposal context is missing"))?,
+            )?);
+    }
+    let prep = prepare_spec_update(
+        current,
+        &ws_root,
+        &card_dir,
+        &effective_input,
+        card_id,
+        &now_iso,
+        brownfield_proposal,
+    )?;
     let rev_id = format!("rev-{}", Uuid::new_v4().simple());
 
     let mut updated =
         execute_journaled_writes(&conn, card_id, &card_dir, &prep.writes, &now_iso, |tx| {
-            update_spec(
-                tx,
-                &UpdateSpecInput {
-                    card_id,
-                    revision_id: &rev_id,
-                    expected_revision: expected_rev_i64,
-                    title: Some(&prep.next_title),
-                    brief: Some(&prep.next_brief),
-                    intake_goal: prep.next_intake_goal.as_deref(),
-                    input_paths_json: prep.next_input_paths_json.as_deref(),
-                    spec_json: Some(&prep.next_spec_json),
-                    spec_digest: Some(&prep.spec_digest),
-                    wireframes_digest: prep.next_wireframes_digest.as_deref(),
-                    clear_wireframes_digest: prep.clear_wireframes_digest,
-                },
-                &now_iso,
-            )
-            .map_err(map_repo_err)?;
-            get_card_planning_detail(tx, card_id).map_err(map_repo_err)
+            crate::workflow_board_stage_draft::guarded_commit(tx, card_id, draft_guard, |tx| {
+                update_spec(
+                    tx,
+                    &UpdateSpecInput {
+                        card_id,
+                        revision_id: &rev_id,
+                        expected_revision: expected_rev_i64,
+                        title: Some(&prep.next_title),
+                        brief: Some(&prep.next_brief),
+                        intake_goal: prep.next_intake_goal.as_deref(),
+                        input_paths_json: prep.next_input_paths_json.as_deref(),
+                        spec_json: Some(&prep.next_spec_json),
+                        spec_digest: Some(&prep.spec_digest),
+                        wireframes_digest: prep.next_wireframes_digest.as_deref(),
+                        clear_wireframes_digest: prep.clear_wireframes_digest,
+                    },
+                    &now_iso,
+                )
+                .map_err(map_repo_err)?;
+                get_card_planning_detail(tx, card_id).map_err(map_repo_err)
+            })
         })?;
     if clear_deliverable_stale_if_clean(&conn, card_id, &now_iso)? {
         updated = get_card_planning_detail(&conn, card_id).map_err(map_repo_err)?;
@@ -132,9 +192,32 @@ fn apply_spec_field_edits(
     card_dir: &Path,
     input: &WorkflowBoardUpdateSpecInput,
     card_id: &str,
+    brownfield_proposal: bool,
 ) -> Result<AppliedSpecEdits, WorkflowBoardRequestError> {
-    let mut fields: StoredSpecFields = parse_stored_spec_fields(&current.card.spec_json);
+    let mut fields = crate::workflow_board_preparation::editable_spec(&current.card.spec_json)?;
     let mut changed_fields = Vec::new();
+    if crate::workflow_board_preparation::apply_spec(
+        &mut fields,
+        input.preparation_obligations.as_ref(),
+    )? {
+        changed_fields.push("preparationObligations".into());
+    }
+    if let Some(context) = &input.brownfield_context {
+        fields.brownfield_context = if brownfield_proposal {
+            crate::workflow_board_brownfield::capture_appended(
+                ws_root,
+                context,
+                fields.brownfield_context.as_ref(),
+            )?
+        } else {
+            crate::workflow_board_brownfield::capture(
+                ws_root,
+                context,
+                fields.brownfield_context.as_ref(),
+            )?
+        };
+        changed_fields.push("brownfieldContext".to_owned());
+    }
     if let Some(ref t) = input.title
         && t != &current.card.title
     {
@@ -215,13 +298,14 @@ fn apply_spec_field_edits(
     })
 }
 
-fn prepare_spec_update(
+pub(crate) fn prepare_spec_update(
     current: &CardDetail,
     ws_root: &Path,
     card_dir: &Path,
     input: &WorkflowBoardUpdateSpecInput,
     card_id: &str,
     now_iso: &str,
+    brownfield_proposal: bool,
 ) -> Result<PreparedSpecUpdate, WorkflowBoardRequestError> {
     let AppliedSpecEdits {
         fields,
@@ -230,7 +314,14 @@ fn prepare_spec_update(
         clear_wireframes_digest,
         next_wireframes_digest,
         extra_wf_write,
-    } = apply_spec_field_edits(current, ws_root, card_dir, input, card_id)?;
+    } = apply_spec_field_edits(
+        current,
+        ws_root,
+        card_dir,
+        input,
+        card_id,
+        brownfield_proposal,
+    )?;
 
     let next_title = input
         .title
@@ -346,20 +437,81 @@ fn build_spec_writes(
         now_iso.clone_into(&mut temp_card.updated_at);
     }
     let card_json = render_card_json(&temp_card, fields)?;
-    let mut writes = vec![
-        JournaledWriteSpec {
+    let mut writes = Vec::with_capacity(3);
+    if !content_unchanged || current.card.spec_digest.as_deref() != Some(spec_digest) {
+        writes.push(JournaledWriteSpec {
             key: "spec.md".to_owned(),
             bytes: spec_md.into_bytes(),
             expected_digest: spec_digest.to_owned(),
             revision: Some(temp_card.revision),
-        },
-        JournaledWriteSpec {
-            key: "card.json".to_owned(),
-            bytes: card_json.as_bytes().to_vec(),
-            expected_digest: sha256_prefixed(card_json.as_bytes()),
-            revision: Some(temp_card.revision),
-        },
-    ];
+        });
+    }
+    writes.push(JournaledWriteSpec {
+        key: "card.json".to_owned(),
+        bytes: card_json.as_bytes().to_vec(),
+        expected_digest: sha256_prefixed(card_json.as_bytes()),
+        revision: Some(temp_card.revision),
+    });
     writes.extend(extra_wf_write);
     Ok(writes)
+}
+
+fn require_source_spec_edit_route(
+    conn: &rusqlite::Connection,
+    input: &WorkflowBoardUpdateSpecInput,
+    now: &str,
+    brownfield: bool,
+) -> Result<(), WorkflowBoardRequestError> {
+    let planning = get_card_planning_detail(conn, input.card_id.as_str()).map_err(map_repo_err)?;
+    let current = &planning.card_detail;
+    if current.card.stage == "spec"
+        || legion_persistence::workflow_board_repo::cli_source_revision::current_ref(
+            conn,
+            input.card_id.as_str(),
+        )
+        .map_err(map_repo_err)?
+        .is_none()
+    {
+        return Ok(());
+    }
+    check_revision(
+        input.card_id.as_str(),
+        current.card.revision,
+        input.expected_revision,
+    )?;
+    let root = resolve_card_workspace_root(conn, &current.card)?;
+    let directory = crate::workflow_board_fs::resolve_confined_card_dir_if_exists(
+        &root,
+        input.card_id.as_str(),
+    )?
+    .ok_or_else(|| internal("Reviewed source card directory missing"))?;
+    let mut effective = input.clone();
+    if brownfield {
+        effective.brownfield_context = Some(crate::workflow_board_brownfield::merge_proposal(
+            &root,
+            current,
+            input
+                .brownfield_context
+                .as_ref()
+                .ok_or_else(|| internal("Brownfield proposal context is missing"))?,
+        )?);
+    }
+    let prepared = prepare_spec_update(
+        current,
+        &root,
+        &directory,
+        &effective,
+        input.card_id.as_str(),
+        now,
+        brownfield,
+    )?;
+    if prepared.writes.iter().any(|write| write.key != "card.json") {
+        legion_persistence::workflow_board_repo::cli_source_return::require_explicit_route(
+            conn,
+            input.card_id.as_str(),
+            "spec",
+        )
+        .map_err(map_repo_err)?;
+    }
+    Ok(())
 }

@@ -250,6 +250,10 @@ async fn mcp_m3_execute_check_review_and_human_gate_guards() -> TestResult {
         "blocked"
     );
     assert_eq!(
+        exec_done["result"]["structuredContent"]["outcomeStatus"],
+        "blocked"
+    );
+    assert_eq!(
         std::fs::read_to_string(repo_dir.join("src/unexpected.txt"))?,
         "keep-me\n"
     );
@@ -262,8 +266,13 @@ async fn mcp_m3_execute_check_review_and_human_gate_guards() -> TestResult {
     });
     let first_review = mcp_propose(&http, origin, &rev_tok, 4, rev_args).await?;
     assert_eq!(first_review["result"]["isError"], false, "{first_review}");
+    assert_eq!(
+        first_review["result"]["structuredContent"]["verdict"],
+        "failed"
+    );
     let store = SqliteStore::open(server.paths().db_path.clone())?;
     let detail = get_card_execution_detail(store.connection(), "card-mcp-m3")?;
+    assert_eq!(detail.review_runs[0].verdict, "failed");
     assert_eq!(detail.review_findings.len(), 1);
     assert_eq!(detail.review_findings[0].disposition, "unresolved");
     let base_rev = u64::try_from(detail.planning.card_detail.card.revision)?;

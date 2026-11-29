@@ -1,33 +1,41 @@
 #![forbid(unsafe_code)]
 //! `previewCliImport` and idempotent `applyCliImport` service implementations.
 
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use legion_contracts::ids::{ProjectId, WorkflowCardId};
 use legion_contracts::orchestration::WorkspaceStrategy;
 use legion_contracts::workflow_board::{
     WorkflowBoardApplyCliImportInput, WorkflowBoardApplyCliImportResult,
-    WorkflowBoardCliImportPolicyStatus, WorkflowBoardCliImportProvenance,
-    WorkflowBoardCliImportTaskPreview, WorkflowBoardPreviewCliImportInput,
-    WorkflowBoardPreviewCliImportResult, WorkflowBoardRequestError, WorkflowBoardRequestErrorCode,
+    WorkflowBoardCliImportLockKind, WorkflowBoardCliImportPolicyStatus,
+    WorkflowBoardCliImportProvenance, WorkflowBoardCliImportReconciliation,
+    WorkflowBoardCliImportTaskPreview, WorkflowBoardCliSourceFileChange,
+    WorkflowBoardCliSourceFileComparison, WorkflowBoardCliSourceInputManifest,
+    WorkflowBoardPreviewCliImportInput, WorkflowBoardPreviewCliImportResult,
+    WorkflowBoardRequestError, WorkflowBoardRequestErrorCode,
 };
 use legion_orchestrator::Orchestrator;
 use legion_persistence::project_store::find_project_by_id_or_workspace;
 use legion_persistence::workflow_board_repo::{
     ApplyCliImportInput, CliImportApprovalSeed, apply_cli_import_tx, find_cli_import_by_spec,
-    get_card_planning_detail, pick_available_card_id,
+    get_card_detail, get_card_planning_detail, pick_available_card_id,
 };
 use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::outbox_state::utc_now_iso;
+use crate::workflow_board_cli_adoption::AdoptionAuthority;
 use crate::workflow_board_cli_import_seeds::OwnedCliImportSeeds;
+use crate::workflow_board_cli_locks::{CliSourceClaim, reject_active_run_markers};
 use crate::workflow_board_cli_render::{
     RenderedCliImportArtifacts, blocked_task_id, build_cli_import_artifacts,
     build_cli_import_journal_writes,
 };
 use crate::workflow_board_cli_restore::has_missing_cli_deliverable;
-use crate::workflow_board_cli_scan::{ScannedCliProject, scan_cli_project};
+use crate::workflow_board_cli_scan::{ScannedCliProject, resolve_cli_root, scan_cli_project};
 use crate::workflow_board_create::CreateTxGuard;
 use crate::workflow_board_fs::{ensure_confined_card_dir, validate_safe_card_id};
 use crate::workflow_board_hydration_m3::load_hydrated_card_detail;
@@ -82,17 +90,39 @@ pub(crate) fn preview_cli_import_impl(
     let (resolved_project_id, ws_root) = resolve_project_root(&conn, &input.project_id)?;
     drop(conn);
 
-    let scan = scan_cli_project(&ws_root, input.cli_dir.as_deref())?;
+    let scan = scan_cli_project(
+        &ws_root,
+        input.cli_dir.as_deref(),
+        input.spec_id.as_deref(),
+        None,
+    )?;
 
     let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
     let existing = find_cli_import_by_spec(&conn, &resolved_project_id, &scan.spec_id)
         .map_err(map_repo_err)?;
+    let reconciliation =
+        import_reconciliation(&conn, existing.as_ref(), &scan.source_input_manifest)?;
     drop(conn);
 
-    let can_apply = scan.active_locks.is_empty();
+    let ownership_refusal = reconciliation
+        .as_ref()
+        .is_some_and(|state| state.native_owned && state.source_changed);
+    let preparation_refusal = source_preparation_refusal(&scan);
+    let stale_engine_lock = scan
+        .stale_locks
+        .iter()
+        .any(|lock| lock.kind == WorkflowBoardCliImportLockKind::EngineLock);
+    let can_apply = scan.active_locks.is_empty()
+        && preparation_refusal.is_none()
+        && !stale_engine_lock
+        && !ownership_refusal;
     let refusal_reason = if can_apply {
         None
-    } else {
+    } else if preparation_refusal.is_some() {
+        preparation_refusal
+    } else if ownership_refusal {
+        Some("This card has native edits. Changed CLI source cannot replace its native decisions or contents. Inspect the source differences and continue editing the native card.".to_owned())
+    } else if !scan.active_locks.is_empty() {
         let paths: Vec<&str> = scan
             .active_locks
             .iter()
@@ -102,6 +132,8 @@ pub(crate) fn preview_cli_import_impl(
             "Active CLI run lock conflict detected ({}); refusing takeover while CLI run is active",
             paths.join(", ")
         ))
+    } else {
+        Some("A stale CLI engine lock is present. Let Legion CLI recover the engine lock, then preview the source again.".to_owned())
     };
 
     let tasks = scan
@@ -118,9 +150,16 @@ pub(crate) fn preview_cli_import_impl(
         })
         .collect();
 
+    let adoption_compatibility = crate::workflow_board_cli_adoption_compatibility::assess(&scan)?;
     Ok(WorkflowBoardPreviewCliImportResult {
+        assistance_history: scan.assistance_history.clone(),
+        adoption_compatibility,
+        reconciliation,
         project_id: ProjectId::new(&resolved_project_id).map_err(|e| internal(e.to_string()))?,
         source_path: scan.source_cli_dir,
+        source_digest: scan.source_digest,
+        source_input_manifest: Some(scan.source_input_manifest),
+        spec_manifest: scan.spec_manifest,
         spec_id: scan.spec_id,
         title: scan.title,
         stage: scan.stage,
@@ -146,39 +185,265 @@ pub(crate) fn preview_cli_import_impl(
     })
 }
 
+fn import_reconciliation(
+    conn: &Connection,
+    existing: Option<&legion_persistence::workflow_board_repo::CliImportRow>,
+    current: &WorkflowBoardCliSourceInputManifest,
+) -> Result<Option<WorkflowBoardCliImportReconciliation>, WorkflowBoardRequestError> {
+    existing
+        .map(|import| {
+            let card = get_card_detail(conn, &import.card_id)
+                .map_err(map_repo_err)?
+                .card;
+            Ok(WorkflowBoardCliImportReconciliation {
+                card_id: WorkflowCardId::new(&import.card_id)
+                    .map_err(|error| internal(error.to_string()))?,
+                imported_source_digest: import.source_digest.clone(),
+                current_source_digest: current.source_digest.clone(),
+                last_imported_revision: u64::try_from(import.last_imported_revision)
+                    .map_err(|error| internal(error.to_string()))?,
+                card_revision: u64::try_from(card.revision)
+                    .map_err(|error| internal(error.to_string()))?,
+                native_owned: card.revision > import.last_imported_revision,
+                source_changed: import.source_digest != current.source_digest,
+                source_file_comparison: imported_source_file_comparison(import, current),
+            })
+        })
+        .transpose()
+}
+
+fn imported_source_file_comparison(
+    import: &legion_persistence::workflow_board_repo::CliImportRow,
+    current: &WorkflowBoardCliSourceInputManifest,
+) -> Option<WorkflowBoardCliSourceFileComparison> {
+    if import.source_digest == current.source_digest {
+        return None;
+    }
+    let provenance: WorkflowBoardCliImportProvenance =
+        serde_json::from_str(&import.import_provenance_json).ok()?;
+    let imported = provenance.source_input_manifest?;
+    (imported.source_digest == import.source_digest)
+        .then(|| compare_source_files(&imported, current))
+}
+
+fn compare_source_files(
+    imported: &WorkflowBoardCliSourceInputManifest,
+    current: &WorkflowBoardCliSourceInputManifest,
+) -> WorkflowBoardCliSourceFileComparison {
+    const MAX_CHANGES: usize = 128;
+    let imported_complete =
+        imported.omitted_file_count == 0 && imported.file_count == imported.files.len();
+    let current_complete =
+        current.omitted_file_count == 0 && current.file_count == current.files.len();
+    let mut by_path = BTreeMap::new();
+    for file in &imported.files {
+        by_path.entry(file.path.as_str()).or_insert((None, None)).0 = Some(file.digest.as_str());
+    }
+    for file in &current.files {
+        by_path.entry(file.path.as_str()).or_insert((None, None)).1 = Some(file.digest.as_str());
+    }
+    let mut changes = Vec::new();
+    let mut omitted_change_count = 0;
+    for (path, (before, after)) in by_path {
+        if before == after
+            || (before.is_none() && !imported_complete)
+            || (after.is_none() && !current_complete)
+        {
+            continue;
+        }
+        if changes.len() == MAX_CHANGES {
+            omitted_change_count += 1;
+            continue;
+        }
+        changes.push(WorkflowBoardCliSourceFileChange {
+            path: path.to_owned(),
+            imported_digest: before.map(str::to_owned),
+            current_digest: after.map(str::to_owned),
+        });
+    }
+    WorkflowBoardCliSourceFileComparison {
+        complete: imported_complete && current_complete && omitted_change_count == 0,
+        omitted_change_count,
+        changes,
+    }
+}
+
+fn unmapped_preparation_reason(scan: &ScannedCliProject) -> Option<String> {
+    let entry = scan
+        .spec_manifest
+        .iter()
+        .find(|entry| entry.spec_id == scan.spec_id)?;
+    let path = entry.preparation_path.as_deref()?;
+    let version = entry.preparation_policy_version.map_or_else(
+        || "missing or invalid policy version".to_owned(),
+        |version| format!("policy version {version}"),
+    );
+    let integrity = entry
+        .preparation_review_error
+        .as_ref()
+        .map_or_else(String::new, |diagnostic| {
+            format!("; preparation integrity: {diagnostic}")
+        });
+    Some(format!(
+        "CLI preparation for `{}` at `{path}` has {version} and no native semantic mapping; import is blocked{integrity}",
+        scan.spec_id
+    ))
+}
+
+fn validate_import_source(
+    scan: &ScannedCliProject,
+    expected_digest: Option<&str>,
+    adopting: bool,
+) -> Result<(), WorkflowBoardRequestError> {
+    reject_active_run_markers(&scan.active_locks)?;
+    if let Some(reason) = scan
+        .tasks
+        .iter()
+        .find_map(|task| task.contract_refusal.as_ref())
+    {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::ContractConflict,
+            reason.clone(),
+        ));
+    }
+    let preparation_refusal = unmapped_preparation_reason(scan);
+    if (scan.spec_manifest.len() > 1 || preparation_refusal.is_some()) && expected_digest.is_none()
+    {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::ContractConflict,
+            "expectedSourceDigest is required for multi-spec sources or sources with a preparation record; preview the source again",
+        ));
+    }
+    if expected_digest.is_some_and(|expected| expected != scan.source_digest) {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::ContractConflict,
+            "CLI source changed since preview; preview it again before importing",
+        ));
+    }
+    if let Some(reason) = scan.task_scope_refusals.first() {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::ContractConflict,
+            reason.clone(),
+        ));
+    }
+    if !adopting && let Some(reason) = preparation_refusal {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::ContractConflict,
+            reason,
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn apply_cli_import_impl(
     orchestrator: &Orchestrator,
     input: &WorkflowBoardApplyCliImportInput,
     notify_project: impl Fn(&str),
 ) -> Result<WorkflowBoardApplyCliImportResult, WorkflowBoardRequestError> {
+    apply_cli_import_with_authority(orchestrator, input, None, notify_project)
+}
+
+pub(crate) fn adopt_cli_draft_impl(
+    orchestrator: &Orchestrator,
+    input: &legion_contracts::workflow_board::WorkflowBoardAdoptCliDraftInput,
+    actor: &str,
+    session: &str,
+    notify_project: impl Fn(&str),
+) -> Result<WorkflowBoardApplyCliImportResult, WorkflowBoardRequestError> {
+    if input.source.expected_source_digest.is_none() {
+        return Err(crate::workflow_board_cli_adoption::conflict(
+            "Draft adoption requires the exact preview source digest",
+        ));
+    }
+    apply_cli_import_with_authority(
+        orchestrator,
+        &input.source,
+        Some(&AdoptionAuthority {
+            actor,
+            session,
+            proposal: &input.preparation_proposal,
+            expected_compatibility_digest: None,
+        }),
+        notify_project,
+    )
+}
+
+pub(crate) fn adopt_assessed_cli_draft_impl(
+    orchestrator: &Orchestrator,
+    input: &legion_contracts::workflow_board::WorkflowBoardAdoptAssessedCliDraftInput,
+    actor: &str,
+    session: &str,
+    notify_project: impl Fn(&str),
+) -> Result<WorkflowBoardApplyCliImportResult, WorkflowBoardRequestError> {
+    if input.expected_compatibility_digest.len() != 71
+        || !input
+            .expected_compatibility_digest
+            .strip_prefix("sha256:")
+            .is_some_and(|h| {
+                h.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+    {
+        return Err(crate::workflow_board_cli_adoption::conflict(
+            "Exact compatibility digest is required",
+        ));
+    }
+    if input.draft.source.expected_source_digest.is_none() {
+        return Err(crate::workflow_board_cli_adoption::conflict(
+            "Assessed draft adoption requires the exact preview source digest",
+        ));
+    }
+    apply_cli_import_with_authority(
+        orchestrator,
+        &input.draft.source,
+        Some(&AdoptionAuthority {
+            actor,
+            session,
+            proposal: &input.draft.preparation_proposal,
+            expected_compatibility_digest: Some(&input.expected_compatibility_digest),
+        }),
+        notify_project,
+    )
+}
+
+fn apply_cli_import_with_authority(
+    orchestrator: &Orchestrator,
+    input: &WorkflowBoardApplyCliImportInput,
+    authority: Option<&AdoptionAuthority<'_>>,
+    notify_project: impl Fn(&str),
+) -> Result<WorkflowBoardApplyCliImportResult, WorkflowBoardRequestError> {
     let now_iso = utc_now_iso();
     let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
+    if let Some(authority) = authority {
+        authority.require(&conn)?;
+    }
     let (resolved_project_id, ws_root) = resolve_project_root(&conn, &input.project_id)?;
     drop(conn);
 
-    let scan = scan_cli_project(&ws_root, input.cli_dir.as_deref())?;
-    if !scan.active_locks.is_empty() {
-        let lock_desc: Vec<String> = scan
-            .active_locks
-            .iter()
-            .map(|l| match l.pid {
-                Some(p) => format!("{} (pid {p})", l.relative_path),
-                None => l.relative_path.clone(),
-            })
-            .collect();
-        return Err(WorkflowBoardRequestError::new(
-            WorkflowBoardRequestErrorCode::ContractConflict,
-            format!(
-                "Refusing CLI import takeover while active CLI run lock is held: {}",
-                lock_desc.join(", ")
-            ),
-        ));
+    let (cli_rel, cli_root) = resolve_cli_root(&ws_root, input.cli_dir.as_deref())?;
+    let claim = CliSourceClaim::acquire(&cli_root)?;
+    let mut scan = scan_cli_project(
+        &ws_root,
+        Some(&cli_rel),
+        input.spec_id.as_deref(),
+        Some(&claim),
+    )?;
+    validate_import_source(
+        &scan,
+        input.expected_source_digest.as_deref(),
+        authority.is_some(),
+    )?;
+    if let Some(authority) = authority {
+        authority.prepare(&mut scan, &now_iso)?;
     }
 
     let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
     let tx = CreateTxGuard::begin(&conn)?;
     let existing = find_cli_import_by_spec(&conn, &resolved_project_id, &scan.spec_id)
         .map_err(map_repo_err)?;
+    if authority.is_some() {
+        AdoptionAuthority::validate_existing(existing.as_ref(), &scan)?;
+    }
     let authoritative_card_id = if let Some(ref row) = existing {
         validate_safe_card_id(&row.card_id)?.to_owned()
     } else {
@@ -188,20 +453,7 @@ pub(crate) fn apply_cli_import_impl(
         validate_safe_card_id(&resolved)?.to_owned()
     };
 
-    let ack_all = input.acknowledge_unsupported_policies == Some(true);
-    let ack_keys = if input.acknowledge_unsupported_policies == Some(false) {
-        None
-    } else {
-        input.acknowledged_policies.as_deref()
-    };
-    let rendered = build_cli_import_artifacts(
-        &authoritative_card_id,
-        &scan,
-        ack_all,
-        ack_keys,
-        &[],
-        &now_iso,
-    )?;
+    let rendered = render_import(&authoritative_card_id, &scan, input, &now_iso)?;
 
     let (outcome, staged) = commit_cli_import_and_files(
         &conn,
@@ -211,9 +463,12 @@ pub(crate) fn apply_cli_import_impl(
         &authoritative_card_id,
         input,
         &scan,
+        &claim,
         &rendered,
         &now_iso,
+        authority,
     )?;
+    drop(claim);
     if !staged.is_empty() {
         finalize_staged_files(&conn, &staged, &now_iso)?;
     }
@@ -255,6 +510,21 @@ pub(crate) fn apply_cli_import_impl(
     })
 }
 
+fn render_import(
+    card: &str,
+    scan: &ScannedCliProject,
+    input: &WorkflowBoardApplyCliImportInput,
+    now: &str,
+) -> Result<RenderedCliImportArtifacts, WorkflowBoardRequestError> {
+    let ack_all = input.acknowledge_unsupported_policies == Some(true);
+    let ack_keys = if input.acknowledge_unsupported_policies == Some(false) {
+        None
+    } else {
+        input.acknowledged_policies.as_deref()
+    };
+    build_cli_import_artifacts(card, scan, ack_all, ack_keys, &[], now)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Coordinates transactional SQLite CLI import upsert and write-journaled deliverable staging"
@@ -267,8 +537,10 @@ fn commit_cli_import_and_files(
     authoritative_card_id: &str,
     input: &WorkflowBoardApplyCliImportInput,
     scan: &ScannedCliProject,
+    claim: &CliSourceClaim,
     rendered: &RenderedCliImportArtifacts,
     now_iso: &str,
+    authority: Option<&AdoptionAuthority<'_>>,
 ) -> Result<
     (
         legion_persistence::workflow_board_repo::ApplyCliImportOutcome,
@@ -299,7 +571,7 @@ fn commit_cli_import_and_files(
         .clone()
         .or_else(|| scan.tasks.iter().find_map(|t| t.blocker_summary.clone()));
     let acked_at = blocking_policies_acked_at(rendered, now_iso);
-    let owned = OwnedCliImportSeeds::build(scan, rendered, current_task_id.as_deref());
+    let owned = OwnedCliImportSeeds::build(scan, rendered);
     let decisions = owned.decision_seeds();
     let tasks = owned.task_seeds(&rendered.tasks_digest);
     let planned_checks = owned.planned_check_seeds();
@@ -349,7 +621,7 @@ fn commit_cli_import_and_files(
             ac_evidence: &ac_evidence,
             historical_approvals: &historical_approvals,
             historical_review_summary: scan.plan_review_markdown.as_deref(),
-            historical_review_at: scan.execution_state.updated_at.as_deref(),
+            historical_review_at: None,
         },
         now_iso,
     )
@@ -369,9 +641,46 @@ fn commit_cli_import_and_files(
         &scan.title,
         rendered,
         now_iso,
+        || {
+            verify_claimed_capture(ws_root, scan, claim)?;
+            if let Some(authority) = authority {
+                authority.require(conn)?;
+            }
+            Ok(())
+        },
     )?;
 
     Ok((outcome, staged))
+}
+
+fn verify_claimed_capture(
+    root: &Path,
+    scan: &ScannedCliProject,
+    claim: &CliSourceClaim,
+) -> Result<(), WorkflowBoardRequestError> {
+    let current = scan_cli_project(
+        root,
+        Some(&scan.source_cli_dir),
+        Some(&scan.spec_id),
+        Some(claim),
+    )
+    .map_err(|error| {
+        WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::ContractConflict,
+            format!(
+                "CLI source could not be revalidated before takeover: {}",
+                error.message
+            ),
+        )
+    })?;
+    reject_active_run_markers(&current.active_locks)?;
+    if current.source_digest != scan.source_digest {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::ContractConflict,
+            "CLI source changed before takeover. Preview the source again before importing.",
+        ));
+    }
+    claim.verify_commit(&scan.source_cli_dir)
 }
 
 fn blocking_policies_acked_at<'a>(
@@ -413,6 +722,9 @@ fn derive_cli_next_action(
     rendered: &RenderedCliImportArtifacts,
     current_task_id: Option<&str>,
 ) -> &'static str {
+    if rendered.provenance.adoption.is_some() {
+        return "resolve_adoption_mappings";
+    }
     if rendered.provenance.unsupported_policies.iter().any(|p| {
         p.blocks_execution
             && p.status
@@ -426,6 +738,10 @@ fn derive_cli_next_action(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Binds the source claim to the journal and SQL commit"
+)]
 fn stage_cli_deliverables_and_commit(
     conn: &Connection,
     ws_root: &std::path::Path,
@@ -434,6 +750,7 @@ fn stage_cli_deliverables_and_commit(
     fallback_title: &str,
     rendered: &RenderedCliImportArtifacts,
     now_iso: &str,
+    verify_source_claim: impl FnOnce() -> Result<(), WorkflowBoardRequestError>,
 ) -> Result<Vec<crate::workflow_board_journal::StagedEntry>, WorkflowBoardRequestError> {
     let card_dir = ensure_confined_card_dir(ws_root, &outcome.card_id)?;
     let preserve_existing_deliverables =
@@ -473,11 +790,65 @@ fn stage_cli_deliverables_and_commit(
         Vec::new()
     };
 
-    if let Err(err) = tx.commit() {
+    if let Err(err) = verify_source_claim().and_then(|()| tx.commit()) {
         for entry in &staged {
-            remove_confined_staging_file(&entry.card_dir, &entry.staging_path);
+            remove_confined_staging_file(&entry.card_dir, &entry.journal_id, &entry.staging_path);
         }
         return Err(err);
     }
     Ok(staged)
+}
+
+#[cfg(test)]
+mod capture_commit_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn claimed_cli_capture_rechecks_source_bytes_before_commit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let cli = root.path().join(".legion-cli");
+        let spec = cli.join("specs/request/SPEC.md");
+        fs::create_dir_all(spec.parent().ok_or("spec parent")?)?;
+        fs::write(
+            &spec,
+            "---\nid: request\ntitle: Initial request\n---\nInitial intent.\n",
+        )?;
+        let claim = CliSourceClaim::acquire(&cli)?;
+        let capture = scan_cli_project(root.path(), None, Some("request"), Some(&claim))?;
+        verify_claimed_capture(root.path(), &capture, &claim)?;
+
+        fs::write(
+            &spec,
+            "---\nid: request\ntitle: Revised request\n---\nChanged intent.\n",
+        )?;
+        let refusal = verify_claimed_capture(root.path(), &capture, &claim).expect_err(
+            "holding the claim does not establish that the captured files stayed unchanged",
+        );
+        assert_eq!(
+            refusal.code,
+            WorkflowBoardRequestErrorCode::ContractConflict
+        );
+        assert!(
+            refusal.message.contains("changed before takeover"),
+            "{refusal}"
+        );
+        claim.verify()?;
+        Ok(())
+    }
+}
+
+fn source_preparation_refusal(
+    scan: &crate::workflow_board_cli_scan::ScannedCliProject,
+) -> Option<String> {
+    scan.task_scope_refusals
+        .first()
+        .cloned()
+        .or_else(|| {
+            scan.tasks
+                .iter()
+                .find_map(|task| task.contract_refusal.clone())
+        })
+        .or_else(|| unmapped_preparation_reason(scan))
 }

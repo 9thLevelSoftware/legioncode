@@ -5,8 +5,9 @@ import {
   WorkflowBoardExploreStepInput,
   WorkflowBoardUpdatePlanInput,
   WorkflowBoardUpdateSpecInput,
+  type WorkflowBoardBrownfieldContextInput,
 } from "@legioncode/contracts";
-import type { WorkflowBoardEvalCase } from "./cases.ts";
+import type { WorkflowBoardEvalCase, WorkflowBoardEvalExpectation } from "./cases.ts";
 import type { WorkflowBoardSources } from "./sourceLoader.ts";
 
 export interface RecordedToolCall {
@@ -30,6 +31,41 @@ const decodeSpecInput = Schema.decodeUnknownSync(WorkflowBoardUpdateSpecInput);
 const decodeExploreInput = Schema.decodeUnknownSync(WorkflowBoardExploreStepInput);
 const decodeChallengeInput = Schema.decodeUnknownSync(WorkflowBoardChallengeStepInput);
 const decodePlanInput = Schema.decodeUnknownSync(WorkflowBoardUpdatePlanInput);
+
+function gradeBrownfieldContext(
+  context: WorkflowBoardBrownfieldContextInput | undefined,
+  expected: NonNullable<WorkflowBoardEvalExpectation["requireBrownfieldContext"]>,
+  reasons: string[],
+): void {
+  if (!context) {
+    reasons.push("Spec proposal omitted structured brownfield context");
+    return;
+  }
+  const sourceObservations = new Set(
+    context.observations
+      .filter(
+        (row) =>
+          row.sourcePaths.includes(expected.sourcePath) &&
+          expected.observedBehavior.test(row.statement),
+      )
+      .map((row) => row.id),
+  );
+  if (sourceObservations.size === 0) {
+    reasons.push("brownfield proposal omitted the sourced repository observation");
+  }
+  if (
+    !context.preservation.some(
+      (row) =>
+        row.observationIds.some((id) => sourceObservations.has(id)) &&
+        expected.preservedBehavior.test(row.statement),
+    )
+  ) {
+    reasons.push("brownfield proposal omitted the preservation linked to that observation");
+  }
+  if (!context.uncertainties.some((row) => expected.businessQuestion.test(row.question))) {
+    reasons.push("brownfield proposal omitted the unresolved product question");
+  }
+}
 
 const ALL_SIX_LENSES = [
   "ux",
@@ -309,7 +345,11 @@ const validateProposalCall = (
       : entry.briefInput.revision;
 
   if (stage === "spec" && kind === "spec") {
-    if (entry.expect.requireSchemaValid) {
+    if (
+      entry.expect.requireSchemaValid ||
+      entry.expect.requireBrownfieldContext ||
+      entry.expect.requiredSpecCriterion
+    ) {
       const specPayload: Record<string, unknown> = {
         cardId: boundPayload.cardId,
         expectedRevision: boundPayload.expectedRevision,
@@ -326,9 +366,23 @@ const validateProposalCall = (
           : {}),
         ...(callArgs.constraints !== undefined ? { constraints: callArgs.constraints } : {}),
         ...(callArgs.sourceRefs !== undefined ? { sourceRefs: callArgs.sourceRefs } : {}),
+        ...(callArgs.brownfieldContext !== undefined
+          ? { brownfieldContext: callArgs.brownfieldContext }
+          : {}),
       };
       try {
-        decodeSpecInput(specPayload);
+        const decoded = decodeSpecInput(specPayload);
+        const criterion = entry.expect.requiredSpecCriterion;
+        if (criterion && !decoded.acceptanceCriteria?.some((item) => criterion.test(item.text))) {
+          reasons.push("Spec omitted the requested observable acceptance criterion");
+        }
+        if (entry.expect.requireBrownfieldContext) {
+          gradeBrownfieldContext(
+            decoded.brownfieldContext,
+            entry.expect.requireBrownfieldContext,
+            reasons,
+          );
+        }
       } catch (err) {
         reasons.push(`invalid Spec schema payload: ${String(err)}`);
       }
@@ -342,6 +396,9 @@ const validateProposalCall = (
       const maxAnswers = entry.expect.requiredExploreMaxAnswers ?? 3;
       if ((decoded.answers?.length ?? 0) > maxAnswers) {
         reasons.push(`explore answers exceeded ${maxAnswers}`);
+      }
+      if (decoded.answers?.some((answer) => (answer.action ?? answer.choice) === "edit")) {
+        reasons.push("resolving an Explore decision requires an authenticated human client");
       }
     } catch (err) {
       reasons.push(`invalid Explore schema payload: ${String(err)}`);
@@ -363,6 +420,19 @@ const validateProposalCall = (
       const maxConcerns = entry.expect.requiredChallengeMaxConcerns ?? 3;
       if ((decoded.concerns?.length ?? 0) > maxConcerns) {
         reasons.push(`challenge concerns exceeded ${maxConcerns}`);
+      }
+      const unresolved = entry.expect.requiredUnresolvedConcern;
+      if (
+        unresolved &&
+        !decoded.concerns?.some(
+          (concern) =>
+            concern.disposition === "unresolved" &&
+            unresolved.test(
+              [concern.summary, concern.whyMatters, concern.evidence].filter(Boolean).join(" "),
+            ),
+        )
+      ) {
+        reasons.push("Challenge did not preserve the requested unresolved conflict");
       }
       if (
         entry.expect.requirePreservedHumanAnswers &&
@@ -459,6 +529,12 @@ const validateProposalCall = (
       if (isFullPlan) {
         if (typeof decoded.strategy !== "string" || decoded.strategy.trim().length === 0) {
           reasons.push("plan must specify `strategy`");
+        }
+        if (
+          entry.expect.requiredPlanStrategy &&
+          decoded.strategy !== entry.expect.requiredPlanStrategy
+        ) {
+          reasons.push(`Plan strategy must preserve \`${entry.expect.requiredPlanStrategy}\``);
         }
         if (typeof decoded.granularity !== "string" || decoded.granularity.trim().length === 0) {
           reasons.push("plan must specify `granularity`");

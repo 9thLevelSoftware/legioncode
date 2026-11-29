@@ -14,11 +14,12 @@ use std::process::Command as StdCommand;
 use legion_contracts::orchestration::WorkspaceStrategy;
 use legion_contracts::workflow_board::{
     WorkflowBoardAcEvidenceMapping, WorkflowBoardApproveDeliveryInput, WorkflowBoardCardStatus,
-    WorkflowBoardDeliveryStatus, WorkflowBoardEvidenceMethod,
-    WorkflowBoardFindingResolveDisposition, WorkflowBoardManualAcceptanceVerdict,
-    WorkflowBoardPauseCardInput, WorkflowBoardRecordManualAcceptanceInput,
-    WorkflowBoardRequestErrorCode, WorkflowBoardResolveFindingInput, WorkflowBoardResumeCardInput,
-    WorkflowBoardStage, WorkflowBoardStageRunStage, WorkflowBoardStartStageInput,
+    WorkflowBoardDeliveryReceiptStatus, WorkflowBoardDeliveryStatus, WorkflowBoardEvidenceMethod,
+    WorkflowBoardFindingResolveDisposition, WorkflowBoardGetCardInput,
+    WorkflowBoardManualAcceptanceVerdict, WorkflowBoardPauseCardInput,
+    WorkflowBoardRecordManualAcceptanceInput, WorkflowBoardRequestErrorCode,
+    WorkflowBoardResolveFindingInput, WorkflowBoardResumeCardInput, WorkflowBoardStage,
+    WorkflowBoardStageRunStage, WorkflowBoardStartStageInput,
 };
 use m3_support::{m3_task, setup_approved_m3_card};
 use workflow_board_m2_support::{TestResult, setup_m2_board};
@@ -34,11 +35,12 @@ fn git_head(dir: &Path) -> String {
 
 #[tokio::test]
 async fn pause_resume_fresh_thread_review_and_client_only_ship_without_autocommit() -> TestResult {
-    let (_tmp, _orch, board, repo_str) = setup_m2_board()?;
+    let (_tmp, orch, board, repo_str) = setup_m2_board()?;
     let repo_dir = Path::new(&repo_str);
     let head_before = git_head(repo_dir);
 
     let acs = vec![WorkflowBoardAcEvidenceMapping {
+        acceptance_procedure: None,
         criterion_id: "AC-01".to_owned(),
         method: WorkflowBoardEvidenceMethod::Manual,
         check_ids: None,
@@ -104,11 +106,34 @@ async fn pause_resume_fresh_thread_review_and_client_only_ship_without_autocommi
         )
         .await?;
 
-    // Start independent Review -> MUST launch a fresh thread != execute thread.
+    let rev_recorded = Box::pin(settle_independent_review(
+        &board,
+        &cid,
+        exec_done.summary.revision,
+        &exec_start.thread_id,
+    ))
+    .await?;
+    Box::pin(verify_ship_gates_and_approve_delivery(
+        &orch,
+        &board,
+        &cid,
+        &rev_recorded,
+        repo_dir,
+        &head_before,
+    ))
+    .await
+}
+
+async fn settle_independent_review(
+    board: &legion_server_runtime::ProjectWorkflowBoardService,
+    cid: &legion_contracts::ids::WorkflowCardId,
+    expected_revision: u64,
+    execute_thread: &legion_contracts::ids::ThreadId,
+) -> Result<legion_contracts::workflow_board::WorkflowCardDetail, Box<dyn std::error::Error>> {
     let rev_start = board
         .start_stage(&WorkflowBoardStartStageInput {
             card_id: cid.clone(),
-            expected_revision: exec_done.summary.revision,
+            expected_revision,
             stage: WorkflowBoardStageRunStage::Review,
             task_id: None,
             stable_launch_key: None,
@@ -120,9 +145,9 @@ async fn pause_resume_fresh_thread_review_and_client_only_ship_without_autocommi
             acknowledged_policies: None,
         })
         .await?;
-    assert_ne!(rev_start.thread_id, exec_start.thread_id);
+    assert_ne!(&rev_start.thread_id, execute_thread);
 
-    let rev_recorded = board
+    let (rev_recorded, verdict) = board
         .record_review_from_stage(
             cid.as_str(),
             rev_start.stage_run_id.as_str(),
@@ -138,11 +163,26 @@ async fn pause_resume_fresh_thread_review_and_client_only_ship_without_autocommi
             )],
         )
         .await?;
-    verify_ship_gates_and_approve_delivery(&board, &cid, &rev_recorded, repo_dir, &head_before)
+    assert_eq!(verdict, "findings");
+    let duplicate = board
+        .record_review_from_stage(
+            cid.as_str(),
+            rev_start.stage_run_id.as_str(),
+            "pass",
+            None,
+            &[],
+        )
         .await
+        .expect_err("a second report must not replace a settled Review from the same attempt");
+    assert_eq!(
+        duplicate.code,
+        WorkflowBoardRequestErrorCode::InvalidStageTransition
+    );
+    Ok(rev_recorded)
 }
 
 async fn verify_ship_gates_and_approve_delivery(
+    orch: &std::sync::Arc<legion_orchestrator::Orchestrator>,
     board: &legion_server_runtime::ProjectWorkflowBoardService,
     cid: &legion_contracts::ids::WorkflowCardId,
     rev_recorded: &legion_contracts::workflow_board::WorkflowCardDetail,
@@ -183,31 +223,18 @@ async fn verify_ship_gates_and_approve_delivery(
 
     assert_invalid_finding_and_review_id(board, cid, rev_recorded.summary.revision).await?;
 
-    let review_id = rev_recorded
-        .review_report
-        .as_ref()
-        .map(|r| r.review_id.clone());
-    let resolved = board
-        .resolve_finding(
-            &WorkflowBoardResolveFindingInput {
-                card_id: cid.clone(),
-                expected_revision: rev_recorded.summary.revision,
-                review_id,
-                finding_id: "f-1".to_owned(),
-                disposition: WorkflowBoardFindingResolveDisposition::AcceptRisk,
-                reason: Some("Accepted by operator".to_owned()),
-            },
-            "client",
-        )
-        .await?;
+    let resolved = qualify_native_risk(orch, board, cid).await?;
 
-    assert_unknown_ac_rejected(board, cid, resolved.revision).await?;
+    assert_unknown_ac_rejected(board, cid, resolved).await?;
 
     let accepted = board
         .record_manual_acceptance(
             &WorkflowBoardRecordManualAcceptanceInput {
+                expected_procedure_digest: None,
+                boundary: None,
+                applicability_observation: None,
                 card_id: cid.clone(),
-                expected_revision: resolved.revision,
+                expected_revision: resolved,
                 criterion_id: "AC-01".to_owned(),
                 verdict: WorkflowBoardManualAcceptanceVerdict::Pass,
                 note: Some("Verified output".to_owned()),
@@ -219,19 +246,30 @@ async fn verify_ship_gates_and_approve_delivery(
         )
         .await?;
     assert!(accepted.ship_readiness.ready);
+    let accepted = Box::pin(rerecord_acceptance_after_source_drift(
+        orch, board, cid, repo_dir, accepted,
+    ))
+    .await?;
 
+    let session = issue_delivery_approval_session(orch)?;
     let delivered = board
-        .approve_delivery(
+        .approve_delivery_authenticated(
             &WorkflowBoardApproveDeliveryInput {
                 card_id: cid.clone(),
                 expected_revision: accepted.revision,
                 expected_product_snapshot_digest: None,
                 note: Some("Ready to ship".to_owned()),
             },
-            "client",
+            "delivery-reviewer",
+            &session,
         )
         .await?;
     assert_eq!(delivered.status, WorkflowBoardCardStatus::Completed);
+    assert_eq!(delivered.delivery_approval.approved_by, "delivery-reviewer");
+    assert_eq!(
+        delivered.delivery_approval.approved_session.as_deref(),
+        Some(session.as_str())
+    );
     assert_eq!(
         delivered.delivery_status,
         WorkflowBoardDeliveryStatus::Shipped
@@ -242,6 +280,228 @@ async fn verify_ship_gates_and_approve_delivery(
         head_before,
         "approveDelivery must NEVER auto-commit"
     );
+    assert_invalidated_delivery_is_blocked(orch, board, &delivered.card)
+}
+
+fn issue_delivery_approval_session(
+    orch: &legion_orchestrator::Orchestrator,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let conn = orch.sink().db().lock().map_err(|_| "db lock")?;
+    Ok(legion_persistence::auth_mutations::issue_scoped_session(
+        &conn,
+        legion_persistence::auth_mutations::IssueSessionInput {
+            subject: Some("delivery-reviewer".into()),
+            scopes: vec!["orchestration:operate".into()],
+            ..Default::default()
+        },
+    )?
+    .session_id)
+}
+
+async fn qualify_native_risk(
+    orch: &std::sync::Arc<legion_orchestrator::Orchestrator>,
+    board: &legion_server_runtime::ProjectWorkflowBoardService,
+    cid: &legion_contracts::ids::WorkflowCardId,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    orch.manual_outbox_worker(
+        legion_server_runtime::RuntimeOutboxExecutor::new(orch.clone()),
+        legion_orchestrator::outbox::OutboxWorkerOptions {
+            worker_id: "native-risk-qualification".into(),
+            max_attempts: 1,
+            retry_delay_ms: 0,
+        },
+    )
+    .drain()
+    .await?;
+    board.process_settled_turns().await;
+    let session = issue_delivery_approval_session(orch)?;
+    let current = board.get_card_detail(&WorkflowBoardGetCardInput {
+        card_id: cid.clone(),
+        project_id: None,
+    })?;
+    let subject = board
+        .get_review_remediation(&serde_json::from_value(serde_json::json!({
+        "projectId":current.summary.project_id,"cardId":cid}))?)
+        .await?;
+    let input = serde_json::from_value(serde_json::json!({
+        "projectId":current.summary.project_id,"cardId":cid,"expectedRevision":subject.card_revision,
+        "expectedSubjectDigest":subject.subject_digest,"commandId":format!("risk-{}",subject.card_revision),
+        "findingId":"f-1","disposition":"acceptRisk","reason":"Operator explicitly accepts current exact source concern",
+        "scope":"AC-01 manual output and current accepted source","owner":null,"verificationReviewId":null,
+        "checkReceiptIds":[]}))?;
+    let result = board
+        .qualify_review_finding(
+            &input,
+            legion_persistence::workflow_board_repo::decision_delegation::DecisionPrincipal {
+                subject: "delivery-reviewer",
+                session: &session,
+            },
+        )
+        .await?;
+    Ok(result.snapshot.card_revision)
+}
+
+async fn rerecord_acceptance_after_source_drift(
+    orch: &std::sync::Arc<legion_orchestrator::Orchestrator>,
+    board: &legion_server_runtime::ProjectWorkflowBoardService,
+    cid: &legion_contracts::ids::WorkflowCardId,
+    repo_dir: &Path,
+    accepted: legion_contracts::workflow_board::WorkflowBoardRecordManualAcceptanceResult,
+) -> Result<
+    legion_contracts::workflow_board::WorkflowBoardRecordManualAcceptanceResult,
+    Box<dyn std::error::Error>,
+> {
+    let status = StdCommand::new("git")
+        .current_dir(repo_dir)
+        .args(["update-index", "--assume-unchanged", "README.md"])
+        .status()?;
+    assert!(status.success());
+    fs::write(
+        repo_dir.join("README.md"),
+        "changed outside the index diff\n",
+    )?;
+    let request = WorkflowBoardRecordManualAcceptanceInput {
+        expected_procedure_digest: None,
+        boundary: None,
+        applicability_observation: None,
+        card_id: cid.clone(),
+        expected_revision: accepted.revision,
+        criterion_id: "AC-01".to_owned(),
+        verdict: WorkflowBoardManualAcceptanceVerdict::Pass,
+        note: Some("Verified output before the edit".to_owned()),
+        evidence_ref: None,
+        evidence_digest: None,
+        expected_product_snapshot_digest: accepted.ship_readiness.product_snapshot_digest.clone(),
+    };
+    for code in [
+        WorkflowBoardRequestErrorCode::ExternalEditDetected,
+        WorkflowBoardRequestErrorCode::RevisionConflict,
+    ] {
+        let error = board
+            .record_manual_acceptance(&request, "client")
+            .await
+            .expect_err("source drift must refuse a stale observation and its retry");
+        assert_eq!(error.code, code);
+    }
+    let refreshed = board.get_card_detail(&WorkflowBoardGetCardInput {
+        card_id: cid.clone(),
+        project_id: None,
+    })?;
+    assert_eq!(refreshed.summary.revision, accepted.revision + 1);
+    assert_eq!(
+        refreshed.ac_observations[0].status,
+        legion_contracts::workflow_board::WorkflowBoardAcEvidenceStatus::Stale
+    );
+    assert_eq!(
+        refreshed
+            .ship_readiness
+            .as_ref()
+            .expect("readiness")
+            .product_snapshot_digest,
+        request.expected_product_snapshot_digest
+    );
+    let review = board
+        .start_stage(&WorkflowBoardStartStageInput {
+            card_id: cid.clone(),
+            expected_revision: refreshed.summary.revision,
+            stage: WorkflowBoardStageRunStage::Review,
+            task_id: None,
+            stable_launch_key: None,
+            model_selection: None,
+            runtime_mode: None,
+            interaction_mode: None,
+            workspace_strategy: None,
+            acknowledge_unsupported_policies: None,
+            acknowledged_policies: None,
+        })
+        .await?;
+    let (reviewed, verdict) = board
+        .record_review_from_stage(
+            cid.as_str(),
+            review.stage_run_id.as_str(),
+            "pass",
+            None,
+            &[],
+        )
+        .await?;
+    assert_eq!(verdict, "pass");
+    assert!(!reviewed.ship_readiness.as_ref().ok_or("readiness")?.ready);
+    let revision = qualify_native_risk(orch, board, cid).await?;
+    let accepted = board
+        .record_manual_acceptance(
+            &WorkflowBoardRecordManualAcceptanceInput {
+                expected_procedure_digest: None,
+                boundary: None,
+                applicability_observation: None,
+                expected_revision: revision,
+                note: Some("Verified the new source".to_owned()),
+                ..request
+            },
+            "client",
+        )
+        .await?;
+    assert!(accepted.ship_readiness.ready);
+    Ok(accepted)
+}
+
+fn assert_invalidated_delivery_is_blocked(
+    orch: &legion_orchestrator::Orchestrator,
+    board: &legion_server_runtime::ProjectWorkflowBoardService,
+    accepted: &legion_contracts::workflow_board::WorkflowCardDetail,
+) -> TestResult {
+    let summary = &accepted.summary;
+    for stale_plan in [false, true] {
+        {
+            let conn = orch.sink().db().lock().map_err(|_| "database lock")?;
+            conn.execute(
+                "UPDATE workflow_board_delivery_receipts SET status = ?2 WHERE card_id = ?1",
+                rusqlite::params![
+                    summary.card_id.as_str(),
+                    if stale_plan { "shipped" } else { "stale" }
+                ],
+            )?;
+            if stale_plan {
+                conn.execute(
+                    "UPDATE workflow_board_approvals SET status = 'stale' WHERE card_id = ?1 AND gate = 'plan'",
+                    [summary.card_id.as_str()],
+                )?;
+            }
+        }
+        let detail = board.get_card_detail(&WorkflowBoardGetCardInput {
+            card_id: summary.card_id.clone(),
+            project_id: Some(summary.project_id.clone()),
+        })?;
+        let readiness = detail.ship_readiness.expect("acceptance readiness");
+        assert_eq!(readiness.status, WorkflowBoardDeliveryStatus::Blocked);
+        assert!(!readiness.ready);
+        let receipt = detail
+            .delivery_receipt
+            .expect("historic acceptance receipt retained");
+        assert_eq!(
+            receipt.status,
+            if stale_plan {
+                WorkflowBoardDeliveryReceiptStatus::Shipped
+            } else {
+                WorkflowBoardDeliveryReceiptStatus::Stale
+            }
+        );
+        assert_eq!(
+            detail.summary.delivery_status,
+            Some(WorkflowBoardDeliveryStatus::Blocked)
+        );
+        assert_eq!(detail.summary.status, WorkflowBoardCardStatus::Completed);
+        let snapshot = board.get_board_snapshot(&summary.project_id)?;
+        let projected = snapshot
+            .cards
+            .iter()
+            .find(|card| card.card_id == summary.card_id)
+            .ok_or("acceptance card missing from board")?;
+        assert_eq!(
+            projected.delivery_status,
+            Some(WorkflowBoardDeliveryStatus::Blocked)
+        );
+        assert_eq!(projected.status, WorkflowBoardCardStatus::Completed);
+    }
     Ok(())
 }
 
@@ -298,6 +558,9 @@ async fn assert_unknown_ac_rejected(
     let unknown_ac_err = board
         .record_manual_acceptance(
             &WorkflowBoardRecordManualAcceptanceInput {
+                expected_procedure_digest: None,
+                boundary: None,
+                applicability_observation: None,
                 card_id: cid.clone(),
                 expected_revision,
                 criterion_id: "AC-UNKNOWN".to_owned(),
@@ -323,6 +586,7 @@ async fn blocked_approve_delivery_does_not_return_plan_not_approved() -> TestRes
     let (_tmp, _orch, board, _repo_str) = setup_m2_board()?;
     let checks = vec![
         legion_contracts::workflow_board::WorkflowBoardPlannedCheck {
+            owner_task_id: None,
             id: "CHK-01".to_owned(),
             argv: vec![
                 "node".to_owned(),
@@ -334,6 +598,7 @@ async fn blocked_approve_delivery_does_not_return_plan_not_approved() -> TestRes
         },
     ];
     let acs = vec![WorkflowBoardAcEvidenceMapping {
+        acceptance_procedure: None,
         criterion_id: "AC-01".to_owned(),
         method: WorkflowBoardEvidenceMethod::Automated,
         check_ids: Some(vec!["CHK-01".to_owned()]),

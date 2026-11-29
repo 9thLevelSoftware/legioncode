@@ -3,7 +3,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use legion_contracts::workflow_board::m2_validators::is_git_metadata_segment;
-use legion_contracts::workflow_board::{is_valid_argv_command, is_valid_artifact_key};
+use legion_contracts::workflow_board::{
+    is_valid_argv_command, is_valid_artifact_key, validate_ordered_file_claims,
+};
 use serde_json::Value;
 
 use super::WorkflowBoardRepoError;
@@ -152,7 +154,7 @@ pub(crate) fn validate_strategy(
 fn validate_task_contract_fields<'a>(
     task: &TaskContractInput<'a>,
     ids: &mut HashSet<&'a str>,
-    all_allowed: &mut HashSet<&'a str>,
+    claimants: &mut HashMap<&'a str, Vec<&'a str>>,
 ) -> Result<(), WorkflowBoardRepoError> {
     let tid = task.task_id.trim();
     if tid.is_empty() || !ids.insert(tid) {
@@ -189,6 +191,7 @@ fn validate_task_contract_fields<'a>(
         }
         forbidden_set.insert(norm);
     }
+    let mut seen_allowed = HashSet::new();
     for a in task.files_allowed {
         let norm = a.trim();
         if !is_valid_artifact_key(norm) || norm.split('/').any(is_git_metadata_segment) {
@@ -201,11 +204,12 @@ fn validate_task_contract_fields<'a>(
                 "task `{tid}` has `{norm}` in both files_allowed and files_forbidden"
             )));
         }
-        if !all_allowed.insert(norm) {
+        if !seen_allowed.insert(norm) {
             return Err(WorkflowBoardRepoError::InvalidInput(format!(
-                "path `{norm}` is claimed by multiple tasks' files_allowed"
+                "task `{tid}` repeats files_allowed path `{norm}`"
             )));
         }
+        claimants.entry(norm).or_default().push(tid);
     }
     for cmd in task.verification_commands {
         if !is_valid_argv_command(cmd) {
@@ -217,10 +221,10 @@ fn validate_task_contract_fields<'a>(
     Ok(())
 }
 
-fn validate_task_dag(
-    tasks: &[TaskContractInput<'_>],
-    ids: &HashSet<&str>,
-) -> Result<(), WorkflowBoardRepoError> {
+fn validate_task_dag<'a>(
+    tasks: &[TaskContractInput<'a>],
+    ids: &HashSet<&'a str>,
+) -> Result<HashMap<&'a str, Vec<&'a str>>, WorkflowBoardRepoError> {
     let mut dependents: HashMap<&str, Vec<&str>> = ids.iter().map(|&id| (id, Vec::new())).collect();
     let mut in_degree: HashMap<&str, usize> = ids.iter().map(|&id| (id, 0)).collect();
     let mut edges: HashSet<(&str, &str)> = HashSet::new();
@@ -283,18 +287,24 @@ fn validate_task_dag(
             "task dependency graph contains a cycle".to_owned(),
         ));
     }
-    Ok(())
+    Ok(dependents)
 }
 
 pub(crate) fn validate_tasks_and_dag(
     tasks: &[TaskContractInput<'_>],
 ) -> Result<(), WorkflowBoardRepoError> {
     let mut ids: HashSet<&str> = HashSet::new();
-    let mut all_allowed: HashSet<&str> = HashSet::new();
+    let mut claimants = HashMap::new();
     for task in tasks {
-        validate_task_contract_fields(task, &mut ids, &mut all_allowed)?;
+        validate_task_contract_fields(task, &mut ids, &mut claimants)?;
     }
-    validate_task_dag(tasks, &ids)
+    legion_contracts::workflow_board::validate_task_parent_relations(
+        tasks.iter().map(|task| (task.task_id, task.parent_id)),
+    )
+    .map_err(WorkflowBoardRepoError::InvalidInput)?;
+    let dependents = validate_task_dag(tasks, &ids)?;
+    validate_ordered_file_claims(&claimants, &dependents)
+        .map_err(WorkflowBoardRepoError::InvalidInput)
 }
 
 pub(crate) fn validate_checks_and_ac_mappings(
@@ -328,6 +338,7 @@ pub(crate) fn validate_checks_and_ac_mappings(
         let known_ac: HashSet<&str> = spec_ac_ids.iter().map(String::as_str).collect();
         let mut seen = HashSet::new();
         for m in map_list {
+            super::acceptance_procedures::validate_mapping(m)?;
             let cid = m.criterion_id.trim();
             if cid.is_empty() || !seen.insert(cid) {
                 return Err(WorkflowBoardRepoError::InvalidInput(format!(
@@ -364,7 +375,9 @@ pub(crate) fn validate_checks_and_ac_mappings(
                     }
                 }
                 "manual" => {
-                    if m.procedure.map(str::trim).is_none_or(str::is_empty) {
+                    if m.acceptance_procedure.is_none()
+                        && m.procedure.map(str::trim).is_none_or(str::is_empty)
+                    {
                         return Err(WorkflowBoardRepoError::InvalidInput(format!(
                             "manual AC `{cid}` requires concrete non-empty procedure"
                         )));
@@ -376,7 +389,8 @@ pub(crate) fn validate_checks_and_ac_mappings(
                         .external_source
                         .map(str::trim)
                         .is_some_and(|s| !s.is_empty());
-                    let has_proc = m.procedure.map(str::trim).is_some_and(|s| !s.is_empty());
+                    let has_proc = m.acceptance_procedure.is_some()
+                        || m.procedure.map(str::trim).is_some_and(|s| !s.is_empty());
                     if !has_ref && !has_source && !has_proc {
                         return Err(WorkflowBoardRepoError::InvalidInput(format!(
                             "external AC `{cid}` requires evidence_ref, external_source, or procedure"

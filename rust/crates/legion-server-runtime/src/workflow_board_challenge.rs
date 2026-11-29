@@ -51,6 +51,15 @@ pub(crate) async fn challenge_step_impl(
     input: &WorkflowBoardChallengeStepInput,
     notify_project: impl Fn(&str),
 ) -> Result<WorkflowBoardChallengeStepResult, WorkflowBoardRequestError> {
+    challenge_with_draft(orchestrator, input, None, notify_project).await
+}
+
+pub(crate) async fn challenge_with_draft(
+    orchestrator: &Arc<Orchestrator>,
+    input: &WorkflowBoardChallengeStepInput,
+    draft_guard: Option<crate::workflow_board_stage_draft::DraftGuard<'_>>,
+    notify_project: impl Fn(&str),
+) -> Result<WorkflowBoardChallengeStepResult, WorkflowBoardRequestError> {
     if input.approved == Some(true) {
         return Err(WorkflowBoardRequestError::new(
             WorkflowBoardRequestErrorCode::InvalidInput,
@@ -63,8 +72,24 @@ pub(crate) async fn challenge_step_impl(
     let expected_rev_i64 = parse_expected_rev(input.expected_revision)?;
 
     let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
+    if let Some(guard) = draft_guard {
+        guard.require(&conn, card_id)?;
+    }
     let invalidated = reconcile_card_external_edits(&conn, card_id, &now_iso)?;
     let planning = get_card_planning_detail(&conn, card_id).map_err(map_repo_err)?;
+    if draft_guard.is_some() {
+        let prior = planning
+            .challenges
+            .first()
+            .filter(|row| row.status != "stale");
+        legion_contracts::workflow_board::validate_native_draft_challenge(
+            input,
+            prior.map(|row| row.concerns_json.as_str()),
+        )
+        .map_err(|message| {
+            WorkflowBoardRequestError::new(WorkflowBoardRequestErrorCode::InvalidInput, message)
+        })?;
+    }
     if invalidated {
         notify_project(&planning.card_detail.card.project_id);
     }
@@ -105,6 +130,7 @@ pub(crate) async fn challenge_step_impl(
         source_refs_digest.as_deref(),
         synth_diff_json.as_deref(),
         &now_iso,
+        draft_guard,
     )?;
 
     notify_project(&updated.card_detail.card.project_id);
@@ -135,7 +161,12 @@ fn build_synth_diff_json(
         planning
             .challenges
             .first()
-            .map_or(0, |c| c.concerns_json.len().min(3))
+            .filter(|challenge| challenge.status != "stale")
+            .and_then(|challenge| {
+                serde_json::from_str::<Vec<WorkflowBoardChallengeConcern>>(&challenge.concerns_json)
+                    .ok()
+            })
+            .map_or(0, |concerns| concerns.len())
     } else {
         owned_concerns.len()
     };
@@ -167,48 +198,51 @@ fn persist_challenge_tx(
     source_refs_digest: Option<&str>,
     synth_diff_json: Option<&str>,
     now_iso: &str,
+    draft_guard: Option<crate::workflow_board_stage_draft::DraftGuard<'_>>,
 ) -> Result<CardPlanningDetail, WorkflowBoardRequestError> {
     let rev_id = format!("rev-{}", Uuid::new_v4().simple());
     let ch_id = format!("ch-{}", Uuid::new_v4().simple());
     execute_journaled_writes(conn, card_id, card_dir, writes, now_iso, |tx| {
-        let concern_refs: Vec<ChallengeConcernInput<'_>> = owned_concerns
-            .iter()
-            .map(|c| ChallengeConcernInput {
-                id: &c.id,
-                summary: &c.summary,
-                why_matters: c.why_matters.as_deref(),
-                evidence: c.evidence.as_deref(),
-                assumption: c.assumption.as_deref(),
-                disposition: &c.disposition,
-                answer: c.answer.as_deref(),
-                reason: c.reason.as_deref(),
-                mutated_answer: c.mutated_answer.as_deref(),
-            })
-            .collect();
-        let unres_refs: Vec<&str> = unresolved_ids.iter().map(String::as_str).collect();
-        let man_refs: Option<Vec<&str>> =
-            manual_answers.map(|v| v.iter().map(String::as_str).collect());
-        challenge_step(
-            tx,
-            &ChallengeStepInput {
-                card_id,
-                revision_id: &rev_id,
-                challenge_id: &ch_id,
-                expected_revision: expected_rev_i64,
-                action: action_str,
-                concerns: &concern_refs,
-                acknowledgement_token: input.acknowledgement_token.as_deref(),
-                unresolved_concern_ids: &unres_refs,
-                manual_answers: man_refs.as_deref(),
-                spec_digest: planning.card_detail.card.spec_digest.as_deref(),
-                interview_digest,
-                source_refs_digest,
-                synthesis_diff_json: synth_diff_json,
-                approved: input.approved,
-            },
-            now_iso,
-        )
-        .map_err(map_repo_err)
+        crate::workflow_board_stage_draft::guarded_commit(tx, card_id, draft_guard, |tx| {
+            let concern_refs: Vec<ChallengeConcernInput<'_>> = owned_concerns
+                .iter()
+                .map(|c| ChallengeConcernInput {
+                    id: &c.id,
+                    summary: &c.summary,
+                    why_matters: c.why_matters.as_deref(),
+                    evidence: c.evidence.as_deref(),
+                    assumption: c.assumption.as_deref(),
+                    disposition: &c.disposition,
+                    answer: c.answer.as_deref(),
+                    reason: c.reason.as_deref(),
+                    mutated_answer: c.mutated_answer.as_deref(),
+                })
+                .collect();
+            let unres_refs: Vec<&str> = unresolved_ids.iter().map(String::as_str).collect();
+            let man_refs: Option<Vec<&str>> =
+                manual_answers.map(|v| v.iter().map(String::as_str).collect());
+            challenge_step(
+                tx,
+                &ChallengeStepInput {
+                    card_id,
+                    revision_id: &rev_id,
+                    challenge_id: &ch_id,
+                    expected_revision: expected_rev_i64,
+                    action: action_str,
+                    concerns: &concern_refs,
+                    acknowledgement_token: input.acknowledgement_token.as_deref(),
+                    unresolved_concern_ids: &unres_refs,
+                    manual_answers: man_refs.as_deref(),
+                    spec_digest: planning.card_detail.card.spec_digest.as_deref(),
+                    interview_digest,
+                    source_refs_digest,
+                    synthesis_diff_json: synth_diff_json,
+                    approved: input.approved,
+                },
+                now_iso,
+            )
+            .map_err(map_repo_err)
+        })
     })
 }
 

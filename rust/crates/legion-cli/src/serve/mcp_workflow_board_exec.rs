@@ -100,6 +100,7 @@ async fn handle_execute_task_proposal(
         "stage": detail.summary.stage,
         "status": detail.summary.status,
         "taskId": task_id,
+        "outcomeStatus": detail.task_executions.iter().find(|task| task.task_id == task_id).map(|task| task.status),
         "card": detail,
     }))
 }
@@ -174,7 +175,7 @@ async fn handle_review_proposal(
         "findings".clone_into(&mut verdict);
     }
 
-    let detail = board
+    let (detail, verdict) = board
         .record_review_from_stage(
             &ctx.stage_run.card_id,
             &ctx.stage_run.id,

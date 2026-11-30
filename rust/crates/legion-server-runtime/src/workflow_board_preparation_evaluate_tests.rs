@@ -12,11 +12,28 @@ fn declared_knowledge_is_fresh_at_both_gates_without_a_consumer() -> Result {
     model.stage_decisions[0].evidence_refs = vec!["knowledge.md#constraints".into()];
     observed.insert(source.path.clone(), Some(source.digest.clone()));
     for gate in [Gate::Spec, Gate::Plan] {
-        assert!(evaluate(&model, &plan, gate, &["AC-1".into()], &observed).ready);
+        assert!(
+            evaluate(
+                &model,
+                &plan,
+                gate,
+                &["AC-1".into()],
+                &observed,
+                &BTreeSet::new()
+            )
+            .ready
+        );
         for actual in [None, Some(format!("sha256:{}", "d".repeat(64)))] {
             let mut changed = observed.clone();
             changed.insert(source.path.clone(), actual);
-            let result = evaluate(&model, &plan, gate, &["AC-1".into()], &changed);
+            let result = evaluate(
+                &model,
+                &plan,
+                gate,
+                &["AC-1".into()],
+                &changed,
+                &BTreeSet::new(),
+            );
             assert!(!result.ready);
             assert!(
                 result
@@ -89,10 +106,60 @@ fn fixture() -> Result<(Model, Vec<Artifact>, BTreeMap<String, Option<String>>)>
 #[test]
 fn complete_eight_area_model_is_gate_scoped_and_preserves_exact_bindings() -> Result {
     let (model, plan, observed) = fixture()?;
-    let spec = evaluate(&model, &[], Gate::Spec, &["AC-1".into()], &observed);
+    let spec = evaluate(
+        &model,
+        &[],
+        Gate::Spec,
+        &["AC-1".into()],
+        &observed,
+        &BTreeSet::new(),
+    );
     assert!(spec.ready, "{:?}", spec.diagnostics);
     assert_eq!(spec.stages[2].state, State::NotDue);
-    assert!(evaluate(&model, &plan, Gate::Plan, &["AC-1".into()], &observed).ready);
+    assert!(
+        evaluate(
+            &model,
+            &plan,
+            Gate::Plan,
+            &["AC-1".into()],
+            &observed,
+            &BTreeSet::new()
+        )
+        .ready
+    );
+    let mut referenced = model.clone();
+    referenced.stage_decisions[0].evidence_refs = vec![
+        "Assumption: Controlled fixture".into(),
+        ".legion-cli/specs/spec-a/SPEC.md#problem".into(),
+    ];
+    let unbound = evaluate(
+        &referenced,
+        &[],
+        Gate::Spec,
+        &["AC-1".into()],
+        &observed,
+        &BTreeSet::new(),
+    );
+    assert_eq!(
+        unbound
+            .diagnostics
+            .iter()
+            .map(|d| d.path.as_deref())
+            .collect::<Vec<_>>(),
+        [Some(".legion-cli/specs/spec-a/SPEC.md#problem")]
+    );
+    let adopted = BTreeSet::from([".legion-cli/specs/spec-a/spec.md".to_owned()]);
+    assert!(
+        evaluate(
+            &referenced,
+            &[],
+            Gate::Spec,
+            &["AC-1".into()],
+            &observed,
+            &adopted
+        )
+        .ready
+    );
     let mut split = model.clone();
     let mut additional = split.spec_artifacts[1].clone();
     additional.id = "additional-requirements".into();
@@ -109,7 +176,8 @@ fn complete_eight_area_model_is_gate_scoped_and_preserves_exact_bindings() -> Re
             &[],
             Gate::Spec,
             &["AC-1".into(), "AC-2".into()],
-            &observed
+            &observed,
+            &BTreeSet::new()
         )
         .ready
     );
@@ -174,7 +242,14 @@ fn invalid_preparation_states_produce_precise_blockers_without_invented_readines
             }
             _ => {}
         }
-        let result = evaluate(&model, &plan, Gate::Plan, &["AC-1".into()], &observed);
+        let result = evaluate(
+            &model,
+            &plan,
+            Gate::Plan,
+            &["AC-1".into()],
+            &observed,
+            &BTreeSet::new(),
+        );
         assert!(!result.ready, "{kind}");
         assert!(
             result.diagnostics.iter().any(|d| d.code == code),

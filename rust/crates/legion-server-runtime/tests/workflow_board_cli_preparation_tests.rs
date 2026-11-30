@@ -67,8 +67,27 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::{fs, path::Path};
 use support::{TestResult, setup_m2_board};
+#[path = "workflow_board_cli_preparation_support/eight_stage.rs"]
+mod eight_stage;
 #[path = "workflow_board_cli_preparation_support/plan_mapping.rs"]
 mod plan_mapping;
+
+#[tokio::test]
+async fn all_eight_required_stages_reach_separate_native_spec_and_plan_approval() -> TestResult {
+    Box::pin(eight_stage::prove_all_eight_required([
+        ".legion-cli/specs/spec-integrity/preparation/context.md#goal",
+        ".legion-cli/specs/spec-integrity/preparation/context.md#goal",
+    ]))
+    .await
+}
+#[tokio::test]
+async fn all_eight_required_accepts_reference_spec_md_applicability_evidence() -> TestResult {
+    Box::pin(eight_stage::prove_all_eight_required([
+        ".legion-cli/specs/spec-integrity/SPEC.md#problem",
+        "SPEC.md#acceptance",
+    ]))
+    .await
+}
 fn digest(bytes: &[u8]) -> String {
     legion_workflows::sha256_prefixed(bytes)
         .trim_start_matches("sha256:")

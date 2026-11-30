@@ -142,7 +142,7 @@ async fn prove_plan_mapping(reviewed_wiki: bool) -> TestResult {
     .await
 }
 
-fn read_mapping(
+pub(super) fn read_mapping(
     board: &legion_server_runtime::ProjectWorkflowBoardService,
     card: &legion_contracts::ids::WorkflowCardId,
 ) -> Result<WorkflowBoardCliAdoptionReview, Box<dyn std::error::Error>> {
@@ -154,7 +154,7 @@ fn read_mapping(
         .ok_or("CLI adoption review")?)
 }
 
-fn use_mapped_plan(
+pub(super) fn use_mapped_plan(
     board: &legion_server_runtime::ProjectWorkflowBoardService,
     card: &legion_contracts::ids::WorkflowCardId,
     revision: u64,
@@ -545,7 +545,7 @@ fn assert_native_design_binding(
     Ok(())
 }
 
-fn assert_approved_plan_mapping(
+pub(super) fn assert_approved_plan_mapping(
     orch: &legion_orchestrator::Orchestrator,
     card: &legion_contracts::ids::WorkflowCardId,
     draft: &WorkflowBoardCliAdoptionDraft,

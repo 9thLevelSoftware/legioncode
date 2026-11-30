@@ -262,9 +262,11 @@ fn assurance_sentinel(
         && plan
             .and_then(|plan| plan.acceptance_method_catalog.as_ref())
             .is_some_and(|catalog| {
+                // Alternatives make a bare automated row ambiguous, so it stays visible.
                 catalog.iter().any(|entry| {
                     entry.criterion_id == mapping.criterion_id
-                        && entry.methods.iter().any(|method| {
+                        && !entry.methods.is_empty()
+                        && entry.methods.iter().all(|method| {
                             method.kind == AcceptanceMethodKind::Assurance
                                 && method.assurance.is_some()
                                 && method.mapping.is_none()

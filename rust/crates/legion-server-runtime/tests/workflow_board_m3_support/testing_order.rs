@@ -207,16 +207,29 @@ pub(super) async fn prove_failed_launches() -> TestResult {
             .run_planned_check(card.as_str(), "CHK-ORDER", None)
             .await
             .expect_err("resolution or spawn failure");
-        assert_eq!(
-            error.code,
+        // An OS spawn error cannot prove no process started, so the checkout is quarantined.
+        let expected = if resolved {
+            legion_contracts::workflow_board::WorkflowBoardRequestErrorCode::InvalidStageTransition
+        } else {
             legion_contracts::workflow_board::WorkflowBoardRequestErrorCode::LaunchFailed
+        };
+        assert_eq!(
+            error.code, expected,
+            "resolved={resolved}: {}",
+            error.message
         );
         {
             let conn = orch.sink().db().lock().map_err(|_| "db lock")?;
             let reds:i64=conn.query_row("SELECT COUNT(*) FROM workflow_board_testing_order_checks WHERE stage_run_id=?1 AND phase='red'",[stage.stage_run_id.as_str()],|row|row.get(0))?;
             assert_eq!(reds, 0);
-            let runner:Option<String>=conn.query_row("SELECT c.runner_digest FROM workflow_board_check_receipts r JOIN workflow_board_check_source_captures c ON c.receipt_id=r.id WHERE r.card_id=?1",[card.as_str()],|row|row.get(0))?;
-            assert_eq!(runner.is_some(), resolved);
+            let receipt = conn.query_row("SELECT c.runner_digest FROM workflow_board_check_receipts r JOIN workflow_board_check_source_captures c ON c.receipt_id=r.id WHERE r.card_id=?1",[card.as_str()],|row|row.get::<_, Option<String>>(0));
+            if resolved {
+                assert!(matches!(receipt, Err(rusqlite::Error::QueryReturnedNoRows)));
+                let unsettled: i64 = conn.query_row("SELECT COUNT(*) FROM workflow_board_planned_check_claims WHERE card_id=?1 AND phase='claimed'",[card.as_str()],|row|row.get(0))?;
+                assert_eq!(unsettled, 1);
+            } else {
+                assert_eq!(receipt?, None);
+            }
         }
         let detail = board
             .complete_task_from_stage(

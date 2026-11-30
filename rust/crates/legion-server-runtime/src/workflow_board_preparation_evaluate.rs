@@ -41,6 +41,7 @@ pub(crate) fn evaluate(
     gate: Gate,
     criteria: &[String],
     observed: &BTreeMap<String, Option<String>>,
+    approval_bound: &BTreeSet<String>,
 ) -> Readiness {
     let mut a = Assessment {
         diagnostics: vec![],
@@ -102,7 +103,7 @@ pub(crate) fn evaluate(
             );
         }
     }
-    assess_stages(model, &artifacts, gate, &declared, &mut a);
+    assess_stages(model, &artifacts, gate, &declared, approval_bound, &mut a);
     for id in &model.unresolved_decision_ids {
         a.add(
             Stage::Requirements,
@@ -341,6 +342,7 @@ fn assess_stages(
     artifacts: &[&Artifact],
     gate: Gate,
     declared: &BTreeMap<String, String>,
+    approval_bound: &BTreeSet<String>,
     a: &mut Assessment,
 ) {
     let mut decisions = BTreeMap::new();
@@ -375,7 +377,7 @@ fn assess_stages(
                 State::Unassessed,
             );
         }
-        assess_evidence(stage, decision, declared, a);
+        assess_evidence(stage, decision, declared, approval_bound, a);
         let producers: Vec<_> = artifacts.iter().filter(|a| a.stage == stage).collect();
         if decision.decision == Applicability::NotApplicable {
             if stage.is_spec() || !producers.is_empty() {
@@ -409,18 +411,21 @@ fn assess_evidence(
     stage: Stage,
     decision: &legion_contracts::workflow_board::WorkflowBoardPreparationStageDecision,
     declared: &BTreeMap<String, String>,
+    approval_bound: &BTreeSet<String>,
     a: &mut Assessment,
 ) {
     for reference in &decision.evidence_refs {
-        let assumption = reference
-            .strip_prefix("assumption:")
-            .is_some_and(|s| !s.trim().is_empty());
+        let trimmed = reference.trim();
+        let assumption = trimmed
+            .get(..11)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("assumption:"))
+            && !trimmed[11..].trim().is_empty();
         let path = reference
             .split('#')
             .next()
             .unwrap_or(reference)
             .to_ascii_lowercase();
-        if !assumption && !declared.contains_key(&path) {
+        if !assumption && !declared.contains_key(&path) && !approval_bound.contains(&path) {
             a.add(
                 stage,
                 "unbound_evidence",

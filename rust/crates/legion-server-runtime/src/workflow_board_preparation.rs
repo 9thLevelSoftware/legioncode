@@ -105,7 +105,8 @@ pub(crate) fn require_spec_ready(
     card: &legion_persistence::workflow_board_repo::types::CardRow,
 ) -> Result<(), Error> {
     let effective = crate::workflow_board_cli_preparation_decisions::effective_spec(conn, card)?;
-    require_ready(root, &effective, None, Gate::Spec)
+    let bound = adopted_spec_documents(conn, card)?;
+    require_ready(root, &effective, None, Gate::Spec, &bound)
 }
 pub(crate) fn require_plan_ready(
     conn: &rusqlite::Connection,
@@ -113,7 +114,34 @@ pub(crate) fn require_plan_ready(
     card: &legion_persistence::workflow_board_repo::types::CardRow,
 ) -> Result<(), Error> {
     let effective = crate::workflow_board_cli_preparation_decisions::effective_spec(conn, card)?;
-    require_ready(root, &effective, card.plan_json.as_deref(), Gate::Plan)
+    let bound = adopted_spec_documents(conn, card)?;
+    require_ready(
+        root,
+        &effective,
+        card.plan_json.as_deref(),
+        Gate::Plan,
+        &bound,
+    )
+}
+/// An adopted CLI source binds its SPEC.md bytes through the import source digest, so the
+/// reference CLI's SPEC.md applicability evidence stays bound after adoption.
+fn adopted_spec_documents(
+    conn: &rusqlite::Connection,
+    card: &legion_persistence::workflow_board_repo::types::CardRow,
+) -> Result<BTreeSet<String>, Error> {
+    let import =
+        legion_persistence::workflow_board_repo::get_cli_import_by_card(conn, &card.card_id)
+            .map_err(|_| invalid("CLI import provenance cannot be read"))?;
+    Ok(import.map_or_else(BTreeSet::new, |import| {
+        cli_spec_documents(&import.source_cli_spec_id)
+    }))
+}
+/// Reference CLI applicability evidence may cite the approval-bound SPEC.md of its own Spec.
+pub(crate) fn cli_spec_documents(spec_id: &str) -> BTreeSet<String> {
+    BTreeSet::from([
+        "spec.md".to_owned(),
+        format!(".legion-cli/specs/{spec_id}/spec.md").to_ascii_lowercase(),
+    ])
 }
 
 pub(crate) fn require_execute_ready(
@@ -237,6 +265,7 @@ pub(crate) fn require_ready(
     spec_json: &str,
     plan_json: Option<&str>,
     gate: Gate,
+    approval_bound: &BTreeSet<String>,
 ) -> Result<(), Error> {
     let spec: serde_json::Value = serde_json::from_str(spec_json)
         .map_err(|_| invalid("Native preparation specification cannot be read"))?;
@@ -304,7 +333,14 @@ pub(crate) fn require_ready(
                 .map(str::to_owned)
         })
         .collect();
-    let readiness = evaluate(&model, &downstream, gate, &criteria, &observations);
+    let readiness = evaluate(
+        &model,
+        &downstream,
+        gate,
+        &criteria,
+        &observations,
+        approval_bound,
+    );
     if readiness.ready {
         return Ok(());
     }

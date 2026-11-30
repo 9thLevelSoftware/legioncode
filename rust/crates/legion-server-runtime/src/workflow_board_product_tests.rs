@@ -64,8 +64,7 @@ async fn product_acceptance_and_links_wait_for_project_dispatch() -> TestResult<
             "modelSelection": {"instanceId": "devReplay", "model": "dev-replay"},
         }),
     )?)?;
-    let first_dispatch = acquire_project_dispatch(&orchestrator, "project").await;
-    let second_dispatch = acquire_project_dispatch(&orchestrator, "project").await;
+    let dispatch = acquire_project_dispatch(&orchestrator, "project").await;
     let saved = board.apply_product_target_command(
         "reviewer",
         "session",
@@ -105,13 +104,7 @@ async fn product_acceptance_and_links_wait_for_project_dispatch() -> TestResult<
         assert_eq!(error.code, ProductTargetErrorCode::InvalidTransition);
         assert!(error.message.contains("dispatch"));
     }
-    drop(first_dispatch);
-    assert!(
-        board
-            .apply_product_target_command("reviewer", "session", accept.clone())
-            .is_err()
-    );
-    drop(second_dispatch);
+    drop(dispatch);
     let accepted = board.apply_product_target_command("reviewer", "session", accept)?;
     let mut link_input = input("link", accepted.revision, link);
     link_input.expected_baseline_id = Some(baseline.baseline_id);

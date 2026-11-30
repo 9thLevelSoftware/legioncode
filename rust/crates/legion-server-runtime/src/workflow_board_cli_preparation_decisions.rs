@@ -75,6 +75,9 @@ pub(crate) fn compatible_source(
             *gate,
             &criteria,
             &observed,
+            &crate::workflow_board_preparation::cli_spec_documents(
+                &draft.preparation_source.spec_id,
+            ),
         )
         .ready
     }))

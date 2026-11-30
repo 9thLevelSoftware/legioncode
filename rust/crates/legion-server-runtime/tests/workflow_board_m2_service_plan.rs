@@ -256,6 +256,7 @@ async fn outcomes_strategy_native_readiness_rejects_incomplete_groups() -> TestR
         serde_json::json!([complete[0]]),
         serde_json::json!([]),
         malformed,
+        serde_json::Value::Null,
     ] {
         let mut input = sample_update_plan_input(card_id.clone(), revision);
         input.strategy_metadata = Some(serde_json::from_value(
@@ -303,11 +304,11 @@ async fn outcomes_strategy_native_readiness_rejects_incomplete_groups() -> TestR
         approved.plan_approval.status,
         WorkflowBoardApprovalStatus::Valid
     );
-    assert!(
-        serde_json::from_value::<legion_contracts::workflow_board::WorkflowBoardStrategyMetadata>(
-            serde_json::json!({"outcomes":null})
-        )
-        .is_err()
+    let cleared: legion_contracts::workflow_board::WorkflowBoardStrategyMetadata =
+        serde_json::from_value(serde_json::json!({"outcomes":null}))?;
+    assert_eq!(
+        cleared.outcomes,
+        legion_contracts::orchestration::PatchValue::Null
     );
     Ok(())
 }

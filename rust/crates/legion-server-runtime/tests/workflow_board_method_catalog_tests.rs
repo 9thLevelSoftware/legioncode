@@ -71,14 +71,18 @@ async fn prepare(
     board: &ProjectWorkflowBoardService,
     automatic: bool,
 ) -> Result<WorkflowCardDetail, Box<dyn std::error::Error>> {
-    prepare_predicate(board, automatic, false).await
+    Box::pin(prepare_predicate(board, automatic, false)).await
 }
 async fn prepare_predicate(
     board: &ProjectWorkflowBoardService,
     automatic: bool,
     check_observation: bool,
 ) -> Result<WorkflowCardDetail, Box<dyn std::error::Error>> {
-    let (id, revision) = plan_helpers::setup_spec_approved_card(board, PatchValue::Absent).await?;
+    let (id, revision) = Box::pin(plan_helpers::setup_spec_approved_card(
+        board,
+        PatchValue::Absent,
+    ))
+    .await?;
     let mut task = plan_helpers::make_task("TSK-01", "src/a.rs");
     task.verification_commands = Some(vec![vec![
         "node".into(),
@@ -98,6 +102,8 @@ async fn prepare_predicate(
         for option in &mut input.acceptance_method_catalog.as_mut().ok_or("catalog")?[0].methods {
             option
                 .mapping
+                .as_mut()
+                .ok_or("mapping")?
                 .acceptance_procedure
                 .as_mut()
                 .ok_or("procedure")?
@@ -129,7 +135,7 @@ fn session(
 async fn approved_alternatives_select_atomically_without_reapproving_the_plan() -> TestResult {
     let (_tmp, orchestrator, board, _) = setup_m2_board()?;
     let token = session(&orchestrator)?;
-    let before = prepare(&board, false).await?;
+    let before = Box::pin(prepare(&board, false)).await?;
     assert_eq!(before.ac_mappings.len(), 0);
     assert!(
         before
@@ -225,7 +231,7 @@ async fn approved_alternatives_select_atomically_without_reapproving_the_plan() 
 async fn switching_check_methods_requires_a_new_receipt_for_the_new_selection() -> TestResult {
     let (_tmp, orchestrator, board, _) = setup_m2_board()?;
     let token = session(&orchestrator)?;
-    let before = prepare(&board, true).await?;
+    let before = Box::pin(prepare(&board, true)).await?;
     board
         .run_planned_check(before.summary.card_id.as_str(), "verify", None)
         .await?;
@@ -290,7 +296,11 @@ async fn switching_check_methods_requires_a_new_receipt_for_the_new_selection() 
 #[tokio::test]
 async fn catalog_rejects_unknown_checks_and_conflicting_method_kinds() -> TestResult {
     let (_tmp, orchestrator, board, _) = setup_m2_board()?;
-    let (id, revision) = plan_helpers::setup_spec_approved_card(&board, PatchValue::Absent).await?;
+    let (id, revision) = Box::pin(plan_helpers::setup_spec_approved_card(
+        &board,
+        PatchValue::Absent,
+    ))
+    .await?;
     let mut input = plan_helpers::make_plan_input(
         id.clone(),
         revision,
@@ -305,7 +315,7 @@ async fn catalog_rejects_unknown_checks_and_conflicting_method_kinds() -> TestRe
         assert!(board.update_plan(&input).await.is_err());
         assert_eq!(detail(&board, &id)?.summary.revision, revision);
     }
-    let approved = prepare(&board, false).await?;
+    let approved = Box::pin(prepare(&board, false)).await?;
     let sid = session(&orchestrator)?;
     let mut stale = request(&approved, "stale-catalog", "first")?;
     stale.catalog_digest = "sha256:incorrect".into();
@@ -327,7 +337,7 @@ async fn check_observation_requires_authenticated_current_selection_and_live_sou
 {
     let (_tmp, orchestrator, board, root) = setup_m2_board()?;
     let token = session(&orchestrator)?;
-    let before = prepare_predicate(&board, true, true).await?;
+    let before = Box::pin(prepare_predicate(&board, true, true)).await?;
     let first = board
         .select_acceptance_method_authenticated(
             &request(&before, "select-mixed-first", "first")?,

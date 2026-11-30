@@ -50,28 +50,23 @@ pub(super) fn prove_assessment() -> TestResult {
         original.replace("exit code 0", "Observed behavior"),
     )?;
     let changed = board.preview_cli_import(&preview_input()?)?;
-    assert_eq!(
-        changed
-            .adoption_compatibility
-            .as_ref()
-            .ok_or("assessment")?
-            .verdict,
-        Verdict::Unsupported
+    // A free-text Check observation maps to a mixed-method draft that needs confirmed local criteria.
+    let needs_input = changed
+        .adoption_compatibility
+        .as_ref()
+        .ok_or("assessment")?;
+    assert_eq!(needs_input.verdict, Verdict::NeedsNativeInput);
+    assert!(
+        needs_input
+            .blockers
+            .iter()
+            .any(|blocker| blocker.code == "native_mixed_methods_required"),
+        "{:?}",
+        needs_input.blockers
     );
     assert!(
         board
             .adopt_assessed_cli_draft_authenticated(&request, &human.subject, &human.session_id)
-            .is_err()
-    );
-    assert_no_ownership(&orch)?;
-    let current_unsupported = claimed_input(&changed)?;
-    assert!(
-        board
-            .adopt_assessed_cli_draft_authenticated(
-                &current_unsupported,
-                &human.subject,
-                &human.session_id
-            )
             .is_err()
     );
     assert_no_ownership(&orch)?;
@@ -196,15 +191,13 @@ fn reject_unsupported_variants(
         let mut changed = source.clone();
         match variant {
             0 => changed["strategy"]["kind"] = json!("risk-first"),
-            1 => changed["testingMethods"][0]["limitations"] = json!(["Historical-only proof"]),
+            1 => {
+                changed["testingMethods"][0]["limitations"] =
+                    json!(["Historical-only proof", "Local fixture only"]);
+            }
             2 => changed["acceptanceMappings"][0]["methods"][0]["kind"] = json!("manual"),
             3 => changed["unrecognizedSourceMeaning"] = json!({"required":true}),
-            4 => {
-                changed["strategy"]
-                    .as_object_mut()
-                    .ok_or("strategy")?
-                    .remove("granularity");
-            }
+            4 => changed["strategy"]["granularity"] = json!(null),
             _ => changed["assurance"] = json!({"required":"unsupported"}),
         }
         super::write_preparation(root, &changed)?;

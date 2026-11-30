@@ -64,6 +64,8 @@ pub(super) fn propose(
         }
     };
     let observations = captured_observations(captured);
+    let spec_documents =
+        crate::workflow_board_preparation::cli_spec_documents(&review.assessment.spec_id);
     let criterion_ids: Vec<_> = criteria
         .iter()
         .map(|criterion| criterion.id.clone())
@@ -74,6 +76,7 @@ pub(super) fn propose(
         Gate::Spec,
         &criterion_ids,
         &observations,
+        &spec_documents,
     ));
     proposal.plan_readiness = Some(crate::workflow_board_preparation::evaluate(
         &model,
@@ -81,6 +84,7 @@ pub(super) fn propose(
         Gate::Plan,
         &criterion_ids,
         &observations,
+        &spec_documents,
     ));
     proposal.spec_preparation_obligations = Some(model);
     proposal.plan_preparation_artifacts = plan;

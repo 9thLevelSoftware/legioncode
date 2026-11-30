@@ -29,6 +29,8 @@ import {
   collectDownstreamInvalidationStates,
   collectPlanApprovalBlockers,
   findInProgressTask,
+  carriedCliSourceFields,
+  carryCriterionSourceFields,
   formatAcceptanceCriteriaLines,
   formatArgvTokens,
   isAcObservationStale,
@@ -377,6 +379,41 @@ describe("workflowBoard.logic", () => {
       { id: "AC-2", text: "Second item" },
     ]);
     expect(formatAcceptanceCriteriaLines(criteria)).toBe("AC-10: First\nAC-2: Second item");
+    expect(
+      carryCriterionSourceFields(criteria, [{ id: "AC-10", kind: "behavior", priority: "P0" }]),
+    ).toEqual([
+      { id: "AC-10", text: "First", kind: "behavior", priority: "P0" },
+      { id: "AC-2", text: "Second item" },
+    ]);
+    expect(
+      carriedCliSourceFields({
+        specObligations: {
+          obligations: [
+            { kind: "source_extension", key: "selectedSpec/personas", payload: ["Operator"] },
+            { kind: "source_extension", key: "selectedSpec/title", payload: "Title" },
+          ],
+        },
+        planObligations: {
+          obligations: [
+            {
+              kind: "task",
+              key: "tasks/0:task",
+              payload: { id: "task", title: "Task", type: "feature", priority: "P1" },
+            },
+            {
+              kind: "task_contract",
+              key: "tasks/0:task/contract/maxFilesTouched",
+              payload: { present: true, value: 20 },
+            },
+          ],
+        },
+      }),
+    ).toEqual([
+      { key: "personas", value: '["Operator"]' },
+      { key: "task.type", value: '"feature"' },
+      { key: "task.priority", value: '"P1"' },
+      { key: "task.maxFilesTouched", value: "20" },
+    ]);
     expect(
       parseAcceptanceCriteriaLines("local: support: Keep the existing criterion.", [
         "local",

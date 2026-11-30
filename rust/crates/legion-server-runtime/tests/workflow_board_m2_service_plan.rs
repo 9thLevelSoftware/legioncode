@@ -213,11 +213,15 @@ async fn setup_approved_spec_card(
             input_paths: None,
             acceptance_criteria: Some(vec![
                 WorkflowBoardAcceptanceCriterion {
+                    kind: None,
+                    priority: None,
                     not_applicable_when: None,
                     id: "AC-01".to_owned(),
                     text: "Check runs".to_owned(),
                 },
                 WorkflowBoardAcceptanceCriterion {
+                    kind: None,
+                    priority: None,
                     not_applicable_when: None,
                     id: "AC-02".to_owned(),
                     text: "Disjoint tasks".to_owned(),

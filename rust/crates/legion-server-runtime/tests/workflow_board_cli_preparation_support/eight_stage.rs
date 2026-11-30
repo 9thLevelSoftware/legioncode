@@ -108,6 +108,75 @@ pub(super) async fn prove_all_eight_required(spec_refs: [&str; 2]) -> TestResult
         "91f5b5dd981ff3abc03d7908889309f6a3c6bb44db4305d9645b35b64a865302",
         "Single-input reference vector from the CLI at 86c115ce"
     );
+    approve_written_source(&orch, &board).await
+}
+
+/// A source written by legion-cli 86c115ce's own serializers (block YAML, schema defaults).
+pub(super) async fn prove_cli_written_source() -> TestResult {
+    let (_temp, orch, board, root) = setup_m2_board()?;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cli-86c-eight-stage");
+    copy_tree(&fixture, Path::new(&root))?;
+    approve_written_source(&orch, &board).await?;
+    let detail = board.get_card_detail(&serde_json::from_value(
+        json!({"cardId":"cli-spec-integrity","projectId":"proj-board-1"}),
+    )?)?;
+    let criterion = &detail.spec.acceptance_criteria[0];
+    assert_eq!(
+        (criterion.kind, criterion.priority),
+        (
+            Some(legion_contracts::workflow_board::WorkflowBoardAcceptanceCriterionKind::Behavior),
+            Some(legion_contracts::workflow_board::WorkflowBoardAcceptancePriority::P0)
+        )
+    );
+    let manifest = serde_json::to_value(
+        detail
+            .cli_import
+            .as_ref()
+            .and_then(|import| import.adoption.as_ref())
+            .ok_or("adoption")?,
+    )?;
+    let carried = |phase: &str, key: &str| {
+        manifest[phase]["obligations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["key"] == key)
+            .map(|row| row["payload"].clone())
+    };
+    assert_eq!(
+        carried("specObligations", "selectedSpec/personas"),
+        Some(json!(["Operator"]))
+    );
+    assert_eq!(
+        carried("specObligations", "selectedSpec/status"),
+        Some(json!("draft"))
+    );
+    let task = carried("planObligations", "tasks/0:task").ok_or("task row")?;
+    assert_eq!(
+        (&task["type"], &task["priority"], &task["assignee"]),
+        (&json!("feature"), &json!("P1"), &json!("agent"))
+    );
+    Ok(())
+}
+
+fn copy_tree(from: &Path, to: &Path) -> TestResult {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            fs::create_dir_all(&target)?;
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+async fn approve_written_source(
+    orch: &std::sync::Arc<legion_orchestrator::Orchestrator>,
+    board: &legion_server_runtime::ProjectWorkflowBoardService,
+) -> TestResult {
     let preview = board.preview_cli_import(&preview_input()?)?;
     let review = preview.spec_manifest[0]
         .preparation_review
@@ -125,7 +194,7 @@ pub(super) async fn prove_all_eight_required(spec_refs: [&str; 2]) -> TestResult
         .iter()
         .map(|artifact| (artifact.path.clone(), artifact.id.clone(), artifact.version))
         .collect();
-    let human = super::knowledge_mapping::issue_human(&orch)?;
+    let human = super::knowledge_mapping::issue_human(orch)?;
     let adopted = board.adopt_cli_draft_authenticated(
         &WorkflowBoardAdoptCliDraftInput {
             source: serde_json::from_value(json!({"projectId":"proj-board-1","specId":"spec-integrity","expectedSourceDigest":preview.source_digest,"modelSelection":super::support::replay_model()}))?,
@@ -173,8 +242,8 @@ pub(super) async fn prove_all_eight_required(spec_refs: [&str; 2]) -> TestResult
         )
         .await?;
     Box::pin(approve_mapped_plan(
-        &board,
-        &orch,
+        board,
+        orch,
         &adopted.card_id,
         spec_approved.revision,
         draft,

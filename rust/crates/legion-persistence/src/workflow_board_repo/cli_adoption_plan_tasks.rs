@@ -120,6 +120,7 @@ fn contract(
             "filesForbidden",
             "expectedArtifacts",
             "verificationCommands",
+            "maxFilesTouched",
         ],
     )?;
     let commands = source
@@ -284,6 +285,14 @@ fn source_task(
             "blockedBy",
             "blocks",
             "contract",
+            // Carried verbatim in the immutable source manifest as imported task context.
+            "status",
+            "type",
+            "priority",
+            "assignee",
+            "notes",
+            "adapter",
+            "profile",
         ],
     )?;
     Ok(raw)

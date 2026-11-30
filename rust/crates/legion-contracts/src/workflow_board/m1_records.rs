@@ -160,6 +160,27 @@ pub struct WorkflowBoardAcceptanceCriterion {
         deserialize_with = "super::acceptance::deserialize_applicability_observation"
     )]
     pub not_applicable_when: Option<String>,
+    /// Source criterion kind, kept exactly as declared (absent stays absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<WorkflowBoardAcceptanceCriterionKind>,
+    /// Source criterion priority; it orders criteria and never changes release scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<WorkflowBoardAcceptancePriority>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkflowBoardAcceptanceCriterionKind {
+    Behavior,
+    Test,
+    Rubric,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WorkflowBoardAcceptancePriority {
+    P0,
+    P1,
+    P2,
 }
 
 /// Stage run and thread launch link with distinct card vs run lifetime.

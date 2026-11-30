@@ -156,6 +156,8 @@ pub async fn setup_spec_approved_card(
             intake_goal: None,
             input_paths: None,
             acceptance_criteria: Some(vec![WorkflowBoardAcceptanceCriterion {
+                kind: None,
+                priority: None,
                 not_applicable_when: None,
                 id: "AC-01".to_owned(),
                 text: "Verified".to_owned(),

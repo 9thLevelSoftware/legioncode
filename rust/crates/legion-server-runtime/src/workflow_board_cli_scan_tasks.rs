@@ -63,7 +63,8 @@ pub(crate) fn extract_spec_content(
                 .collect()
         });
     if constraints.is_empty() {
-        constraints.push("Preserve CLI import provenance and do not auto-commit".to_owned());
+        constraints
+            .push(legion_contracts::workflow_board::CLI_IMPORT_DEFAULT_CONSTRAINT.to_owned());
     }
     Ok(ScannedSpecContent {
         source_spec: serde_json::json!({"path":source_path,"frontmatter":fm}),
@@ -111,6 +112,8 @@ fn extract_spec_acceptance(
                 id,
                 text,
                 not_applicable_when: condition,
+                kind: criterion_enum(source_path, item, index, "kind")?,
+                priority: criterion_enum(source_path, item, index, "priority")?,
             });
         } else if condition.is_some() {
             return Err(yaml_err(
@@ -122,6 +125,24 @@ fn extract_spec_acceptance(
         }
     }
     Ok(criteria)
+}
+
+fn criterion_enum<T: serde::de::DeserializeOwned>(
+    source_path: &str,
+    item: &Value,
+    index: usize,
+    field: &str,
+) -> Result<Option<T>, WorkflowBoardRequestError> {
+    item.get(field)
+        .map(|value| {
+            serde_json::from_value(value.clone()).map_err(|_| {
+                yaml_err(
+                    source_path,
+                    &format!("acceptance[{index}].{field} is not a supported value"),
+                )
+            })
+        })
+        .transpose()
 }
 
 pub(crate) fn scan_tasks(

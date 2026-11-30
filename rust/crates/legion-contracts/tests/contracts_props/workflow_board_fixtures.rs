@@ -47,6 +47,8 @@ fn sample_spec() -> WorkflowBoardSpecDocument {
         source_type: WorkflowBoardSpecSourceType::Idea,
         assistance_mode: WorkflowBoardAssistanceMode::Balanced,
         acceptance_criteria: vec![WorkflowBoardAcceptanceCriterion {
+            kind: None,
+            priority: None,
             not_applicable_when: None,
             id: "AC-01".to_owned(),
             text: "Card persists across restart".to_owned(),

@@ -309,6 +309,7 @@ pub struct WorkflowBoardCliImportPreparationAssessment {
 
 /// An original file reference and its declared identity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkflowBoardCliImportPreparationInput {
     /// Original workspace-relative path, displayed without reading it.
     pub path: String,

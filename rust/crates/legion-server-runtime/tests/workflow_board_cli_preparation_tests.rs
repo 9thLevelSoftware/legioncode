@@ -69,6 +69,33 @@ use std::{fs, path::Path};
 use support::{TestResult, setup_m2_board};
 #[path = "workflow_board_cli_preparation_support/eight_stage.rs"]
 mod eight_stage;
+#[path = "workflow_board_cli_preparation_support/fingerprint_gate.rs"]
+mod fingerprint_gate;
+
+#[tokio::test]
+async fn new_adoption_recomputes_reference_input_fingerprint() -> TestResult {
+    Box::pin(fingerprint_gate::prove_new_adoption_gate()).await
+}
+
+#[tokio::test]
+async fn stored_adoption_with_unmatched_fingerprint_fails_closed() -> TestResult {
+    Box::pin(fingerprint_gate::prove_reauthorization_gate()).await
+}
+
+#[tokio::test]
+async fn unknown_preparation_input_keys_are_refused_like_the_reference_schema() -> TestResult {
+    fingerprint_gate::prove_unknown_input_keys_refused()
+}
+
+#[tokio::test]
+async fn uppercase_and_underscore_spec_inputs_reach_native_spec_approval() -> TestResult {
+    Box::pin(fingerprint_gate::prove_supported_inputs_reach_spec_approval()).await
+}
+
+#[tokio::test]
+async fn plan_confirmation_rechecks_spec_input_fingerprint() -> TestResult {
+    Box::pin(fingerprint_gate::prove_plan_reauthorization_gate()).await
+}
 #[path = "workflow_board_cli_preparation_support/plan_mapping.rs"]
 mod plan_mapping;
 
@@ -249,7 +276,26 @@ async fn explicit_cli_adoption_creates_bound_native_draft_with_durable_blockers(
     Ok(())
 }
 
+/// Writes a source as the CLI would, recomputing the Spec input fingerprint when it can.
 fn serialize_preparation(value: &Value) -> Result<String, Box<dyn std::error::Error>> {
+    let mut value = value.clone();
+    let inputs: Option<Vec<(&str, &str)>> =
+        value["specArtifacts"].as_array().and_then(|artifacts| {
+            artifacts
+                .iter()
+                .flat_map(|artifact| artifact["inputs"].as_array().into_iter().flatten())
+                .map(|input| Some((input["path"].as_str()?, input["digest"].as_str()?)))
+                .collect()
+        });
+    if let Some(fingerprint) = inputs.and_then(|inputs| {
+        legion_contracts::workflow_board::preparation_input_fingerprint(inputs).ok()
+    }) && value["assessment"].is_object()
+    {
+        value["assessment"]["inputFingerprint"] = json!(fingerprint);
+    }
+    serialize_exact_preparation(&value)
+}
+fn serialize_exact_preparation(value: &Value) -> Result<String, Box<dyn std::error::Error>> {
     let mut yaml = String::new();
     for (key, value) in value.as_object().ok_or("object")? {
         writeln!(yaml, "{key}: {}", serde_json::to_string(value)?)?;

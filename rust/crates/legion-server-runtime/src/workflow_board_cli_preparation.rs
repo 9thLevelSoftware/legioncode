@@ -77,6 +77,7 @@ pub(crate) fn inspect_preparation(
         inspect_artifact_graph(cli, review, &artifacts, &mut diagnostics);
         inspect_applicability(cli, review, &artifacts, &mut diagnostics);
         inspect_freshness(root, review, &artifacts, digest_parts, &mut diagnostics);
+        inspect_input_fingerprint(review, &mut diagnostics);
     }
     if diagnostics.0.is_empty() {
         None
@@ -89,6 +90,26 @@ pub(crate) fn inspect_preparation(
                 .collect::<Vec<_>>()
                 .join("\n"),
         )
+    }
+}
+fn inspect_input_fingerprint(review: &Review, d: &mut Diagnostics) {
+    let inputs = review
+        .spec_artifacts
+        .iter()
+        .flat_map(|artifact| artifact.inputs.iter())
+        .map(|input| (input.path.as_str(), input.digest.as_str()));
+    match legion_contracts::workflow_board::preparation_input_fingerprint(inputs) {
+        Ok(expected) if expected == review.assessment.input_fingerprint => {}
+        Ok(_) => d.add(
+            "assessment.inputFingerprint",
+            "input_identity",
+            "Preparation input fingerprint does not match its captured inputs",
+        ),
+        Err(error) => d.add(
+            "assessment.inputFingerprint",
+            "unsupported_input_collation",
+            error,
+        ),
     }
 }
 fn key(path: &str) -> String {

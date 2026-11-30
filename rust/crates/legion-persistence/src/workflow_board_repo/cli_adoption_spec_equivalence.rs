@@ -285,6 +285,26 @@ fn assessment(value: &Value, draft: &Draft, model: &Model, manifest: &Manifest) 
     {
         return Err(blocked("Source assessment is incompatible or unresolved"));
     }
+    let inputs = model
+        .spec_artifacts
+        .iter()
+        .flat_map(|artifact| artifact.inputs.iter())
+        .map(|input| {
+            let digest = input.digest.as_str();
+            (
+                input.path.as_str(),
+                digest.strip_prefix("sha256:").unwrap_or(digest),
+            )
+        });
+    match legion_contracts::workflow_board::preparation_input_fingerprint(inputs) {
+        Ok(expected) if expected == draft.preparation_source.input_fingerprint => {}
+        Ok(_) => {
+            return Err(blocked(
+                "Preparation input fingerprint does not match its captured inputs",
+            ));
+        }
+        Err(error) => return Err(blocked(&error.to_string())),
+    }
     let decisions = value["stageDecisions"]
         .as_array()
         .ok_or_else(|| blocked("Source applicability is unavailable"))?;

@@ -4,6 +4,8 @@ mod plan_outcomes;
 mod stage_draft_challenge;
 pub use stage_draft_challenge::validate_native_draft_challenge;
 mod preparation;
+mod preparation_fingerprint;
+pub use preparation_fingerprint::*;
 mod intake_source_assessment;
 pub use intake_source_assessment::*;
 pub use plan_outcomes::*;

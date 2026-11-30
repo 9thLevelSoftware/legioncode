@@ -1,7 +1,4 @@
-use super::{
-    TestResult, plan_mapping, preview_input, serialize_preparation, setup_m2_board,
-    write_preparation,
-};
+use super::{TestResult, plan_mapping, preview_input, setup_m2_board, write_preparation};
 use legion_contracts::workflow_board::{
     WorkflowBoardAdoptAssessedCliDraftInput, WorkflowBoardAdoptCliDraftInput,
     WorkflowBoardApplyCliImportResult, WorkflowBoardCliAdoptionCompatibilityVerdict as Verdict,
@@ -44,7 +41,8 @@ fn write_chain(
     prior["assessment"]["predecessorSpecId"] = json!("spec-earliest");
     let preparation = root.join(".legion-cli/workflow/spec-prior/preparation.yaml");
     fs::create_dir_all(preparation.parent().ok_or("parent")?)?;
-    fs::write(&preparation, serialize_preparation(&prior)?)?;
+    // A predecessor's recorded fingerprint is historical and is preserved verbatim.
+    fs::write(&preparation, super::serialize_exact_preparation(&prior)?)?;
     Ok(preparation)
 }
 

@@ -8,6 +8,7 @@ use serde_json::json;
 
 use super::execution_queries::load_card_execution_detail_inner;
 use super::invalidation::{RevisionWrite, compute_prefixed_sha256, insert_revision_ledger};
+use super::product_governance::validate_current_plan_product_governance;
 pub use super::ship_acceptance::record_manual_acceptance;
 use super::types_m3::{ApproveDeliveryInput, CardExecutionDetail};
 use super::{WorkflowBoardRepoError, WriteTx, require_non_empty};
@@ -42,6 +43,7 @@ pub fn approve_delivery(
             existing.status
         )));
     }
+    validate_current_plan_product_governance(conn, card_id)?;
     if let Some(expected_snap) = input
         .expected_product_snapshot_digest
         .map(str::trim)
@@ -104,12 +106,43 @@ pub fn approve_delivery(
         &ac_verdicts_summary_json,
         now,
     )?;
+    bind_delivery_assurance_metadata(conn, existing, input.approval_id, card_id)?;
 
     let detail = load_card_execution_detail_inner(conn, card_id)?;
     tx.commit()?;
     Ok(detail)
 }
 
+fn bind_delivery_assurance_metadata(
+    conn: &Connection,
+    existing: &super::types::CardRow,
+    approval_id: &str,
+    card_id: &str,
+) -> Result<(), WorkflowBoardRepoError> {
+    let assurance = super::component_assurance_evidence::require_current_pass(conn, existing)?;
+    if assurance.len() == 1 {
+        let (binding, receipt) = &assurance[0];
+        conn.execute(
+            "UPDATE workflow_board_approvals SET metadata_json=json_set(metadata_json,'$.componentAssurance',json(?2))
+             WHERE id=?1 AND card_id=?3 AND gate='delivery'",
+            params![approval_id, json!({
+                "bindingDigest": binding.binding_digest,
+                "claimId": receipt.input.claim_id,
+                "receiptDigest": receipt.receipt_digest,
+                "methodEpoch": receipt.input.subject.method_epoch
+            }).to_string(), card_id],
+        ).map_err(|source| WorkflowBoardRepoError::Sqlite { operation: "bind_delivery_assurance", source })?;
+    }
+    if assurance.len() > 1 {
+        let set = super::cli_component_assurance::current_set(conn, card_id)?.ok_or_else(|| {
+            WorkflowBoardRepoError::PreconditionFailed("Complete Assurance set missing".into())
+        })?;
+        let members:Vec<_>=assurance.iter().map(|(binding,receipt)|json!({"bindingDigest":binding.binding_digest,"criterionId":binding.input.subject.criterion_id,"validatorId":binding.input.subject.validator_id,"claimId":receipt.input.claim_id,"receiptDigest":receipt.receipt_digest,"methodEpoch":receipt.input.subject.method_epoch})).collect();
+        conn.execute("UPDATE workflow_board_approvals SET metadata_json=json_set(metadata_json,'$.componentAssuranceSet',json(?2)) WHERE id=?1 AND card_id=?3 AND gate='delivery'",params![approval_id,json!({"setDigest":set.set_digest,"members":members}).to_string(),card_id]).map_err(|source|WorkflowBoardRepoError::Sqlite{operation:"bind_delivery_assurance_set",source})?;
+    }
+
+    Ok(())
+}
 fn insert_delivery_approval_and_receipt(
     conn: &Connection,
     detail_before: &CardExecutionDetail,

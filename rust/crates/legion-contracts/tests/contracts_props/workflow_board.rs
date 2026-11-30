@@ -9,7 +9,7 @@ use legion_contracts::ids::{
 use legion_contracts::orchestration::PatchValue;
 use legion_contracts::permissions::{
     EnvironmentScope, WsMethod, required_scopes_for_rpc, requires_human_client_caller,
-    server_required_scopes_for_rpc,
+    server_required_scope_for_ws_method, server_required_scopes_for_rpc,
 };
 use legion_contracts::workflow_board::{
     ProjectWorkflowBoardSnapshot, WorkflowBoardApproveSpecInput, WorkflowBoardArtifact,
@@ -60,10 +60,17 @@ fn snapshot_and_artifact_wire_parity_round_trip() {
     let snapshot = ProjectWorkflowBoardSnapshot {
         project_id: ProjectId::new("proj-1").expect("project id"),
         revision: 3,
+        product_revision: Some(2),
+        design_revision: Some(1),
+        release_revision: Some(2),
+        objective_version: None,
         cards: vec![summary],
         generated_at: "2026-11-24T01:00:00Z".to_owned(),
     };
     let snapshot_json = serde_json::to_value(&snapshot).expect("serialize snapshot");
+    assert_eq!(snapshot_json["productRevision"], 2);
+    assert_eq!(snapshot_json["designRevision"], 1);
+    assert_eq!(snapshot_json["releaseRevision"], 2);
     assert_eq!(snapshot_json["cards"][0]["cardId"], "card-1");
     assert_eq!(snapshot_json["cards"][0]["stage"], "plan");
     assert!(snapshot_json["cards"][0].get("spec").is_none());
@@ -258,9 +265,9 @@ fn patch_value_and_tagged_error_round_trip() {
     }
 }
 
-#[test]
-fn permissions_and_human_caller_parity_for_m1_workflow_board_methods() {
-    let cases = [
+fn workflow_board_permission_cases()
+-> impl IntoIterator<Item = (&'static str, WsMethod, EnvironmentScope, bool)> {
+    [
         (
             "workflowBoard.subscribe",
             WsMethod::WorkflowBoardSubscribe,
@@ -286,6 +293,54 @@ fn permissions_and_human_caller_parity_for_m1_workflow_board_methods() {
             false,
         ),
         (
+            "workflowBoard.getRelease",
+            WsMethod::WorkflowBoardGetRelease,
+            EnvironmentScope::OrchestrationRead,
+            false,
+        ),
+        (
+            "workflowBoard.getRequirementTracePage",
+            WsMethod::WorkflowBoardGetRequirementTracePage,
+            EnvironmentScope::OrchestrationRead,
+            false,
+        ),
+        (
+            "workflowBoard.applyReleaseCommand",
+            WsMethod::WorkflowBoardApplyReleaseCommand,
+            EnvironmentScope::OrchestrationOperate,
+            true,
+        ),
+        (
+            "workflowBoard.getDesign",
+            WsMethod::WorkflowBoardGetDesign,
+            EnvironmentScope::OrchestrationRead,
+            false,
+        ),
+        (
+            "workflowBoard.inspectDesignSources",
+            WsMethod::WorkflowBoardInspectDesignSources,
+            EnvironmentScope::FilesystemRead,
+            false,
+        ),
+        (
+            "workflowBoard.applyDesignCommand",
+            WsMethod::WorkflowBoardApplyDesignCommand,
+            EnvironmentScope::OrchestrationOperate,
+            true,
+        ),
+        (
+            "workflowBoard.manageDecisionDelegation",
+            WsMethod::WorkflowBoardManageDecisionDelegation,
+            EnvironmentScope::OrchestrationOperate,
+            true,
+        ),
+        (
+            "workflowBoard.getDecisionDelegations",
+            WsMethod::WorkflowBoardGetDecisionDelegations,
+            EnvironmentScope::OrchestrationOperate,
+            true,
+        ),
+        (
             "workflowBoard.updateSpec",
             WsMethod::WorkflowBoardUpdateSpec,
             EnvironmentScope::OrchestrationOperate,
@@ -303,7 +358,12 @@ fn permissions_and_human_caller_parity_for_m1_workflow_board_methods() {
             EnvironmentScope::OrchestrationOperate,
             false,
         ),
-    ];
+    ]
+}
+
+#[test]
+fn permissions_and_human_caller_parity_for_m1_workflow_board_methods() {
+    let cases = workflow_board_permission_cases();
     for (wire, expected_variant, scope, human_only) in cases {
         let parsed = WsMethod::parse(wire).expect("parse method");
         assert_eq!(parsed, expected_variant);
@@ -317,6 +377,14 @@ fn permissions_and_human_caller_parity_for_m1_workflow_board_methods() {
         );
         assert_eq!(requires_human_client_caller(&parsed), human_only);
     }
+    let trimmed =
+        WsMethod::parse("  workflowBoard.inspectDesignSources  ").expect("trimmed query method");
+    assert_eq!(trimmed, WsMethod::WorkflowBoardInspectDesignSources);
+    assert_eq!(trimmed.as_str(), "workflowBoard.inspectDesignSources");
+    assert_eq!(
+        server_required_scope_for_ws_method(&trimmed),
+        Some(EnvironmentScope::FilesystemRead)
+    );
 }
 
 proptest! {

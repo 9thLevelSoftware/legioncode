@@ -157,3 +157,55 @@ fn wireframes_index_and_task_files_reject_git_metadata_and_accept_trimmed_keys()
         legion_contracts::orchestration::PatchValue::Set("wireframes/index.html".to_owned())
     );
 }
+
+#[test]
+fn task_hierarchy_identity_preserves_parent_separately_from_scheduling_edges() {
+    let original = json!({
+        "taskId":"child", "title":"Child task", "parentId":"parent",
+        "blockedBy":[], "blocks":[], "filesAllowed":["src/child.rs"],
+        "testingMethod":"existing-checks"
+    });
+    let parsed: WorkflowBoardTaskContract =
+        serde_json::from_value(original.clone()).expect("valid explicit parent relation");
+    let retained = serde_json::to_value(parsed).expect("serializable task contract");
+    assert_eq!(retained.get("parentId"), original.get("parentId"));
+    assert_eq!(retained["blockedBy"], json!([]));
+    assert_eq!(retained["blocks"], json!([]));
+    for invalid in [
+        json!("child"),
+        json!(" child "),
+        json!(""),
+        json!("   "),
+        json!([]),
+    ] {
+        let mut changed = original.clone();
+        changed["parentId"] = invalid;
+        assert!(serde_json::from_value::<WorkflowBoardTaskContract>(changed).is_err());
+    }
+}
+
+#[test]
+fn task_hierarchy_rejects_foreign_self_and_cyclic_ancestry() {
+    use legion_contracts::workflow_board::validate_task_parent_relations;
+    assert!(validate_task_parent_relations([("root", None), ("child", Some("root"))]).is_ok());
+    for rows in [
+        vec![("child", Some("missing"))],
+        vec![("child", Some("child"))],
+        vec![("root", Some("child")), ("child", Some("root"))],
+        vec![("root", None), ("root", None)],
+    ] {
+        assert!(validate_task_parent_relations(rows).is_err());
+    }
+    let mut task = json!({"taskId":"root","title":"Root","filesAllowed":["src/root.rs"],"testingMethod":"existing-checks"});
+    let absent: WorkflowBoardTaskContract =
+        serde_json::from_value(task.clone()).expect("absent parent");
+    task["parentId"] = serde_json::Value::Null;
+    let null: WorkflowBoardTaskContract = serde_json::from_value(task).expect("explicit no-parent");
+    assert_eq!(absent, null);
+    assert!(
+        serde_json::to_value(null)
+            .expect("serialized no-parent")
+            .get("parentId")
+            .is_none()
+    );
+}

@@ -23,10 +23,14 @@ pub enum WorkflowBoardRequestErrorCode {
     PlanNotApproved,
     /// Exploration decisions remain unresolved.
     ExplorationUnresolved,
+    /// An accepted Product source choice needs explicit impact review before replacement.
+    DecisionRevisionRequired,
     /// Challenge concerns remain unresolved.
     ChallengeUnresolved,
     /// Unreconciled external disk edit detected.
     ExternalEditDetected,
+    /// Planned check source inputs could not be captured within the supported boundary.
+    InputCaptureIncomplete,
     /// Task file contract or DAG conflict.
     ContractConflict,
     /// Expected artifact digest did not match persisted digest.
@@ -53,6 +57,8 @@ pub struct WorkflowBoardRequestError {
     pub message: String,
     /// Authoritative current revision when `code == RevisionConflict`.
     pub current_revision: Option<u64>,
+    /// Available CLI specification IDs when import requires explicit selection.
+    pub available_spec_ids: Option<Vec<String>>,
 }
 
 impl WorkflowBoardRequestError {
@@ -63,6 +69,7 @@ impl WorkflowBoardRequestError {
             code,
             message: message.into(),
             current_revision: None,
+            available_spec_ids: None,
         }
     }
 
@@ -70,6 +77,13 @@ impl WorkflowBoardRequestError {
     #[must_use]
     pub fn with_current_revision(mut self, revision: u64) -> Self {
         self.current_revision = Some(revision);
+        self
+    }
+
+    /// Attaches available specification identities for an ambiguous CLI import.
+    #[must_use]
+    pub fn with_available_spec_ids(mut self, spec_ids: Vec<String>) -> Self {
+        self.available_spec_ids = Some(spec_ids);
         self
     }
 
@@ -89,6 +103,8 @@ struct WireWorkflowBoardRequestError<'a> {
     message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     current_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    available_spec_ids: Option<Vec<String>>,
 }
 
 impl Serialize for WorkflowBoardRequestError {
@@ -98,6 +114,7 @@ impl Serialize for WorkflowBoardRequestError {
             code: self.code,
             message: self.message.clone(),
             current_revision: self.current_revision,
+            available_spec_ids: self.available_spec_ids.clone(),
         };
         wire.serialize(serializer)
     }
@@ -114,6 +131,8 @@ impl<'de> Deserialize<'de> for WorkflowBoardRequestError {
             message: String,
             #[serde(default, deserialize_with = "deserialize_opt_positive_revision")]
             current_revision: Option<u64>,
+            #[serde(default)]
+            available_spec_ids: Option<Vec<String>>,
         }
         let wire = OwnedWire::deserialize(deserializer)?;
         if wire.tag != "WorkflowBoardRequestError" {
@@ -126,6 +145,7 @@ impl<'de> Deserialize<'de> for WorkflowBoardRequestError {
             code: wire.code,
             message: wire.message,
             current_revision: wire.current_revision,
+            available_spec_ids: wire.available_spec_ids,
         })
     }
 }

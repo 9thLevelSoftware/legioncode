@@ -181,6 +181,19 @@ impl CrashableHarness {
         })
     }
 
+    #[cfg(unix)]
+    pub fn stop_server_preserving_descendant_pipes(&mut self) -> Vec<JoinHandle<String>> {
+        let Some(mut server) = self.server.take() else {
+            return Vec::new();
+        };
+        let drains = [server.stdout_drain.take(), server.stderr_drain.take()]
+            .into_iter()
+            .flatten()
+            .collect();
+        drop(server);
+        drains
+    }
+
     pub fn stop_server(&mut self) {
         drop(self.server.take());
     }

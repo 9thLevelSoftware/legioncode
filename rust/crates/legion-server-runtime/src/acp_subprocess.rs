@@ -32,6 +32,7 @@ use crate::acp_protocol_io::{
 };
 use crate::acp_registry::{AcpDriverSpec, AcpProcessRegistry, ActiveTurnEntry};
 use crate::error::ServerRuntimeError;
+use crate::managed_spec_mcp::{ManagedSpecMcp, ManagedSpecMcpLease};
 use crate::turn_events::{TurnEmitContext, commit_runtime_events};
 
 /// Inputs for running one live ACP stdio subprocess turn.
@@ -65,6 +66,7 @@ struct AcpLoopIo<'a> {
     sink: &'a EventSink,
     registry: &'a AcpProcessRegistry,
     input: &'a AcpTurnInput,
+    managed_mcp: Option<ManagedSpecMcpLease>,
     writer: &'a AcpWriter,
     rx: &'a mut mpsc::UnboundedReceiver<AcpIoEvent>,
     sub: &'a mut Option<EventSubscriber>,
@@ -134,6 +136,16 @@ pub async fn execute_acp_turn(
     spec: &AcpDriverSpec,
     input: &AcpTurnInput,
 ) -> Result<(), ServerRuntimeError> {
+    execute_acp_turn_with_mcp(sink, registry, spec, input, None).await
+}
+
+pub(crate) async fn execute_acp_turn_with_mcp(
+    sink: &EventSink,
+    registry: &AcpProcessRegistry,
+    spec: &AcpDriverSpec,
+    input: &AcpTurnInput,
+    managed_mcp: Option<&ManagedSpecMcp>,
+) -> Result<(), ServerRuntimeError> {
     let mut sub = Some(sink.pubsub().subscribe());
     let mut spawned = spawn_acp_child(spec, &input.workspace_root)?;
     let driver_slug = spec.driver_slug.as_deref().unwrap_or_else(|| {
@@ -188,6 +200,7 @@ pub async fn execute_acp_turn(
         sink,
         registry,
         input,
+        managed_mcp: None,
         writer: &spawned.writer,
         rx: &mut spawned.rx,
         sub: &mut sub,
@@ -196,7 +209,8 @@ pub async fn execute_acp_turn(
         interrupted: &interrupted,
         interrupt_notify: &interrupt_notify,
     };
-    let result = drive_acp_protocol(&mut io).await;
+    let result = drive_acp_protocol(&mut io, managed_mcp).await;
+    let lease = io.managed_mcp.take();
 
     registry.remove(&input.run.id);
     spawned.writer.close_stdin();
@@ -205,17 +219,19 @@ pub async fn execute_acp_turn(
         let _ = sup_guard.terminate_tree(1);
     }
 
-    finalize_acp_turn(
-        sink,
-        input,
-        &mut ctx,
-        result,
-        &interrupted,
-        spawned.stderr_capture.as_ref(),
-    )
+    let stderr = lease
+        .as_ref()
+        .map_or(spawned.stderr_capture.clone(), |lease| {
+            let raw = spawned.stderr_capture.as_ref()?.lock().ok()?;
+            Some(Arc::new(StdMutex::new(lease.redact(&raw))))
+        });
+    finalize_acp_turn(sink, input, &mut ctx, result, &interrupted, stderr.as_ref())
 }
 
-async fn drive_acp_protocol(io: &mut AcpLoopIo<'_>) -> Result<StopReason, ServerRuntimeError> {
+async fn drive_acp_protocol(
+    io: &mut AcpLoopIo<'_>,
+    broker: Option<&ManagedSpecMcp>,
+) -> Result<StopReason, ServerRuntimeError> {
     let init_req = InitializeRequest {
         protocol_version: ACP_PROTOCOL_VERSION,
         client_capabilities: ClientCapabilities {
@@ -233,11 +249,29 @@ async fn drive_acp_protocol(io: &mut AcpLoopIo<'_>) -> Result<StopReason, Server
         meta: None,
     };
     let init_id = io.writer.send_request(METHOD_INITIALIZE, Some(&init_req))?;
-    let _init_resp: InitializeResponse = await_response(io, init_id).await?;
+    let init_resp: InitializeResponse = await_response(io, init_id).await?;
+    if init_resp
+        .agent_capabilities
+        .as_ref()
+        .and_then(|caps| caps.pointer("/mcpCapabilities/http"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        io.managed_mcp = broker.and_then(|broker| {
+            let conn = io.sink.db().lock().ok()?;
+            broker
+                .lease_for_thread(&conn, io.input.run.thread_id.as_str())
+                .ok()
+                .flatten()
+        });
+    }
 
     let new_req = NewSessionRequest {
         cwd: io.input.workspace_root.to_string_lossy().into_owned(),
-        mcp_servers: Vec::new(),
+        mcp_servers: io
+            .managed_mcp
+            .as_ref()
+            .map_or_default(|lease| vec![lease.server()]),
         meta: None,
     };
     let new_id = io.writer.send_request(METHOD_SESSION_NEW, Some(&new_req))?;
@@ -286,6 +320,9 @@ async fn await_response<T: DeserializeOwned>(
             }
             ev = io.rx.recv() => ev,
         };
+        let next = next
+            .map(|event| redact_managed_event(event, io.managed_mcp.as_ref()))
+            .transpose()?;
         match next {
             Some(AcpIoEvent::Envelope(env)) => match env {
                 JsonRpcEnvelope::Response(resp) if resp.id == expected_id => {
@@ -336,6 +373,32 @@ async fn await_response<T: DeserializeOwned>(
                 return Err(ServerRuntimeError::Process(msg));
             }
         }
+    }
+}
+
+fn redact_managed_event(
+    event: AcpIoEvent,
+    lease: Option<&ManagedSpecMcpLease>,
+) -> Result<AcpIoEvent, ServerRuntimeError> {
+    let Some(lease) = lease else {
+        return Ok(event);
+    };
+    match event {
+        AcpIoEvent::Envelope(envelope) => {
+            let value = envelope.to_value().map_err(|_| {
+                ServerRuntimeError::Process("Could not redact ACP envelope".to_owned())
+            })?;
+            let encoded = serde_json::to_string(&value)?;
+            let output = lease.redact(&encoded);
+            let value = serde_json::from_str(&output)?;
+            JsonRpcEnvelope::from_value(value)
+                .map(AcpIoEvent::Envelope)
+                .map_err(|_| {
+                    ServerRuntimeError::Process("Could not decode redacted ACP envelope".to_owned())
+                })
+        }
+        AcpIoEvent::Error(message) => Ok(AcpIoEvent::Error(lease.redact(&message))),
+        AcpIoEvent::Eof => Ok(AcpIoEvent::Eof),
     }
 }
 

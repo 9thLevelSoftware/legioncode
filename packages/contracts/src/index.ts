@@ -72,7 +72,29 @@ export * from "./workflow.ts";
 export * from "./workflowBoard.ts";
 export * from "./workflowBoardM3.ts";
 export * from "./workflowBoardM4.ts";
+export * from "./workflowBoardPreparation.ts";
+export * from "./workflowBoardDecisionGraph.ts";
+export * from "./workflowBoardImmutableCheck.ts";
+export * from "./workflowBoardVerificationOutput.ts";
+export * from "./workflowBoardCliTitleReconciliation.ts";
+export * from "./workflowBoardCliSourceRevision.ts";
 export * from "./workflowBoardPlanning.ts";
+export * from "./workflowBoardProduct.ts";
+export * from "./workflowBoardDesign.ts";
+export * from "./workflowBoardRelease.ts";
+export * from "./workflowBoardLocalDelivery.ts";
+export * from "./workflowBoardIntegrationRef.ts";
+export * from "./workflowBoardReviewRemediation.ts";
+export * from "./workflowBoardStageDraftAuthority.ts";
+export {
+  WorkflowBoardPreviewComponentAssuranceSetInput,
+  WorkflowBoardBindComponentAssuranceSetInput,
+  WorkflowBoardGetComponentAssuranceSetInput,
+  WorkflowBoardComponentAssuranceSetPreview,
+  WorkflowBoardComponentAssuranceSetState,
+} from "./workflowBoardComponentAssuranceRpc.ts";
+export * from "./workflowBoardObjective.ts";
+export * from "./workflowBoardDecisions.ts";
 export * from "./worktreeMcp.ts";
 export * from "./resourceTelemetry.ts";
 export * from "./rpc.ts";
@@ -82,3 +104,14 @@ export * from "./agentFeedback.ts";
 export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
+
+export * from "./workflowBoardAcceptance.ts";
+
+export * from "./workflowBoardAssurance.ts";
+
+export * from "./workflowBoardDecisionFollowup.ts";
+export * from "./workflowBoardDecisionInvestigationProbe.ts";
+export * from "./workflowBoardDecisionRevision.ts";
+
+export * from "./workflowBoardComponentAssurance.ts";
+export * from "./workflowBoardComponentAssuranceRpc.ts";

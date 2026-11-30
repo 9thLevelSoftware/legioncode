@@ -28,12 +28,14 @@ async fn resume_card_reconcile_interrupted_preserves_deliverable_stale_and_rejec
     let (_tmp, orch, board, repo_str) = setup_m2_board()?;
     let repo_dir = Path::new(&repo_str);
     let checks = vec![WorkflowBoardPlannedCheck {
+        owner_task_id: None,
         id: "chk-1".to_owned(),
         argv: vec!["git".to_owned(), "status".to_owned()],
         criterion_id: Some("AC-01".to_owned()),
         description: Some("Check status".to_owned()),
     }];
     let acs = vec![WorkflowBoardAcEvidenceMapping {
+        acceptance_procedure: None,
         criterion_id: "AC-01".to_owned(),
         method: WorkflowBoardEvidenceMethod::Automated,
         check_ids: Some(vec!["chk-1".to_owned()]),

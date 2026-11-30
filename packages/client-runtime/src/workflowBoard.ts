@@ -1,17 +1,52 @@
+export { compareProductScope } from "./workflowBoardProduct.ts";
+export {
+  inspectArchivedValidatorSets,
+  type ArchivedValidatorInspection,
+  inspectArchivedVerificationOutputs,
+  inspectArchivedCliTitleReconciliations,
+  inspectArchivedCliSourceReviews,
+  inspectArchivedCliSourceReturns,
+  inspectArchivedCliOriginalSourceRestorations,
+  inspectArchivedCliExecutionEvidence,
+  type ArchivedCliTitleInspection,
+  type ArchivedCliSourceReviewInspection,
+  type ArchivedCliSourceReturnInspection,
+  type ArchivedCliOriginalSourceRestorationInspection,
+  type ArchivedCliExecutionEvidenceInspection,
+  type ArchivedVerificationOutput,
+  type ArchivedVerificationOutputInspection,
+} from "./workflowBoardArchive.ts";
+
 import {
+  AcceptanceMethodCatalog,
+  PositiveInt,
+  type ExecutionObjectiveProjection,
+  type ProductReleaseSnapshot,
+  type AcceptanceMethodCatalogEntry,
+  type WorkflowBoardAcceptanceCriterion,
+  type SelectAcceptanceMethodInput,
   type ServerSettings,
+  type WorkflowBoardAssuranceControlKind,
+  type WorkflowBoardAssuranceLevel,
+  type RequirementTraceStatus,
+  type RequirementTraceRow,
   type WorkflowBoardAcEvidenceMapping,
   WorkflowBoardAcEvidenceMappingsArray,
   type WorkflowBoardAcEvidenceStatus,
   type WorkflowBoardAcObservationRecord,
   type WorkflowBoardApprovalStatus,
+  type WorkflowBoardAcceptanceProcedure,
   WorkflowBoardArgvCommand,
   type WorkflowBoardCardStatus,
   type WorkflowBoardCardSummary,
+  type WorkflowBoardChangeDisposition,
   type WorkflowBoardCheckStatus,
   type WorkflowBoardCliImportHistoricalReceiptKind,
   type WorkflowBoardCliImportPolicyStatus,
   type WorkflowBoardCliImportUnsupportedPolicy,
+  type WorkflowBoardCliVerificationOutputPreview,
+  type WorkflowBoardConfirmCliSpecMappingInput,
+  type WorkflowBoardConfirmCliPlanMappingInput,
   type WorkflowBoardDeliveryReceiptStatus,
   type WorkflowBoardDeliveryStatus,
   type WorkflowBoardExternalEditRecord,
@@ -54,6 +89,136 @@ export const WORKFLOW_BOARD_STAGES: readonly WorkflowBoardStage[] = [
   "execute",
   "ship",
 ];
+
+export function canInspectObjectiveReleaseCheckOptions(objective: ExecutionObjectiveProjection) {
+  if (objective.releaseChecks) return objective.releaseChecks.canReauthorize === true;
+  return (
+    objective.status === "executionComplete" &&
+    objective.releaseIntegration?.phase === "recorded" &&
+    objective.releaseIntegration.observationId != null
+  );
+}
+
+export function objectiveReleaseCheckCandidate(
+  objective: ExecutionObjectiveProjection,
+  release: ProductReleaseSnapshot | null,
+) {
+  const candidate = release?.currentCandidate;
+  const integration = objective.releaseIntegration;
+  return candidate &&
+    integration?.phase === "recorded" &&
+    integration.candidateId === candidate.candidateId &&
+    integration.candidateDigest === candidate.digest &&
+    integration.sourceIdentity === candidate.content.sourceIdentity &&
+    candidate.baselineCurrent &&
+    candidate.baselineId === objective.baselineId
+    ? candidate
+    : null;
+}
+
+export function isProjectProductWorkflowSupported(
+  capabilities?: {
+    readonly projectProductWorkflowVersion?: number | undefined;
+  } | null,
+): boolean {
+  return (capabilities?.projectProductWorkflowVersion ?? 0) >= 1;
+}
+
+export function isProjectDecisionsWorkflowSupported(
+  capabilities?: { readonly projectProductWorkflowVersion?: number | undefined } | null,
+): boolean {
+  return (capabilities?.projectProductWorkflowVersion ?? 0) >= 2;
+}
+
+export function isProjectDesignWorkflowSupported(
+  capabilities?: { readonly projectProductWorkflowVersion?: number | undefined } | null,
+): boolean {
+  return (capabilities?.projectProductWorkflowVersion ?? 0) >= 3;
+}
+
+export function isProjectReleaseWorkflowSupported(
+  capabilities?: { readonly projectProductWorkflowVersion?: number | undefined } | null,
+): boolean {
+  return (capabilities?.projectProductWorkflowVersion ?? 0) >= 4;
+}
+
+export function isManagedReleaseDeliverySupported(
+  capabilities?: { readonly projectProductWorkflowVersion?: number | undefined } | null,
+): boolean {
+  return (capabilities?.projectProductWorkflowVersion ?? 0) >= 5;
+}
+
+export function isExecutionObjectiveSupported(
+  capabilities?: { readonly projectProductWorkflowVersion?: number | undefined } | null,
+): boolean {
+  return (capabilities?.projectProductWorkflowVersion ?? 0) >= 6;
+}
+
+export function isAcceptanceMethodCatalogSupported(
+  capabilities?: { readonly projectProductWorkflowVersion?: number | undefined } | null,
+): boolean {
+  return (capabilities?.projectProductWorkflowVersion ?? 0) >= 21;
+}
+
+export function canSelectAcceptanceMethod(card: WorkflowCardDetail): boolean {
+  return (
+    card.status === "active" &&
+    (card.stage === "execute" || card.stage === "ship") &&
+    card.planApproval?.status === "valid" &&
+    card.acceptanceMethodCatalogIdentity !== undefined
+  );
+}
+
+export function supportsHumanAcceptanceObservation(procedure: WorkflowBoardAcceptanceProcedure) {
+  return (
+    procedure.phase === "preDelivery" &&
+    procedure.boundary === "real" &&
+    (procedure.expectedObservation.kind === "observation" ||
+      procedure.expectedObservation.kind === "checkObservation")
+  );
+}
+
+export function currentAcceptanceMethodSelection(card: WorkflowCardDetail, criterionId: string) {
+  const approval = card.planApproval;
+  const catalog = card.acceptanceMethodCatalogIdentity;
+  if (approval?.status !== "valid" || !catalog) return undefined;
+  return card.acceptanceMethodSelections?.find(
+    (row) =>
+      row.criterionId === criterionId &&
+      row.planApprovalId === approval.id &&
+      row.catalogDigest === catalog.catalogDigest &&
+      catalog.methods.some(
+        (method) =>
+          method.criterionId === criterionId &&
+          method.methodId === row.methodId &&
+          method.methodDigest === row.methodDigest,
+      ),
+  );
+}
+
+export function buildAcceptanceMethodSelectionInput(
+  card: WorkflowCardDetail,
+  criterionId: string,
+  methodId: string,
+  commandId: string,
+): SelectAcceptanceMethodInput | null {
+  const approval = card.planApproval;
+  const catalog = card.acceptanceMethodCatalogIdentity;
+  const method = catalog?.methods.find(
+    (entry) => entry.criterionId === criterionId && entry.methodId === methodId,
+  );
+  if (!canSelectAcceptanceMethod(card) || !approval || !catalog || !method) return null;
+  return {
+    commandId,
+    cardId: card.cardId,
+    expectedRevision: card.revision,
+    expectedPlanApprovalId: approval.id,
+    catalogDigest: catalog.catalogDigest,
+    criterionId,
+    methodId,
+    methodDigest: method.methodDigest,
+  };
+}
 
 export type WorkflowBoardAvailability =
   | "enabled"
@@ -391,7 +556,7 @@ export function workflowBoardCardNextAction(
     case "await_review":
       return resolve(msg("Open Review thread", { $context: "workflow board card next action" }));
     case "ready_for_ship":
-      return resolve(msg("Review for delivery", { $context: "workflow board card next action" }));
+      return resolve(msg("Review for acceptance", { $context: "workflow board card next action" }));
     case "resolve_contract_violation":
       return resolve(
         msg("Resolve file-contract violation", { $context: "workflow board card next action" }),
@@ -420,9 +585,7 @@ export function workflowBoardCardNextAction(
     case "resume_card":
       return resolve(msg("Resume card", { $context: "workflow board card next action" }));
     case "git_actions":
-      return resolve(
-        msg("Select Git delivery actions", { $context: "workflow board card next action" }),
-      );
+      return resolve(msg("Select Git actions", { $context: "workflow board card next action" }));
     case "acknowledge_policies":
       return resolve(
         msg("Acknowledge imported policies", { $context: "workflow board card next action" }),
@@ -448,8 +611,36 @@ export function workflowBoardCardNextAction(
       if (card.stage === "execute") {
         return resolve(msg("Follow execution", { $context: "workflow board card next action" }));
       }
-      return resolve(msg("Review for delivery", { $context: "workflow board card next action" }));
+      return resolve(msg("Review for acceptance", { $context: "workflow board card next action" }));
     }
+  }
+}
+
+export function workflowBoardLinkedDecisionLabel(
+  status: NonNullable<RequirementTraceRow["decisionLinks"]>[number]["status"],
+  resolve: MFunctionType = mFallback,
+): string {
+  switch (status) {
+    case "accepted":
+      return resolve(msg("Accepted"));
+    case "open":
+      return resolve(msg("Open"));
+    case "unavailable":
+      return resolve(msg("Unavailable"));
+  }
+}
+
+export function workflowBoardChangeDispositionLabel(
+  disposition: WorkflowBoardChangeDisposition,
+  resolve: MFunctionType = mFallback,
+): string {
+  switch (disposition) {
+    case "defect":
+      return resolve(msg("Defect"));
+    case "implementationRefinement":
+      return resolve(msg("Implementation refinement"));
+    case "intentChange":
+      return resolve(msg("Intent change"));
   }
 }
 
@@ -471,7 +662,9 @@ export function workflowBoardLatestStageRun(
 export function isWorkflowBoardCardShipped(
   card: Pick<WorkflowBoardCardSummary, "status" | "deliveryStatus">,
 ): boolean {
-  return card.status === "completed" || card.deliveryStatus === "shipped";
+  return card.deliveryStatus == null
+    ? card.status === "completed"
+    : card.deliveryStatus === "shipped";
 }
 
 export function workflowBoardDeliveryStatusLabel(
@@ -481,20 +674,20 @@ export function workflowBoardDeliveryStatusLabel(
   switch (status) {
     case "shipped":
     case "valid":
-      return resolve(msg("Shipped", { $context: "workflow board delivery status" }));
+      return resolve(msg("Change accepted", { $context: "workflow board delivery status" }));
     case "stale":
     case "historical":
       return workflowBoardCheckStatusLabel(status, resolve);
     case "superseded":
       return workflowBoardSpecApprovalLabel(status, resolve);
     case "ready":
-      return resolve(msg("Ready to ship", { $context: "workflow board delivery status" }));
+      return resolve(msg("Ready for acceptance", { $context: "workflow board delivery status" }));
     case "blocked":
-      return resolve(msg("Ship blocked", { $context: "workflow board delivery status" }));
+      return resolve(msg("Acceptance blocked", { $context: "workflow board delivery status" }));
     case "pending":
     case null:
     case undefined:
-      return resolve(msg("Delivery pending", { $context: "workflow board delivery status" }));
+      return resolve(msg("Acceptance pending", { $context: "workflow board delivery status" }));
   }
 }
 
@@ -560,11 +753,34 @@ export function workflowBoardAcEvidenceStatusLabel(
   }
 }
 
+export function workflowBoardRequirementTraceStatusLabel(
+  status: RequirementTraceStatus,
+  resolve: MFunctionType = mFallback,
+): string {
+  switch (status) {
+    case "missingCandidate":
+      return resolve(msg("Release candidate missing"));
+    case "outsideCandidate":
+      return resolve(msg("Outside candidate scope"));
+    case "missingCriterion":
+      return resolve(msg("Procedure missing"));
+    case "pending":
+      return resolve(msg("Evidence pending"));
+    case "unverified":
+      return resolve(msg("Evidence unverified"));
+    case "stale":
+      return resolve(msg("Evidence stale"));
+    case "verified":
+      return resolve(msg("Verified"));
+  }
+}
+
 export function workflowBoardNeedsRecovery(
   card: Pick<WorkflowBoardCardSummary, "incompleteJournalCount" | "hasUnreconciledEdits"> & {
     readonly recoveryState?: WorkflowBoardRecoveryState | null | undefined;
   },
 ): boolean {
+  if (card.recoveryState?.workspaceGap !== undefined) return true;
   if (card.recoveryState?.requiresReconciliation) return true;
   if ((card.incompleteJournalCount ?? 0) > 0) return true;
   if (card.hasUnreconciledEdits === true) return true;
@@ -577,6 +793,7 @@ export interface WorkflowBoardRecoverySummary {
   readonly incompleteJournalCount: number;
   readonly pendingJournalEntries: ReadonlyArray<WorkflowBoardRecoveryEntry>;
   readonly detectedExternalEdits: ReadonlyArray<WorkflowBoardExternalEditRecord>;
+  readonly workspaceGap: string | null;
 }
 
 export function workflowBoardRecoverySummary(
@@ -596,6 +813,7 @@ export function workflowBoardRecoverySummary(
       pendingJournalEntries.length,
     pendingJournalEntries,
     detectedExternalEdits,
+    workspaceGap: detail.recoveryState?.workspaceGap ?? null,
   };
 }
 
@@ -830,10 +1048,21 @@ export function workflowBoardCliImportHistoricalReceiptKindLabel(
 }
 
 export function workflowBoardUnacknowledgedBlockingPolicies(
-  detail: Pick<WorkflowCardDetail, "cliImport"> | null | undefined,
+  detail:
+    | (Pick<WorkflowCardDetail, "cliImport"> &
+        Partial<Pick<WorkflowCardDetail, "cliAdoptionReview">>)
+    | null
+    | undefined,
 ): ReadonlyArray<WorkflowBoardCliImportUnsupportedPolicy> {
   return (detail?.cliImport?.unsupportedPolicies ?? []).filter(
-    (policy) => policy.blocksExecution && policy.status !== "acknowledged",
+    (policy) =>
+      policy.blocksExecution &&
+      policy.status !== "acknowledged" &&
+      !(
+        detail?.cliAdoptionReview?.componentAssurance &&
+        policy.category === "assurance" &&
+        policy.key === "workflow.assurance"
+      ),
   );
 }
 
@@ -901,6 +1130,39 @@ function isUnsupportedWorkflowBoardRpcError(error: unknown): boolean {
   );
 }
 
+export function workflowBoardCliVerificationOutputChecks(card: WorkflowCardDetail) {
+  const tasks = new Map(card.plan?.tasks.map((task) => [task.taskId, task]));
+  return (card.plan?.checks ?? []).flatMap((check) => {
+    const task = check.ownerTaskId == null ? undefined : tasks.get(check.ownerTaskId);
+    const outputPath = task?.expectedArtifacts?.[0];
+    if (task?.expectedArtifacts?.length !== 1 || !outputPath) return [];
+    const matchingCommands = (task.verificationCommands ?? []).filter(
+      (argv) =>
+        argv.length === check.argv.length &&
+        argv.every((token, index) => token === check.argv[index]),
+    );
+    return matchingCommands.length === 1 ? [{ check, outputPath }] : [];
+  });
+}
+
+export function isCurrentCliVerificationOutputPreview(
+  card: WorkflowCardDetail,
+  checkId: string,
+  preview: WorkflowBoardCliVerificationOutputPreview,
+) {
+  const { source } = preview;
+  return (
+    source.projectId === card.projectId &&
+    source.cardId === card.cardId &&
+    source.cardRevision === card.revision &&
+    source.checkId === checkId &&
+    card.planApprovalStatus === "valid" &&
+    source.planApprovalId === card.planApproval?.id &&
+    source.planDigest === card.plan?.planDigest &&
+    source.specDigest === card.spec.specDigest
+  );
+}
+
 export function workflowBoardErrorMessage(
   error: unknown,
   resolve: MFunctionType = mFallback,
@@ -964,6 +1226,8 @@ export function workflowBoardErrorMessage(
           ? error.message
           : resolve(msg("Failed to start the stage thread."));
       case "invalid_input":
+      case "decision_revision_required":
+      case "input_capture_incomplete":
       case "internal_error":
         return serverMessage !== ""
           ? error.message
@@ -987,6 +1251,7 @@ const isValidPlanLensesArray = Schema.is(WorkflowBoardPlanLensesArray);
 const isValidPlanAlternativesPair = Schema.is(WorkflowBoardPlanAlternativesPair);
 const isValidTaskContractsArray = Schema.is(WorkflowBoardTaskContractsArray);
 const isValidAcEvidenceMappingsArray = Schema.is(WorkflowBoardAcEvidenceMappingsArray);
+const isValidAcceptanceMethodCatalog = Schema.is(AcceptanceMethodCatalog);
 
 export function isSafeWorkflowBoardArgv(argv: ReadonlyArray<string>): boolean {
   return isSafeArgvCommandSchema(argv);
@@ -995,10 +1260,30 @@ export function isSafeWorkflowBoardArgv(argv: ReadonlyArray<string>): boolean {
 function normalizeAcEvidenceMapping(
   mapping: WorkflowBoardAcEvidenceMapping,
 ): WorkflowBoardAcEvidenceMapping {
-  const procedure = mapping.procedure?.trim();
+  const metadata = mapping.acceptanceProcedure;
+  const acceptanceProcedure = metadata
+    ? {
+        ...metadata,
+        id: metadata.id.trim(),
+        procedure: metadata.procedure.trim(),
+        fixtures: metadata.fixtures.map((fixture) => fixture.trim()).filter(Boolean),
+        expectedObservation:
+          metadata.expectedObservation.kind === "observation"
+            ? { kind: "observation" as const, text: metadata.expectedObservation.text.trim() }
+            : metadata.expectedObservation,
+        ...(metadata.applicabilityCondition !== undefined
+          ? { applicabilityCondition: metadata.applicabilityCondition.trim() }
+          : {}),
+        ...(metadata.observationWindow !== undefined
+          ? { observationWindow: metadata.observationWindow.trim() }
+          : {}),
+      }
+    : undefined;
+  const procedure = acceptanceProcedure?.procedure ?? mapping.procedure?.trim();
   const externalRef = mapping.externalRef?.trim();
   const externalSource = mapping.externalSource?.trim();
   return {
+    ...(acceptanceProcedure !== undefined ? { acceptanceProcedure } : {}),
     criterionId: mapping.criterionId.trim(),
     method: mapping.method,
     ...(mapping.checkIds !== undefined ? { checkIds: mapping.checkIds } : {}),
@@ -1021,7 +1306,7 @@ export function normalizeAcEvidenceMappings(
 export function canApproveWorkflowBoardSpec(input: {
   readonly detail: Pick<
     WorkflowCardDetail,
-    "spec" | "specApproval" | "exploration" | "challengeReceipt"
+    "spec" | "specApproval" | "exploration" | "challengeReceipt" | "cliAdoptionReview"
   > | null;
   readonly canOperate: boolean;
 }): boolean {
@@ -1030,7 +1315,9 @@ export function canApproveWorkflowBoardSpec(input: {
     input.detail === null ||
     input.detail.spec.specDigest === null ||
     input.detail.spec.acceptanceCriteria.length === 0 ||
-    input.detail.specApproval?.status === "valid"
+    input.detail.specApproval?.status === "valid" ||
+    (input.detail.cliAdoptionReview !== undefined &&
+      input.detail.cliAdoptionReview.spec.status !== "confirmed")
   ) {
     return false;
   }
@@ -1052,6 +1339,49 @@ export function canApproveWorkflowBoardSpec(input: {
     }
   }
   return true;
+}
+
+export function buildWorkflowBoardCliMappingConfirmation(
+  card: WorkflowCardDetail,
+  phase: "spec" | "plan",
+  receiptId: string,
+):
+  | { phase: "spec"; input: WorkflowBoardConfirmCliSpecMappingInput }
+  | { phase: "plan"; input: WorkflowBoardConfirmCliPlanMappingInput }
+  | null {
+  const mapping = card.cliAdoptionReview?.[phase];
+  if (
+    card.stage !== phase ||
+    mapping?.status !== "confirmable" ||
+    !mapping.manifestDigest ||
+    !mapping.subjectDigest
+  )
+    return null;
+  const input = {
+    projectId: card.projectId,
+    cardId: card.cardId,
+    receiptId,
+    expectedRevision: PositiveInt.make(card.revision),
+    expectedManifestDigest: mapping.manifestDigest,
+    ...(mapping.predecessorReceiptId === null
+      ? {}
+      : { predecessorReceiptId: mapping.predecessorReceiptId }),
+  };
+  if (phase === "spec") {
+    return card.spec.specDigest === mapping.subjectDigest
+      ? { phase, input: { ...input, expectedSpecDigest: mapping.subjectDigest } }
+      : null;
+  }
+  return card.plan?.planDigest === mapping.subjectDigest && mapping.approvedSpecReceiptId !== null
+    ? {
+        phase,
+        input: {
+          ...input,
+          expectedPlanDigest: mapping.subjectDigest,
+          specReceiptId: mapping.approvedSpecReceiptId,
+        },
+      }
+    : null;
 }
 
 export function isPlanStrategyValid(input: {
@@ -1090,6 +1420,103 @@ export type PlanApprovalBlockerCode =
   | "checks_invalid"
   | "ac_mappings_incomplete";
 
+export function isAcceptanceMethodCatalogValidForPlan(input: {
+  readonly catalog: ReadonlyArray<AcceptanceMethodCatalogEntry>;
+  readonly criteria: ReadonlyArray<WorkflowBoardAcceptanceCriterion>;
+  readonly tasks: ReadonlyArray<WorkflowBoardTaskContract>;
+  readonly checks: ReadonlyArray<WorkflowBoardPlannedCheck>;
+}): boolean {
+  const { catalog, criteria, tasks, checks } = input;
+  if (
+    !isValidAcceptanceMethodCatalog(catalog) ||
+    new Set(catalog.map((entry) => entry.criterionId)).size !== catalog.length
+  )
+    return false;
+  if (catalog.length === 0) return true;
+  const encoder = new TextEncoder();
+  if (encoder.encode(JSON.stringify(catalog)).length > 256 * 1024) return false;
+  return catalog.every((entry) => {
+    const criterion = criteria.find((criterion) => criterion.id === entry.criterionId);
+    return (
+      criterion !== undefined &&
+      entry.methods.length > 0 &&
+      new Set(entry.methods.map((method) => method.id)).size === entry.methods.length &&
+      entry.methods.every((method) => {
+        if (
+          encoder.encode(method.id).length > 256 ||
+          method.taskIds.length > 100 ||
+          new Set(method.taskIds).size !== method.taskIds.length ||
+          method.taskIds.some((id) => !tasks.some((task) => task.taskId === id))
+        )
+          return false;
+        if (method.kind === "assurance") {
+          const criterionChecks = checks.filter((check) => check.criterionId === entry.criterionId);
+          const taskMethod = entry.methods.find((option) => option.kind === "taskCheck");
+          const taskMapping =
+            taskMethod && "mapping" in taskMethod ? taskMethod.mapping : undefined;
+          const companionCheck = criterionChecks[0];
+          const validCheckScope =
+            entry.methods.length === 1
+              ? criterionChecks.length === 0
+              : entry.methods.length === 2 &&
+                taskMethod !== undefined &&
+                criterionChecks.length === 1 &&
+                companionCheck !== undefined &&
+                taskMapping?.checkIds?.length === 1 &&
+                taskMapping.checkIds[0] === companionCheck.id &&
+                companionCheck.ownerTaskId !== undefined &&
+                taskMethod.taskIds.includes(companionCheck.ownerTaskId);
+          return (
+            catalog.length === 1 &&
+            validCheckScope &&
+            method.taskIds.length > 0 &&
+            criterion.notApplicableWhen === undefined &&
+            encoder.encode(method.assurance.expectedObservation).length <= 16_384 &&
+            /^sha256:[a-f0-9]{64}$/.test(method.assurance.predicate.bindingDigest) &&
+            /^(?:sha256:)?[a-f0-9]{64}$/.test(method.assurance.predicate.assetEntryDigest)
+          );
+        }
+        const mapping = method.mapping;
+        const procedure = mapping.acceptanceProcedure;
+        if (
+          mapping.criterionId !== entry.criterionId ||
+          !procedure ||
+          (criterion.notApplicableWhen !== undefined &&
+            procedure.applicabilityCondition !== criterion.notApplicableWhen)
+        )
+          return false;
+        if (method.kind === "manual" || method.kind === "external")
+          return mapping.method === method.kind;
+        if (method.kind === "integrationCheck" && method.taskIds.length === 0) return false;
+        if (
+          mapping.method !== "automated" ||
+          !mapping.checkIds?.length ||
+          mapping.command !== undefined ||
+          mapping.checkIds.some((id) => !checks.some((check) => check.id === id))
+        )
+          return false;
+        return (
+          method.kind !== "taskCheck" ||
+          (method.taskIds.length > 0 &&
+            mapping.checkIds.every((id) => {
+              const check = checks.find((check) => check.id === id);
+              return (
+                check !== undefined &&
+                method.taskIds.some((taskId) =>
+                  tasks
+                    .find((task) => task.taskId === taskId)
+                    ?.verificationCommands?.some(
+                      (argv) => JSON.stringify(argv) === JSON.stringify(check.argv),
+                    ),
+                )
+              );
+            }))
+        );
+      })
+    );
+  });
+}
+
 export function collectPlanApprovalBlockers(
   detail: Pick<
     WorkflowCardDetail,
@@ -1105,6 +1532,7 @@ export function collectPlanApprovalBlockers(
     | "strategyRationale"
     | "strategyMetadata"
     | "granularity"
+    | "cliAdoptionReview"
     | "tasks"
     | "checks"
     | "acMappings"
@@ -1152,7 +1580,7 @@ export function collectPlanApprovalBlockers(
 
   const granularity: WorkflowBoardTaskGranularity | null =
     plan?.granularity ?? detail.granularity ?? null;
-  if (granularity === null) {
+  if (granularity === null && detail.cliAdoptionReview?.sourceOmitsGranularity !== true) {
     blockers.push("granularity_missing");
   }
 
@@ -1169,9 +1597,22 @@ export function collectPlanApprovalBlockers(
   const acMappings: ReadonlyArray<WorkflowBoardAcEvidenceMapping> = normalizeAcEvidenceMappings(
     plan?.acMappings ?? detail.acMappings ?? [],
   );
-  const mappedIds = new Set(acMappings.map((entry) => entry.criterionId.trim()));
+  const catalog = plan?.acceptanceMethodCatalog ?? [];
+  const catalogValid = isAcceptanceMethodCatalogValidForPlan({
+    catalog,
+    criteria: detail.spec.acceptanceCriteria,
+    tasks,
+    checks,
+  });
+  const catalogIds = new Set(catalog.map((entry) => entry.criterionId));
+  const legacyMappings = acMappings.filter((mapping) => !catalogIds.has(mapping.criterionId));
+  const mappedIds = new Set([
+    ...legacyMappings.map((entry) => entry.criterionId.trim()),
+    ...catalogIds,
+  ]);
   const allCriteriaMapped =
-    isValidAcEvidenceMappingsArray(acMappings) &&
+    catalogValid &&
+    isValidAcEvidenceMappingsArray(legacyMappings) &&
     detail.spec.acceptanceCriteria.every((criterion) => mappedIds.has(criterion.id.trim()));
   if (!allCriteriaMapped) {
     blockers.push("ac_mappings_incomplete");
@@ -1185,6 +1626,12 @@ export function canApproveWorkflowBoardPlan(input: {
   readonly canOperate: boolean;
 }): boolean {
   if (!input.canOperate || input.detail === null || input.detail.stage !== "plan") {
+    return false;
+  }
+  if (
+    input.detail.cliAdoptionReview !== undefined &&
+    input.detail.cliAdoptionReview.plan.status !== "confirmed"
+  ) {
     return false;
   }
   return collectPlanApprovalBlockers(input.detail).length === 0;
@@ -1305,3 +1752,69 @@ export function resolveFixPointerNavigation(
       };
   }
 }
+
+export function workflowBoardAssuranceLevelLabel(
+  level: WorkflowBoardAssuranceLevel,
+  resolve: MFunctionType = mFallback,
+): string {
+  switch (level) {
+    case "hostPreventive":
+      return resolve(msg("Host prevention"));
+    case "providerPreventive":
+      return resolve(msg("Provider prevention"));
+    case "postRunDetection":
+      return resolve(msg("Post-run detection"));
+    case "advisory":
+      return resolve(msg("Advisory only"));
+    case "unknown":
+      return resolve(msg("Unknown assurance"));
+    case "unsupported":
+      return resolve(msg("Unsupported control"));
+  }
+}
+export function workflowBoardAssuranceControlLabel(
+  control: WorkflowBoardAssuranceControlKind,
+  resolve: MFunctionType = mFallback,
+): string {
+  switch (control) {
+    case "filesystemConfinement":
+      return resolve(msg("Filesystem confinement"));
+    case "hardenedSandbox":
+      return resolve(msg("Hardened sandbox"));
+    case "networkAccess":
+      return resolve(msg("Network access"));
+    case "toolMediation":
+      return resolve(msg("Tool mediation"));
+    case "approvalInterception":
+      return resolve(msg("Approval interception"));
+    case "readOnlyReview":
+      return resolve(msg("Read-only review"));
+    case "writeScope":
+      return resolve(msg("Write scope"));
+    case "sourceStability":
+      return resolve(msg("Source stability"));
+    case "cancellation":
+      return resolve(msg("Cancellation"));
+    case "reconnect":
+      return resolve(msg("Reconnect"));
+    case "structuredOutput":
+      return resolve(msg("Structured output"));
+    case "outputLimits":
+      return resolve(msg("Output limits"));
+    case "usageAccounting":
+      return resolve(msg("Usage accounting"));
+    case "commandShape":
+      return resolve(msg("Command shape"));
+    case "runtimeLimit":
+      return resolve(msg("Runtime limit"));
+  }
+}
+
+export {
+  workflowBoardDeliveryExceptionIds,
+  workflowBoardDeliveryAuthorizationCurrent,
+} from "./workflowBoardRelease.ts";
+export {
+  workflowBoardComponentAssuranceSource,
+  workflowBoardComponentAssuranceSources,
+} from "./workflowBoardComponentAssurance.ts";

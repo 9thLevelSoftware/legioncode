@@ -238,7 +238,14 @@ describe("workflowBoard state atoms", () => {
     Effect.gen(function* () {
       let getCardCalls = 0;
       let getArtifactCalls = 0;
+      let listDecisionsCalls = 0;
       const { atoms, registry } = yield* makeHarness({
+        [WS_METHODS.workflowBoardSubscribe]: () => Stream.make(makeSnapshot(1)),
+        [WS_METHODS.workflowBoardListDecisions]: () =>
+          Effect.sync(() => {
+            listDecisionsCalls += 1;
+            return { decisions: [] };
+          }),
         [WS_METHODS.workflowBoardGetCard]: () =>
           Effect.sync(() => {
             getCardCalls += 1;
@@ -259,10 +266,16 @@ describe("workflowBoard state atoms", () => {
       });
       const unmountCard = registry.mount(cardAtom);
       const unmountArtifact = registry.mount(artifactAtom);
+      const decisionsAtom = atoms.listDecisions({
+        environmentId: ENV_ID,
+        input: { projectId: PROJECT_ID, status: "unresolved" },
+      });
+      const unmountDecisions = registry.mount(decisionsAtom);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           unmountCard();
           unmountArtifact();
+          unmountDecisions();
         }),
       );
 
@@ -274,8 +287,13 @@ describe("workflowBoard state atoms", () => {
       }).pipe(Effect.flip);
       expect(deniedCard).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
       expect(deniedArtifact).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
+      const deniedDecisions = yield* AtomRegistry.getResult(registry, decisionsAtom, {
+        suspendOnWaiting: true,
+      }).pipe(Effect.flip);
+      expect(deniedDecisions).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
       expect(getCardCalls).toBe(0);
       expect(getArtifactCalls).toBe(0);
+      expect(listDecisionsCalls).toBe(0);
       expect(registry.get(atoms.readPermissionAtom(ENV_ID))).toBe(false);
 
       const cardWaiter = waitForAtomSuccess(registry, cardAtom, (card) => card.revision === 1);
@@ -291,6 +309,11 @@ describe("workflowBoard state atoms", () => {
       expect((yield* Effect.promise(() => artifactWaiter)).content).toBe("# Brief");
       expect(getCardCalls).toBe(1);
       expect(getArtifactCalls).toBe(1);
+      expect(
+        (yield* AtomRegistry.getResult(registry, decisionsAtom, { suspendOnWaiting: true }))
+          .decisions,
+      ).toEqual([]);
+      expect(listDecisionsCalls).toBeGreaterThan(0);
     }),
   );
 
@@ -299,6 +322,9 @@ describe("workflowBoard state atoms", () => {
     () =>
       Effect.gen(function* () {
         let currentRevision = 1;
+        let blockerSummary: string | null = null;
+        let designRevision = 0;
+        let currentBaselineId: string | null = null;
         let startStageCalls = 0;
         const startEntered = yield* Deferred.make<void>();
         const startGate = yield* Deferred.make<void>();
@@ -306,8 +332,52 @@ describe("workflowBoard state atoms", () => {
 
         const { atoms, registry } = yield* makeHarness({
           [WS_METHODS.workflowBoardSubscribe]: () => SubscriptionRef.changes(snapshotRef),
+          [WS_METHODS.workflowBoardGetDesign]: () =>
+            Effect.sync(() => ({
+              projectId: PROJECT_ID,
+              revision: NonNegativeInt.make(designRevision),
+              currentBaselineId,
+              accepted: null,
+              draft: null,
+            })),
+          [WS_METHODS.workflowBoardGetRelease]: () =>
+            Effect.sync(() => ({
+              projectId: PROJECT_ID,
+              revision: NonNegativeInt.make(0),
+              currentBaselineId: "baseline-1",
+              currentCandidate: null,
+              eligibleAcceptedChanges: [],
+              targetCompletion: {
+                status: "incomplete",
+                baselineId: "baseline-1",
+                baselineDigest: "sha256:baseline",
+                candidateId: null,
+                acceptedCapabilityCount: NonNegativeInt.make(1),
+                deliveredCapabilityIds: [],
+                verifiedCapabilityIds: [],
+                remainingCapabilityIds: ["cap-1"],
+                previousBaselineId: null,
+                addedCapabilityIds: [],
+                removedCapabilityIds: [],
+                finishConditions: [],
+                requirementTraceability: {
+                  truncated: false,
+                  designTruncated: false,
+                  rows: [
+                    {
+                      requirementId: "REQ-1",
+                      capabilityId: "cap-1",
+                      designArtifactIds: designRevision === 0 ? [] : ["design-1"],
+                      work: [],
+                      workTruncated: false,
+                      release: { status: "missingCandidate", candidateId: null, criteria: [] },
+                    },
+                  ],
+                },
+              },
+            })),
           [WS_METHODS.workflowBoardGetCard]: () =>
-            Effect.sync(() => makeCardDetail(currentRevision)),
+            Effect.sync(() => ({ ...makeCardDetail(currentRevision), blockerSummary })),
           [WS_METHODS.workflowBoardGetArtifact]: () =>
             Effect.sync(() => makeArtifact(currentRevision, `brief rev ${currentRevision}`)),
           [WS_METHODS.workflowBoardUpdateSpec]: () =>
@@ -468,6 +538,77 @@ describe("workflowBoard state atoms", () => {
         const rev5Waiter = waitRev(5);
         yield* SubscriptionRef.set(snapshotRef, makeSnapshot(5));
         yield* Effect.promise(() => rev5Waiter);
+
+        blockerSummary = "Product baseline changed";
+        const governed = waitForAtomSuccess(
+          registry,
+          cardAtom,
+          (card) => card.blockerSummary === blockerSummary,
+        );
+        yield* SubscriptionRef.set(snapshotRef, {
+          ...makeSnapshot(5),
+          productRevision: NonNegativeInt.make(1),
+        });
+        expect((yield* Effect.promise(() => governed)).revision).toBe(5);
+
+        const designAtom = atoms.design({
+          environmentId: ENV_ID,
+          input: { projectId: PROJECT_ID },
+        });
+        const unmountDesign = registry.mount(designAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmountDesign));
+        const releaseAtom = atoms.release({
+          environmentId: ENV_ID,
+          input: { projectId: PROJECT_ID },
+        });
+        const unmountRelease = registry.mount(releaseAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmountRelease));
+        expect(
+          (yield* AtomRegistry.getResult(registry, designAtom, { suspendOnWaiting: true }))
+            .revision,
+        ).toBe(0);
+        const initialRelease = yield* AtomRegistry.getResult(registry, releaseAtom, {
+          suspendOnWaiting: true,
+        });
+        expect(
+          initialRelease.targetCompletion?.requirementTraceability?.rows[0]?.designArtifactIds,
+        ).toEqual([]);
+
+        designRevision = 1;
+        const designWaiter = waitForAtomSuccess(
+          registry,
+          designAtom,
+          (design) => design.revision === 1,
+        );
+        const releaseWaiter = waitForAtomSuccess(
+          registry,
+          releaseAtom,
+          (release) =>
+            release.targetCompletion?.requirementTraceability?.rows[0]?.designArtifactIds[0] ===
+            "design-1",
+        );
+        const designSnapshot = {
+          ...makeSnapshot(5),
+          productRevision: NonNegativeInt.make(1),
+          designRevision: NonNegativeInt.make(1),
+        };
+        yield* SubscriptionRef.set(snapshotRef, designSnapshot);
+        yield* Effect.promise(() => designWaiter);
+        expect((yield* Effect.promise(() => releaseWaiter)).revision).toBe(0);
+
+        currentBaselineId = "baseline-from-another-client";
+        const bindingWaiter = waitForAtomSuccess(
+          registry,
+          designAtom,
+          (design) => design.currentBaselineId !== null,
+        );
+        yield* SubscriptionRef.set(snapshotRef, {
+          ...designSnapshot,
+          productRevision: NonNegativeInt.make(2),
+        });
+        expect((yield* Effect.promise(() => bindingWaiter)).currentBaselineId).toBe(
+          currentBaselineId,
+        );
       }),
   );
 

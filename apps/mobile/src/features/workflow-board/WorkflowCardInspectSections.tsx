@@ -1,8 +1,17 @@
+import { WorkflowDecisionFollowupSummary } from "./WorkflowDecisionFollowupSummary";
+import { WorkflowAssuranceProfiles } from "./WorkflowAssuranceProfiles";
+import { WorkflowPreparationInspect } from "./WorkflowPreparationInspect";
+import {
+  currentAcceptanceMethodSelection,
+  supportsHumanAcceptanceObservation,
+  workflowBoardChangeDispositionLabel,
+} from "@legioncode/client-runtime/workflow-board";
 import type {
   WorkflowBoardArtifact,
   WorkflowBoardFindingResolveDisposition,
   WorkflowBoardGetCardDiffResult,
   WorkflowBoardManualAcceptanceVerdict,
+  WorkflowBoardAcceptanceBoundary,
   WorkflowCardDetail,
 } from "@legioncode/contracts";
 import { T, useGT, useMessages, Var } from "gt-react-native";
@@ -116,6 +125,13 @@ export function SpecInspectSection(props: {
         ) : null}
       </SectionCard>
 
+      {card.spec.preparationObligations ? (
+        <WorkflowPreparationInspect
+          obligations={card.spec.preparationObligations}
+          artifacts={card.spec.preparationObligations.specArtifacts}
+        />
+      ) : null}
+
       <SectionCard>
         <Text textRole="headline" className="font-legion-semibold text-foreground">
           {gt("Acceptance criteria ({count})", { count: card.spec.acceptanceCriteria.length })}
@@ -134,6 +150,13 @@ export function SpecInspectSection(props: {
                 <Text textRole="footnote" className="mt-1 text-foreground">
                   {criterion.text}
                 </Text>
+                {criterion.notApplicableWhen ? (
+                  <Text textRole="caption" className="mt-1 text-foreground-muted">
+                    <T>
+                      Does not apply when <Var>{criterion.notApplicableWhen}</Var>
+                    </T>
+                  </Text>
+                ) : null}
               </View>
             ))}
           </View>
@@ -184,6 +207,9 @@ export function SpecInspectSection(props: {
               <Text textRole="footnote" className="text-foreground">
                 {decision.prompt}
               </Text>
+              {decision.followup ? (
+                <WorkflowDecisionFollowupSummary record={decision.followup} />
+              ) : null}
               {decision.answer ? (
                 <Text textRole="footnote" className="text-foreground-secondary">
                   <T>
@@ -292,6 +318,10 @@ export function PlanInspectSection(props: {
   const selectionRationale = plan?.selectionRationale ?? card.selectionRationale ?? null;
   const strategy = plan?.strategy ?? card.strategy ?? null;
   const strategyRationale = plan?.strategyRationale ?? card.strategyRationale ?? null;
+  const strategyMetadata = plan?.strategyMetadata ?? card.strategyMetadata;
+  const outcomes = strategyMetadata?.outcomes;
+  const probeExit = strategyMetadata?.probeExitCriterion;
+  const retirementGate = strategyMetadata?.retirementGate;
   const granularity = plan?.granularity ?? card.granularity ?? null;
   const tasks = plan?.tasks ?? card.tasks ?? [];
   const acMappings = plan?.acMappings ?? card.acMappings ?? [];
@@ -304,6 +334,9 @@ export function PlanInspectSection(props: {
 
   return (
     <View className="gap-4">
+      {plan?.preparationArtifacts?.length ? (
+        <WorkflowPreparationInspect artifacts={plan.preparationArtifacts} />
+      ) : null}
       <SectionCard>
         <View className="flex-row items-center justify-between gap-2">
           <Text textRole="headline" className="font-legion-semibold text-foreground">
@@ -323,6 +356,109 @@ export function PlanInspectSection(props: {
           <Text textRole="footnote" className="text-foreground-muted">
             {strategyRationale}
           </Text>
+        ) : null}
+        {probeExit ? (
+          <View className="gap-1">
+            <Text textRole="footnote" className="font-legion-semibold text-foreground">
+              <T>Probe exit criterion</T>
+            </Text>
+            <Text textRole="caption" selectable>
+              {strategyMetadata?.probeTaskId} · {probeExit.checkId}
+            </Text>
+            <Text textRole="caption" className="text-foreground-muted" selectable>
+              <T>
+                Dependent tasks: <Var>{strategyMetadata?.dependentTaskIds?.join(" · ") ?? ""}</Var>
+              </T>
+            </Text>
+          </View>
+        ) : null}
+        {retirementGate ? (
+          <View className="gap-1">
+            <Text textRole="footnote" className="font-legion-semibold text-foreground">
+              <T>Retirement evidence</T>
+            </Text>
+            <Text textRole="caption" selectable>
+              <T>
+                Retirement tasks:{" "}
+                <Var>{strategyMetadata?.retirementTaskIds?.join(" · ") ?? ""}</Var>
+              </T>
+            </Text>
+            {retirementGate.taskChecks.map((item) => (
+              <Text
+                key={item.taskId}
+                textRole="caption"
+                className="text-foreground-muted"
+                selectable
+              >
+                {item.taskId} · {item.checkId}
+              </Text>
+            ))}
+            {retirementGate.prerequisiteInputs.map((item) => (
+              <Text key={item.path} textRole="caption" className="text-foreground-muted" selectable>
+                {item.path} · {item.digest}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+        {outcomes != null ? (
+          <View className="gap-2">
+            <Text textRole="footnote" className="font-legion-semibold text-foreground">
+              <T>Planned outcomes</T>
+            </Text>
+            {outcomes.map((outcome) => (
+              <View key={outcome.id} className="gap-1 rounded-xl bg-subtle p-3">
+                <Text textRole="footnote" className="text-foreground" selectable>
+                  {outcome.id} · {outcome.statement}
+                </Text>
+                <Text textRole="caption" className="text-foreground-muted" selectable>
+                  <T>Acceptance criterion references</T>: {outcome.criterionIds.join(" · ")}
+                </Text>
+                <Text textRole="caption" className="text-foreground-muted" selectable>
+                  <T>Task references</T>: {outcome.taskIds.join(" · ")}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {plan?.requiredPreventiveControls?.length ? (
+          <View className="gap-1">
+            <Text textRole="footnote" className="font-legion-semibold text-foreground">
+              <T>Required network denial</T>
+            </Text>
+            {plan.requiredPreventiveControls.map((control) => (
+              <Text
+                key={control.stage === "check" ? `check:${control.checkId}` : control.stage}
+                textRole="caption"
+                selectable
+              >
+                {control.stage === "check" ? (
+                  <T>
+                    Check <Var>{control.checkId}</Var>
+                  </T>
+                ) : control.stage === "execute" ? (
+                  <T>Execute</T>
+                ) : (
+                  <T>Review</T>
+                )}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+        {plan?.exclusiveResources?.length ? (
+          <View className="gap-1">
+            <Text textRole="footnote" className="font-legion-semibold text-foreground">
+              <T>Exclusive resources</T>
+            </Text>
+            {plan.exclusiveResources.map((resource) => (
+              <Text
+                key={JSON.stringify([resource.taskId, resource.kind, resource.key])}
+                textRole="caption"
+                selectable
+              >
+                {resource.taskId} · {resource.kind}/{resource.key}
+              </Text>
+            ))}
+          </View>
         ) : null}
         {selectedAlternativeId ? (
           <Text textRole="footnote" className="text-foreground">
@@ -435,6 +571,7 @@ export function PlanInspectSection(props: {
         ) : (
           tasks.map((task) => {
             const status = taskStatuses.get(task.taskId) ?? task.status ?? "todo";
+            const parentId = task.parentId;
             return (
               <View key={task.taskId} className="gap-1 rounded-xl bg-subtle p-3">
                 <View className="flex-row items-center justify-between gap-2">
@@ -445,11 +582,93 @@ export function PlanInspectSection(props: {
                     {status}
                   </Text>
                 </View>
+                {parentId ? (
+                  <Text textRole="caption" className="text-foreground-muted" selectable>
+                    <T>
+                      Parent task: <Var>{parentId}</Var>
+                    </T>
+                  </Text>
+                ) : null}
                 <Text textRole="caption" className="text-foreground-secondary" selectable>
                   <T>
                     Allowed: <Var>{task.filesAllowed.join(", ")}</Var>
                   </T>
                 </Text>
+                <Text textRole="caption" className="text-foreground-secondary" selectable>
+                  <T>
+                    Testing method:{" "}
+                    <Var>
+                      {task.testingMethod === "test-first"
+                        ? gt("Test-first")
+                        : task.testingMethod === "regression-first"
+                          ? gt("Regression-first")
+                          : gt("Existing checks")}
+                    </Var>
+                  </T>
+                </Text>
+                {task.testingIntent?.behavior ? (
+                  <Text textRole="caption" selectable>
+                    <T>
+                      Behavior to test: <Var>{task.testingIntent.behavior}</Var>
+                    </T>
+                  </Text>
+                ) : null}
+                {task.testingIntent?.testInterface ? (
+                  <Text textRole="caption" selectable>
+                    <T>
+                      Test interface: <Var>{task.testingIntent.testInterface}</Var>
+                    </T>
+                  </Text>
+                ) : null}
+                {task.testingIntent?.orderEvidence ? (
+                  <View className="gap-1">
+                    <Text textRole="caption" className="text-foreground">
+                      <T>Ordered native check evidence</T>
+                    </Text>
+                    <Text textRole="caption" className="text-foreground-muted" selectable>
+                      {task.testingIntent.orderEvidence.checkId}
+                    </Text>
+                    <Text textRole="caption" className="text-foreground-muted" selectable>
+                      <T>
+                        Test files:{" "}
+                        <Var>{task.testingIntent.orderEvidence.testPaths.join(" · ")}</Var>
+                      </T>
+                    </Text>
+                    <Text textRole="caption" className="text-foreground-muted" selectable>
+                      <T>
+                        Implementation files:{" "}
+                        <Var>
+                          {task.testingIntent.orderEvidence.implementationPaths.join(" · ")}
+                        </Var>
+                      </T>
+                    </Text>
+                  </View>
+                ) : null}
+                {task.testingLimitations ? (
+                  <Text textRole="caption" selectable>
+                    <T>
+                      Testing limitations: <Var>{task.testingLimitations}</Var>
+                    </T>
+                  </Text>
+                ) : null}
+                {task.requiredOutputs?.length ? (
+                  <View className="gap-1">
+                    <Text textRole="caption">
+                      <T>New or changed outputs</T>
+                    </Text>
+                    {task.requiredOutputs.map(({ path, content }) => (
+                      <Text key={path} textRole="caption" selectable>
+                        {path}
+                        {content === "nonempty" ? (
+                          <>
+                            {" "}
+                            · <T>Nonempty</T>
+                          </>
+                        ) : null}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
                 {(task.dependsOn?.length ?? 0) > 0 ? (
                   <Text textRole="caption" className="text-foreground-muted">
                     <T>
@@ -597,7 +816,11 @@ export function ExecuteInspectSection(props: {
   readonly cardDiffError: string | null;
   readonly onRefreshDiff: () => void;
   readonly canRetryStep: boolean;
+  readonly changeDispositionAvailable: boolean;
   readonly canResolveFinding: boolean;
+  readonly reviewRemediationAvailable?: boolean;
+  readonly remediationKnown?: boolean;
+  readonly managedFindingIds?: readonly string[];
   readonly canOpenThread: boolean;
   readonly busyAction: string | null;
   readonly onOpenThread: (threadId: WorkflowCardDetail["activeThreadId"]) => void;
@@ -605,6 +828,7 @@ export function ExecuteInspectSection(props: {
     stepKind: "task" | "check" | "review" | "stage",
     targetId?: string,
   ) => void;
+  readonly onRecordDefect: (stepKind: "task" | "check", targetId: string) => void;
   readonly onResolveFinding: (input: {
     readonly findingId: string;
     readonly disposition: WorkflowBoardFindingResolveDisposition;
@@ -622,6 +846,14 @@ export function ExecuteInspectSection(props: {
   const checkReceipts = card.checkReceipts ?? [];
   const reviewReport = card.reviewReport ?? null;
   const unresolvedFindings = workflowBoardUnresolvedFindings(card);
+  const canRecordDefect =
+    props.changeDispositionAvailable &&
+    props.canRetryStep &&
+    card.specApprovalStatus === "valid" &&
+    card.planApprovalStatus === "valid" &&
+    card.status !== "paused" &&
+    card.status !== "completed" &&
+    card.deliveryStatus !== "shipped";
 
   const [findingDrafts, setFindingDrafts] = useState<
     Readonly<
@@ -637,7 +869,11 @@ export function ExecuteInspectSection(props: {
 
   return (
     <View className="gap-4">
-      {recovery.requiresReconciliation ? (
+      <WorkflowAssuranceProfiles profiles={card.assuranceProfiles ?? []} />
+      {recovery.requiresReconciliation &&
+      (recovery.workspaceGap === null ||
+        recovery.pendingJournalEntries.length > 0 ||
+        recovery.detectedExternalEdits.length > 0) ? (
         <SectionCard>
           <Text textRole="headline" className="font-legion-semibold text-warning-foreground">
             <T>Recovery and external edit reconciliation</T>
@@ -648,6 +884,18 @@ export function ExecuteInspectSection(props: {
               external edits: <Var>{recovery.detectedExternalEdits.length}</Var>
             </T>
           </Text>
+          {recovery.pendingJournalEntries.map((entry) => (
+            <View key={entry.id} className="rounded-xl bg-subtle p-3">
+              <Text textRole="caption" className="font-legion-medium text-foreground" selectable>
+                {entry.targetPath}
+              </Text>
+              {entry.lastError ? (
+                <Text textRole="footnote" className="text-foreground" selectable>
+                  {entry.lastError}
+                </Text>
+              ) : null}
+            </View>
+          ))}
           {recovery.detectedExternalEdits.map((edit) => (
             <View key={edit.id} className="rounded-xl bg-subtle p-3">
               <Text textRole="caption" className="font-legion-medium text-foreground" selectable>
@@ -727,6 +975,15 @@ export function ExecuteInspectSection(props: {
                     onPress={() => props.onRetryStep("task", exec.taskId)}
                   />
                 ) : null}
+                {canRecordDefect && (exec.status === "failed" || exec.status === "blocked") ? (
+                  <Button
+                    label={gt("Record defect")}
+                    size="compact"
+                    tone="secondary"
+                    disabled={props.busyAction !== null}
+                    onPress={() => props.onRecordDefect("task", exec.taskId)}
+                  />
+                ) : null}
               </View>
             </View>
           ))
@@ -804,6 +1061,17 @@ export function ExecuteInspectSection(props: {
                 <Text textRole="caption" className="text-foreground-secondary" selectable>
                   {receipt.argv.join(" ")}
                 </Text>
+                {receipt.immutableInput ? (
+                  <>
+                    <Text textRole="caption" className="text-foreground-secondary" selectable>
+                      <T>Read-only candidate file</T> · {receipt.immutableInput.path} ·{" "}
+                      {receipt.immutableInput.digest}
+                    </Text>
+                    <Text textRole="caption" className="text-foreground-muted" selectable>
+                      <T>Sandbox digest</T> · {receipt.immutableInput.sandboxDigest}
+                    </Text>
+                  </>
+                ) : null}
                 {receipt.stderrExcerpt ? (
                   <Text textRole="caption" className="text-danger-foreground" selectable>
                     {receipt.stderrExcerpt}
@@ -824,6 +1092,15 @@ export function ExecuteInspectSection(props: {
                     disabled={props.busyAction !== null}
                     loading={props.busyAction === `retry:check:${receipt.checkId}`}
                     onPress={() => props.onRetryStep("check", receipt.checkId)}
+                  />
+                ) : null}
+                {canRecordDefect && receipt.status !== "historical" ? (
+                  <Button
+                    label={gt("Record defect")}
+                    size="compact"
+                    tone="secondary"
+                    disabled={props.busyAction !== null}
+                    onPress={() => props.onRecordDefect("check", receipt.checkId)}
                   />
                 ) : null}
               </View>
@@ -910,7 +1187,22 @@ export function ExecuteInspectSection(props: {
                       {finding.resolutionNote}
                     </Text>
                   ) : null}
-                  {isOpen && props.canResolveFinding && card.status !== "completed" ? (
+                  {isOpen &&
+                  props.reviewRemediationAvailable &&
+                  (!props.remediationKnown || props.managedFindingIds?.includes(finding.id)) ? (
+                    <Text textRole="footnote">
+                      {props.managedFindingIds?.includes(finding.id) ? (
+                        <T>Use the native remediation record for this tracked finding.</T>
+                      ) : (
+                        <T>Inspect native remediation before resolving this finding.</T>
+                      )}
+                    </Text>
+                  ) : null}
+                  {isOpen &&
+                  props.canResolveFinding &&
+                  card.status !== "completed" &&
+                  (!props.reviewRemediationAvailable ||
+                    (props.remediationKnown && !props.managedFindingIds?.includes(finding.id))) ? (
                     <View className="gap-2 pt-1">
                       <View className="flex-row flex-wrap gap-1.5">
                         {DISPOSITIONS.map((disp) => (
@@ -996,6 +1288,8 @@ export function ShipInspectSection(props: {
     readonly verdict: WorkflowBoardManualAcceptanceVerdict;
     readonly note: string;
     readonly evidenceRef: string;
+    readonly boundary: WorkflowBoardAcceptanceBoundary | null;
+    readonly applicabilityObservation: string;
   }) => void;
   readonly onApproveDelivery: (note: string) => void;
   readonly onNavigateToFix: (target: WorkflowBoardFixNavigation) => void;
@@ -1004,6 +1298,7 @@ export function ShipInspectSection(props: {
   const messages = useMessages();
   const { card } = props;
   const shipped = isWorkflowBoardCardShipped(card);
+  const closed = shipped || card.status === "completed";
   const currentSnapshotDigest =
     card.shipReadiness?.productSnapshotDigest ?? props.cardDiff?.productSnapshotDigest ?? null;
   const blockers = card.shipReadiness?.blockers ?? [];
@@ -1022,19 +1317,36 @@ export function ShipInspectSection(props: {
       Record<
         string,
         {
+          readonly selectionId: string | undefined;
           readonly verdict: WorkflowBoardManualAcceptanceVerdict;
           readonly note: string;
           readonly evidenceRef: string;
+          readonly boundary: WorkflowBoardAcceptanceBoundary | null;
+          readonly applicabilityObservation: string;
         }
       >
     >
   >({});
 
+  const staleDraftIds = Object.keys(acDrafts).filter(
+    (id) => acDrafts[id]?.selectionId !== currentAcceptanceMethodSelection(card, id)?.selectionId,
+  );
+  if (staleDraftIds.length > 0) {
+    setAcDrafts(
+      Object.fromEntries(Object.entries(acDrafts).filter(([id]) => !staleDraftIds.includes(id))),
+    );
+  }
+
   const draftForCriterion = (criterionId: string) => {
     const existing = acDrafts[criterionId];
-    if (existing !== undefined) return existing;
+    if (
+      existing !== undefined &&
+      existing.selectionId === currentAcceptanceMethodSelection(card, criterionId)?.selectionId
+    )
+      return existing;
     const obs = observationsByCriterion.get(criterionId);
     return {
+      selectionId: currentAcceptanceMethodSelection(card, criterionId)?.selectionId,
       verdict:
         obs?.status === "fail"
           ? ("fail" as const)
@@ -1043,6 +1355,8 @@ export function ShipInspectSection(props: {
             : ("pass" as const),
       note: obs?.observationNote ?? "",
       evidenceRef: obs?.evidenceRef ?? "",
+      boundary: null,
+      applicabilityObservation: "",
     };
   };
 
@@ -1051,7 +1365,7 @@ export function ShipInspectSection(props: {
       <SectionCard>
         <View className="flex-row items-center justify-between gap-2">
           <Text textRole="headline" className="font-legion-semibold text-foreground">
-            <T>Ship readiness</T>
+            <T>Acceptance readiness</T>
           </Text>
           <Text textRole="caption" className="text-foreground-muted">
             {workflowBoardDeliveryStatusLabel(
@@ -1060,35 +1374,40 @@ export function ShipInspectSection(props: {
             )}
           </Text>
         </View>
-        {blockers.length === 0 ? (
-          <Text textRole="footnote" className="text-foreground-secondary">
-            {shipped
-              ? gt("All delivery checks and acceptance criteria are satisfied.")
-              : gt("No Ship blockers remain.")}
-          </Text>
-        ) : (
-          blockers.map((blocker) => (
-            <View key={blocker.id} className="gap-2 rounded-xl bg-subtle p-3">
-              <Text textRole="caption" className="font-legion-semibold text-danger-foreground">
-                {blocker.kind}
+        {blockers.length === 0
+          ? (!closed || shipped) && (
+              <Text textRole="footnote" className="text-foreground-secondary">
+                {shipped
+                  ? gt("This change has been accepted.")
+                  : gt("No acceptance blockers remain.")}
               </Text>
-              <Text textRole="footnote" className="text-foreground">
-                {blocker.message}
-              </Text>
-              <Button
-                label={gt("Go to fix")}
-                size="compact"
-                tone="secondary"
-                onPress={() => props.onNavigateToFix(resolveFixPointerNavigation(blocker.pointer))}
-              />
-            </View>
-          ))
-        )}
+            )
+          : blockers.map((blocker) => (
+              <View key={blocker.id} className="gap-2 rounded-xl bg-subtle p-3">
+                <Text textRole="caption" className="font-legion-semibold text-danger-foreground">
+                  {blocker.kind}
+                </Text>
+                <Text textRole="footnote" className="text-foreground">
+                  {blocker.message}
+                </Text>
+                <Button
+                  label={gt("Go to fix")}
+                  size="compact"
+                  tone="secondary"
+                  onPress={() =>
+                    props.onNavigateToFix(resolveFixPointerNavigation(blocker.pointer))
+                  }
+                />
+              </View>
+            ))}
 
         {deliveryReceipt !== null ? (
           <View className="gap-1 rounded-xl bg-subtle p-3">
             <Text textRole="caption" className="font-legion-semibold text-foreground">
-              <T>Delivery receipt</T>
+              <T>Change acceptance receipt</T>
+            </Text>
+            <Text textRole="caption" className="text-foreground-secondary">
+              {workflowBoardDeliveryStatusLabel(deliveryReceipt.status, messages)}
             </Text>
             <Text textRole="caption" className="text-foreground-secondary">
               <T>
@@ -1102,11 +1421,11 @@ export function ShipInspectSection(props: {
           </View>
         ) : null}
 
-        {!shipped ? (
+        {!closed ? (
           <View className="gap-2.5 pt-1">
             <AppTextInput
-              accessibilityLabel={gt("Delivery approval note")}
-              placeholder={gt("Optional delivery note")}
+              accessibilityLabel={gt("Acceptance note")}
+              placeholder={gt("Optional acceptance note")}
               value={deliveryNote}
               editable={canApprove && props.busyAction === null}
               onChangeText={setDeliveryNote}
@@ -1114,8 +1433,8 @@ export function ShipInspectSection(props: {
             <Button
               label={
                 props.busyAction === "approve-delivery"
-                  ? gt("Approving delivery…")
-                  : gt("Approve delivery")
+                  ? gt("Accepting change…")
+                  : gt("Accept change")
               }
               tone="primary"
               icon="checkmark.circle"
@@ -1135,6 +1454,11 @@ export function ShipInspectSection(props: {
           const obs = observationsByCriterion.get(criterion.id);
           const stale = obs !== undefined && isAcObservationStale(obs, currentSnapshotDigest);
           const draft = draftForCriterion(criterion.id);
+          const procedure =
+            (card.acMappings ?? card.plan?.acMappings ?? []).find(
+              (mapping) => mapping.criterionId === criterion.id,
+            )?.acceptanceProcedure ?? obs?.acceptanceProcedure;
+          const humanSupported = !procedure || supportsHumanAcceptanceObservation(procedure);
           return (
             <View key={criterion.id} className="gap-2 rounded-xl bg-subtle p-3">
               <View className="flex-row items-center justify-between gap-2">
@@ -1154,12 +1478,81 @@ export function ShipInspectSection(props: {
               <Text textRole="footnote" className="text-foreground">
                 {criterion.text}
               </Text>
+              {procedure ? (
+                <View className="gap-1">
+                  <Text textRole="caption">
+                    <T>Acceptance procedure intent</T>: {procedure.procedure}
+                  </Text>
+                  <Text textRole="caption">
+                    <T>Expected observation</T>:{" "}
+                    {procedure.expectedObservation.kind === "exitCode"
+                      ? gt("Exit code zero")
+                      : procedure.expectedObservation.text}
+                  </Text>
+                  <Text textRole="caption">
+                    <T>Observation phase</T>:{" "}
+                    {procedure.phase === "preDelivery"
+                      ? gt("Before delivery")
+                      : procedure.phase === "postDelivery"
+                        ? gt("After delivery")
+                        : gt("Ongoing")}{" "}
+                    · <T>Planned observation boundary</T>: {procedure.boundary}
+                  </Text>
+                  {procedure.fixtures.length ? (
+                    <Text textRole="caption">
+                      <T>Fixture references</T>: {procedure.fixtures.join(", ")}
+                    </Text>
+                  ) : null}
+                  {procedure.applicabilityCondition ? (
+                    <Text textRole="caption">
+                      <T>Applicability condition</T>: {procedure.applicabilityCondition}
+                    </Text>
+                  ) : null}
+                  {procedure.observationWindow ? (
+                    <Text textRole="caption">
+                      <T>Observation window</T>: {procedure.observationWindow}
+                    </Text>
+                  ) : null}
+                  <Text textRole="caption">
+                    <T>Current procedure digest</T>: {obs?.procedureDigest ?? gt("Pending")}
+                  </Text>
+                  {obs?.observedProcedureDigest ? (
+                    <Text textRole="caption">
+                      <T>Observed procedure digest</T>: {obs.observedProcedureDigest}
+                    </Text>
+                  ) : null}
+                  {obs?.observedBoundary ? (
+                    <Text textRole="caption">
+                      <T>Observed boundary</T>: {obs.observedBoundary}
+                    </Text>
+                  ) : null}
+                  {obs?.applicabilityObservation ? (
+                    <Text textRole="caption">
+                      <T>Applicability observation</T>: {obs.applicabilityObservation}
+                    </Text>
+                  ) : null}
+                  {!humanSupported ? (
+                    <Text textRole="caption">
+                      <T>
+                        This intent cannot be satisfied by a human observation before delivery.
+                        Evidence remains pending until supported verification is available.
+                      </T>
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
               {obs?.observationNote ? (
                 <Text textRole="caption" className="text-foreground-secondary">
                   {obs.observationNote}
                 </Text>
               ) : null}
-              {!shipped && props.canRecordAcceptance && card.status !== "paused" ? (
+              {!closed &&
+              props.canRecordAcceptance &&
+              card.status !== "paused" &&
+              (!card.plan?.acceptanceMethodCatalog?.some(
+                (entry) => entry.criterionId === criterion.id,
+              ) ||
+                currentAcceptanceMethodSelection(card, criterion.id)) ? (
                 <View className="gap-2 pt-1">
                   <View className="flex-row flex-wrap gap-1.5">
                     {VERDICTS.map((verdict) => (
@@ -1182,9 +1575,11 @@ export function ShipInspectSection(props: {
                       criterionId: criterion.id,
                     })}
                     placeholder={
-                      draft.verdict === "fail" || draft.verdict === "not-applicable"
-                        ? gt("Note required for Fail or Not applicable")
-                        : gt("Optional observation note")
+                      procedure
+                        ? gt("Observation note (required)")
+                        : draft.verdict === "fail" || draft.verdict === "not-applicable"
+                          ? gt("Note required for Fail or Not applicable")
+                          : gt("Optional observation note")
                     }
                     value={draft.note}
                     onChangeText={(note) =>
@@ -1194,6 +1589,44 @@ export function ShipInspectSection(props: {
                       }))
                     }
                   />
+                  {procedure ? (
+                    <View className="gap-2">
+                      <Text textRole="caption">
+                        <T>Select observed boundary</T>
+                      </Text>
+                      <View className="flex-row gap-2">
+                        {(["real", "simulated"] as const).map((boundary) => (
+                          <Chip
+                            key={boundary}
+                            size="small"
+                            label={boundary === "real" ? gt("Real") : gt("Simulated")}
+                            selected={draft.boundary === boundary}
+                            onPress={() =>
+                              setAcDrafts((current) => ({
+                                ...current,
+                                [criterion.id]: { ...draft, boundary },
+                              }))
+                            }
+                          />
+                        ))}
+                      </View>
+                      {draft.verdict === "not-applicable" ? (
+                        <AppTextInput
+                          accessibilityLabel={gt("Applicability observation for {id}", {
+                            id: criterion.id,
+                          })}
+                          placeholder={gt("Applicability observation")}
+                          value={draft.applicabilityObservation}
+                          onChangeText={(applicabilityObservation) =>
+                            setAcDrafts((current) => ({
+                              ...current,
+                              [criterion.id]: { ...draft, applicabilityObservation },
+                            }))
+                          }
+                        />
+                      ) : null}
+                    </View>
+                  ) : null}
                   <AppTextInput
                     accessibilityLabel={gt("Evidence reference for {criterionId}", {
                       criterionId: criterion.id,
@@ -1211,7 +1644,21 @@ export function ShipInspectSection(props: {
                     label={gt("Save observation")}
                     size="compact"
                     tone="secondary"
-                    disabled={props.busyAction !== null}
+                    disabled={
+                      props.busyAction !== null ||
+                      !humanSupported ||
+                      Boolean(
+                        procedure &&
+                        (!obs?.procedureDigest ||
+                          !currentSnapshotDigest ||
+                          !draft.boundary ||
+                          draft.boundary !== "real" ||
+                          !draft.note.trim() ||
+                          (draft.verdict === "not-applicable" &&
+                            (!procedure.applicabilityCondition ||
+                              !draft.applicabilityObservation.trim()))),
+                      )
+                    }
                     loading={props.busyAction === `ac:${criterion.id}`}
                     onPress={() =>
                       props.onRecordAcceptance({
@@ -1219,6 +1666,8 @@ export function ShipInspectSection(props: {
                         verdict: draft.verdict,
                         note: draft.note,
                         evidenceRef: draft.evidenceRef,
+                        boundary: draft.boundary,
+                        applicabilityObservation: draft.applicabilityObservation,
                       })
                     }
                   />
@@ -1239,10 +1688,102 @@ export function ShipInspectSection(props: {
   );
 }
 
+function StageUsageInspectSection({
+  stageRuns,
+  stageUsage,
+}: Pick<WorkflowCardDetail, "stageRuns" | "stageUsage">) {
+  const gt = useGT();
+  const messages = useMessages();
+  if (!stageUsage?.rows.length) return null;
+  const stages = new Map(stageRuns.map((run) => [run.id, run]));
+  const usageText = (
+    entry: Pick<
+      NonNullable<WorkflowCardDetail["stageUsage"]>["rows"][number],
+      "status" | "inputTokens" | "outputTokens"
+    >,
+  ) =>
+    [
+      entry.status === "unknown" ? gt("Usage unknown") : null,
+      entry.status === "partial" ? gt("Partial usage") : null,
+      entry.inputTokens === undefined
+        ? null
+        : gt("{count} input tokens", { count: entry.inputTokens }),
+      entry.outputTokens === undefined
+        ? null
+        : gt("{count} output tokens", { count: entry.outputTokens }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  return (
+    <SectionCard>
+      <Text textRole="headline" className="font-legion-semibold text-foreground">
+        <T>Provider token usage</T>
+      </Text>
+      <Text textRole="caption" className="text-foreground-muted">
+        <T>Reported input and output counts for the main agent’s initial provider attempt.</T>
+      </Text>
+      {stageUsage.truncated ? (
+        <Text textRole="caption" className="text-foreground-muted">
+          <T>Only recent stage attempts are shown.</T>
+        </Text>
+      ) : null}
+      {stageUsage.rows.map((entry) => {
+        const stage = stages.get(entry.stageRunId)?.stage;
+        return (
+          <View key={entry.stageRunId} className="gap-0.5 rounded-xl bg-subtle p-3">
+            <Text textRole="caption" className="font-legion-medium text-foreground">
+              {stage === "review"
+                ? gt("Review")
+                : stage
+                  ? workflowBoardStageLabel(stage, messages)
+                  : entry.stageRunId}
+            </Text>
+            <Text textRole="caption" className="text-foreground-secondary">
+              {usageText(entry)}
+            </Text>
+            {entry.laterAttempts?.rows.map((attempt) => (
+              <View key={attempt.runAttemptId} className="gap-0.5 pt-2">
+                <Text textRole="caption" className="font-legion-medium text-foreground">
+                  {gt("Provider attempt {attempt}", { attempt: attempt.attemptOrdinal })}
+                </Text>
+                <Text textRole="caption" className="text-foreground-secondary">
+                  {usageText(attempt)}
+                </Text>
+                <Text textRole="caption" selectable className="text-foreground-muted">
+                  {[attempt.runAttemptId, attempt.providerTurnId].filter(Boolean).join(" · ")}
+                </Text>
+              </View>
+            ))}
+            {entry.laterAttempts?.truncated ? (
+              <Text textRole="caption" className="text-foreground-muted">
+                <T>Some later attempts are omitted.</T>
+              </Text>
+            ) : null}
+            <Text textRole="caption" selectable className="text-foreground-muted">
+              {[
+                entry.stageRunId,
+                entry.orchestrationRunId,
+                entry.runAttemptId,
+                entry.providerTurnId,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+          </View>
+        );
+      })}
+    </SectionCard>
+  );
+}
+
 export function HistoryInspectSection(props: { readonly card: WorkflowCardDetail }) {
   const gt = useGT();
   const messages = useMessages();
   const { card } = props;
+  const [sourceFilesOpen, setSourceFilesOpen] = useState(false);
+  const [sourceAssistanceOpen, setSourceAssistanceOpen] = useState(false);
+  const sourceManifest = card.cliImport?.sourceInputManifest;
+  const sourceAssistance = card.cliImport?.assistanceHistory;
   const revisions = card.history ?? card.revisions;
   const orderedRevisions = [...revisions].reverse();
 
@@ -1262,6 +1803,109 @@ export function HistoryInspectSection(props: { readonly card: WorkflowCardDetail
           <Text textRole="caption" className="text-foreground-muted" selectable>
             {card.cliImport.sourceCliDir} · {card.cliImport.importedAt}
           </Text>
+          {sourceAssistance ? (
+            <View className="gap-2">
+              <Button
+                size="compact"
+                tone="text"
+                label={
+                  sourceAssistanceOpen
+                    ? gt("Hide CLI assistance history")
+                    : gt("CLI assistance history")
+                }
+                onPress={() => setSourceAssistanceOpen(!sourceAssistanceOpen)}
+              />
+              {sourceAssistanceOpen
+                ? sourceAssistance.records.map((record) => (
+                    <View key={record.sourcePath} className="gap-1">
+                      <Text textRole="caption" selectable>
+                        {record.sourcePath} · {record.sourceDigest}
+                      </Text>
+                      {record.session ? (
+                        <>
+                          <Text textRole="caption">
+                            {record.session.sessionId} · {record.session.specId} ·{" "}
+                            {record.session.guidance}
+                          </Text>
+                          <Text textRole="caption">
+                            {record.session.paused ? (
+                              <T>Source session paused</T>
+                            ) : (
+                              <T>Source session active</T>
+                            )}
+                            {" · "}
+                            {gt("Source cursor {stage}, round {round}", record.session.cursor)}
+                            {record.session.cursor.questionId
+                              ? ` · ${record.session.cursor.questionId}`
+                              : ""}
+                          </Text>
+                          {record.nativeGuidanceProposal ? (
+                            <Text textRole="caption">
+                              {gt("Proposed guidance {guidance}", {
+                                guidance: record.nativeGuidanceProposal,
+                              })}
+                            </Text>
+                          ) : null}
+                          {record.session.decisionIds.length ? (
+                            <Text textRole="caption">
+                              <T>Source decision IDs</T> · {record.session.decisionIds.join(", ")}
+                            </Text>
+                          ) : null}
+                          {record.session.comparisonIds.length ? (
+                            <Text textRole="caption">
+                              <T>Source comparison IDs</T> ·{" "}
+                              {record.session.comparisonIds.join(", ")}
+                            </Text>
+                          ) : null}
+                        </>
+                      ) : null}
+                      {record.diagnostics.map((diagnostic) => (
+                        <Text textRole="caption" key={diagnostic}>
+                          {diagnostic}
+                        </Text>
+                      ))}
+                    </View>
+                  ))
+                : null}
+            </View>
+          ) : null}
+          {sourceManifest ? (
+            <View className="gap-2">
+              <Button
+                size="compact"
+                tone="text"
+                label={
+                  sourceFilesOpen
+                    ? gt("Hide captured CLI source files")
+                    : gt("Captured CLI source files")
+                }
+                onPress={() => setSourceFilesOpen(!sourceFilesOpen)}
+              />
+              {sourceFilesOpen ? (
+                <>
+                  <Text textRole="caption" className="text-foreground-muted" selectable>
+                    {sourceManifest.sourceDigest}
+                  </Text>
+                  <Text textRole="caption" className="text-foreground-secondary">
+                    <T>
+                      Showing <Var>{sourceManifest.files.length}</Var> of{" "}
+                      <Var>{sourceManifest.fileCount}</Var> captured files.
+                    </T>
+                  </Text>
+                  {sourceManifest.files.map((file) => (
+                    <View key={file.path} className="gap-1 border-t border-border pt-2">
+                      <Text textRole="caption" selectable>
+                        {file.path}
+                      </Text>
+                      <Text textRole="caption" className="text-foreground-muted" selectable>
+                        {file.digest}
+                      </Text>
+                    </View>
+                  ))}
+                </>
+              ) : null}
+            </View>
+          ) : null}
           {card.cliImport.assurancePolicySummary ? (
             <Text textRole="footnote" className="text-foreground-secondary">
               {card.cliImport.assurancePolicySummary}
@@ -1284,6 +1928,59 @@ export function HistoryInspectSection(props: { readonly card: WorkflowCardDetail
                   <Text textRole="caption" className="text-foreground-muted" selectable>
                     {receipt.sourcePath}
                   </Text>
+                  {receipt.executionEvidence ? (
+                    <View className="gap-1 border-t border-border pt-2">
+                      <Text textRole="caption" className="font-legion-medium text-foreground">
+                        <T>Recorded execution evidence</T>
+                      </Text>
+                      <Text textRole="caption" className="text-foreground-muted" selectable>
+                        <T>Scope: </T>
+                        {receipt.executionEvidence.specId ?? gt("Unknown")}
+                      </Text>
+                      {receipt.executionEvidence.commands.length === 0 ? (
+                        <Text textRole="caption" className="text-foreground-muted">
+                          <T>No recorded commands are available.</T>
+                        </Text>
+                      ) : null}
+                      {receipt.executionEvidence.commands.map((command) => (
+                        <View key={command.index} className="gap-0.5">
+                          <Text textRole="caption" selectable>
+                            {command.command ?? gt("Command unavailable")}
+                          </Text>
+                          <Text textRole="caption" className="text-foreground-muted" selectable>
+                            <T>Result: </T>
+                            {command.ok === null
+                              ? gt("Unknown")
+                              : command.ok
+                                ? gt("Passed")
+                                : gt("Failed")}
+                            {" · "}
+                            <T>Started: </T>
+                            {command.started === null
+                              ? gt("Unknown")
+                              : command.started
+                                ? gt("Yes")
+                                : gt("No")}
+                            {" · "}
+                            <T>Exit: </T>
+                            {command.status ?? gt("Unknown")}
+                            {command.timedOut ? ` · ${gt("Timed out")}` : ""}
+                          </Text>
+                          {command.log ? (
+                            <Text textRole="caption" className="text-foreground-muted" selectable>
+                              <T>Log: </T>
+                              {command.log.path} · {command.log.presence}
+                            </Text>
+                          ) : null}
+                        </View>
+                      ))}
+                      {receipt.executionEvidence.omittedCommandCount > 0 ? (
+                        <Text textRole="caption" className="text-foreground-muted">
+                          <T>Some recorded commands were omitted.</T>
+                        </Text>
+                      ) : null}
+                    </View>
+                  ) : null}
                 </View>
               ))}
             </View>
@@ -1292,6 +1989,9 @@ export function HistoryInspectSection(props: { readonly card: WorkflowCardDetail
             <View className="gap-1.5 pt-1">
               <Text textRole="footnote" className="font-legion-semibold text-foreground">
                 <T>Adopted CLI policies</T>
+              </Text>
+              <Text textRole="caption">
+                <T>Acknowledgement records the limitation. Unsupported controls remain inactive.</T>
               </Text>
               {card.cliImport.unsupportedPolicies.map((policy) => (
                 <View key={policy.key} className="gap-0.5 rounded-xl bg-subtle p-3">
@@ -1356,6 +2056,9 @@ export function HistoryInspectSection(props: { readonly card: WorkflowCardDetail
                     rev <Var>{entry.revision}</Var>
                   </T>{" "}
                   · {workflowBoardStageLabel(entry.stage, messages)} · {entry.kind}
+                  {entry.changeDisposition
+                    ? ` · ${workflowBoardChangeDispositionLabel(entry.changeDisposition, messages)}`
+                    : ""}
                 </Text>
                 <Text textRole="caption" className="text-foreground-muted">
                   {entry.createdAt}
@@ -1368,6 +2071,7 @@ export function HistoryInspectSection(props: { readonly card: WorkflowCardDetail
           ))
         )}
       </ListSection>
+      <StageUsageInspectSection stageRuns={card.stageRuns} stageUsage={card.stageUsage} />
     </View>
   );
 }

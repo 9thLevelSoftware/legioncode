@@ -61,8 +61,9 @@ pub use rules::{
     server_required_scope_for_ws_method,
 };
 pub use server_rules::{
-    RpcCallerKind, auth_scope_required_response, caller_kind_from_subject,
-    client_only_required_response, requires_human_client_caller, server_required_scopes_for_rpc,
+    CLIENT_ONLY_REQUIRED_MESSAGE, RpcCallerKind, auth_scope_required_response,
+    caller_kind_from_subject, client_only_required_response, requires_human_client_caller,
+    server_required_scopes_for_rpc,
 };
 
 impl FromStr for WsMethod {

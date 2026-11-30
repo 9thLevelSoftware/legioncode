@@ -1,5 +1,8 @@
 //! M3 card lifecycle controls (`pause_card`, `resume_card`, `retry_step`).
 
+#[path = "lifecycle_resume_state.rs"]
+mod resume_state;
+pub(crate) use resume_state::canonical_next_action;
 use rusqlite::{Connection, params};
 use serde_json::json;
 
@@ -48,6 +51,7 @@ pub fn pause_card(
     } else {
         "active"
     };
+    let runtime_blocked = compute_card_blocker_status(conn, card_id)?.is_blocked;
     let next_revision = existing.revision + 1;
     conn.execute(
         "UPDATE workflow_board_cards
@@ -98,7 +102,7 @@ pub fn pause_card(
     })?;
 
     let payload_json =
-        json!({ "pausedFromStatus": paused_from, "reason": input.reason }).to_string();
+        json!({ "pausedFromStatus": paused_from, "reason": input.reason, "previousNextAction": existing.next_action, "runtimeBlocked": runtime_blocked }).to_string();
     insert_revision_ledger(
         conn,
         &RevisionWrite {
@@ -166,11 +170,8 @@ pub fn resume_card(
     }
 
     let blocker = compute_card_blocker_status(conn, card_id)?;
-    let restored = if blocker.is_blocked {
-        "blocked"
-    } else {
-        "active"
-    };
+    let (restored, blocker_reason, next_action) =
+        resume_state::resumed_state(conn, &existing, &blocker)?;
     let next_revision = existing.revision + 1;
     conn.execute(
         "UPDATE workflow_board_cards
@@ -180,7 +181,7 @@ pub fn resume_card(
              pause_reason = NULL,
              paused_at = NULL,
              blocker_reason = ?5,
-             next_action = CASE WHEN ?4 = 'blocked' THEN ?6 ELSE 'continue_stage' END,
+             next_action = ?6,
              updated_at = ?7
          WHERE card_id = ?1 AND revision = ?2",
         params![
@@ -188,8 +189,8 @@ pub fn resume_card(
             input.expected_revision,
             next_revision,
             restored,
-            blocker.blocker_reason,
-            blocker.default_next_action,
+            blocker_reason,
+            next_action,
             now
         ],
     )
@@ -259,8 +260,10 @@ pub fn retry_step(
             existing.status
         )));
     }
+    super::change_disposition::validate_retry(conn, input)?;
     ensure_no_unreconciled_actions(conn, card_id)?;
     reset_retry_target(conn, card_id, step_kind, input.target_id, now)?;
+    super::change_disposition::stale_defect_evidence(conn, input, now)?;
 
     let next_revision = existing.revision + 1;
     recompute_card_blocker_status(
@@ -274,12 +277,15 @@ pub fn retry_step(
         now,
     )?;
 
-    let payload_json = json!({
+    let mut payload = json!({
         "stepKind": step_kind,
         "targetId": input.target_id,
         "reason": input.reason,
-    })
-    .to_string();
+    });
+    if let Some(disposition) = input.change_disposition {
+        payload["changeDisposition"] = json!(disposition);
+    }
+    let payload_json = payload.to_string();
     insert_revision_ledger(
         conn,
         &RevisionWrite {
@@ -300,3 +306,7 @@ pub fn retry_step(
     tx.commit()?;
     Ok(detail)
 }
+
+#[cfg(test)]
+#[path = "execution_lifecycle_tests.rs"]
+mod tests;

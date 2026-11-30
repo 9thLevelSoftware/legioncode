@@ -8,6 +8,7 @@ use super::cards::load_card_row;
 use super::execution_check_sync::sync_automated_ac_evidence;
 use super::execution_queries::load_card_execution_detail_inner;
 use super::invalidation::{RevisionWrite, insert_revision_ledger, stale_approvals_for_gates};
+use super::product_governance::validate_current_plan_product_governance;
 use super::types_m3::{CardExecutionDetail, RecordCheckReceiptInput};
 use super::{WorkflowBoardRepoError, WriteTx, require_non_empty};
 
@@ -128,13 +129,24 @@ fn persist_check_receipt_rows(
         .stderr_excerpt
         .filter(|s| !s.trim().is_empty())
         .or(input.stdout_excerpt);
+    let criterion_id = existing
+        .plan_json
+        .as_deref()
+        .and_then(|json| {
+            serde_json::from_str::<legion_contracts::workflow_board::WorkflowBoardPlanDocument>(
+                json,
+            )
+            .ok()
+        })
+        .and_then(|plan| plan.checks.into_iter().find(|check| check.id == check_id))
+        .and_then(|check| check.criterion_id);
 
     conn.execute(
         "INSERT INTO workflow_board_check_receipts (
            id, card_id, check_id, task_id, card_revision, argv_json, snapshot_digest,
            commit_sha, spec_digest, plan_digest, status, exit_code, log_ref,
-           stdout_excerpt, stderr_excerpt, duration_ms, executed_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)",
+           stdout_excerpt, stderr_excerpt, duration_ms, executed_at, updated_at, criterion_id
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17, ?18)",
         params![
             receipt_id,
             card_id,
@@ -153,6 +165,7 @@ fn persist_check_receipt_rows(
             input.stderr_excerpt,
             input.duration_ms,
             now,
+            criterion_id,
         ],
     )
     .map_err(|source| WorkflowBoardRepoError::Sqlite {
@@ -191,6 +204,7 @@ fn persist_check_receipt_rows(
         source,
     })?;
 
+    super::check_observation::invalidate_linked_claim(conn, card_id, check_id)?;
     sync_automated_ac_evidence(conn, card_id, snapshot_digest, now)?;
     let blocker_reason = if status == "failed" {
         Some(format!(
@@ -243,6 +257,7 @@ pub fn record_check_receipt(
             existing.status
         )));
     }
+    validate_current_plan_product_governance(conn, card_id)?;
 
     let planned: Option<(String, Option<String>)> = conn
         .query_row(

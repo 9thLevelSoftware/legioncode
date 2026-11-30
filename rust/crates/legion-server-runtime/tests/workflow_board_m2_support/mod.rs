@@ -64,6 +64,14 @@ pub fn setup_m2_board() -> Result<M2BoardSetup, Box<dyn std::error::Error>> {
             .with_title("Board Project"),
     )?;
     drop(store);
+    let (orch, board) = reopen_m2_board(tmp.path())?;
+    Ok((tmp, orch, board, repo_str))
+}
+
+pub fn reopen_m2_board(
+    base: &std::path::Path,
+) -> Result<(Arc<Orchestrator>, ProjectWorkflowBoardService), Box<dyn std::error::Error>> {
+    let paths = ServerDerivedPaths::derive(base, false, true);
     let orch = Arc::new(Orchestrator::from_sqlite_store(SqliteStore::open(
         paths.db_path,
     )?));
@@ -90,7 +98,7 @@ pub fn setup_m2_board() -> Result<M2BoardSetup, Box<dyn std::error::Error>> {
         env_id,
         Some(wf_mgr),
     );
-    Ok((tmp, orch, board, repo_str))
+    Ok((orch, board))
 }
 
 pub fn replay_model() -> ModelSelection {

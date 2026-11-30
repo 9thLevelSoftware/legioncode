@@ -250,7 +250,7 @@ export function FileTreeBrowser(props: {
           ) : null}
           {props.searchTruncated ? (
             <Text className="mx-4 my-2 text-xs text-foreground-muted">
-              <T>More search results available. Refine your search to see them.</T>
+              <T>Search results may be incomplete. Refine your search to narrow the scan.</T>
             </Text>
           ) : null}
         </>
@@ -282,7 +282,11 @@ export function FileTreeBrowser(props: {
           ) : (
             <>
               <Text className="text-sm font-legion-bold text-foreground">
-                <T>No files found</T>
+                {props.searchTruncated ? (
+                  <T>No matches in the searched paths</T>
+                ) : (
+                  <T>No files found</T>
+                )}
               </Text>
               <Text className="mt-1 text-xs leading-normal text-foreground-muted">
                 {props.searchQuery.trim().length > 0

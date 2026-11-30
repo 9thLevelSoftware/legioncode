@@ -33,6 +33,12 @@ use queries::{
 pub(super) fn list_tools_json(state: &AppState, caller: &McpCallerContext) -> Value {
     let prefix = ACTIVE_BRAND.mcp_tool_prefix;
     let name = |suffix: &str| format!("{prefix}{suffix}");
+    if let Some(authority) = &caller.draft_authority {
+        return json!({"tools":super::mcp_stage_draft::tools(&name,authority)});
+    }
+    if caller.managed_stage_run_id.is_some() {
+        return json!({ "tools": super::mcp_workflow_board::list_board_tools(&name) });
+    }
     let mut tools = vec![
         json!({ "name": name("project_list"), "description": format!("List active {} projects.", ACTIVE_BRAND.product_name), "inputSchema": { "type": "object" } }),
         json!({ "name": name("thread_list"), "description": "List threads in a project.", "inputSchema": { "type": "object" } }),
@@ -69,26 +75,51 @@ pub(super) async fn call_tool(
     args: &Value,
 ) -> Value {
     let canonical = canonical_mcp_tool_suffix(name);
-    let outcome = match canonical {
-        "project_list" => with_db(state, |conn| project_list(conn, args)),
-        "thread_list" => with_db(state, |conn| thread_list(conn, args)),
-        "thread_read" => match required_str(args, "threadId") {
-            Ok(tid) => with_db(state, |conn| thread_read(conn, tid, args)),
-            Err(err) => Err(err),
-        },
-        "thread_launch" => thread_launch(state, args).await,
-        "thread_send" => thread_send(state, args).await,
-        "submit_output" => submit_output(state, args).await,
-        "thread_wait" => thread_wait(state, caller, args).await,
-        "workflow" => workflow_tool(state, caller, args).await,
-        "feedback" => feedback_tool(state, caller, args),
-        "workflow_board_read_brief" => {
-            super::mcp_workflow_board::handle_read_brief(state, caller, args)
+    let allowed_managed_action = canonical == "workflow_board_read_brief"
+        || (canonical == "workflow_board_propose"
+            && args.get("kind").and_then(Value::as_str) == Some("explore")
+            && args.get("delegatedDecision").is_some());
+    let allowed_draft_action = canonical == "workflow_board_read_brief"
+        || (canonical == "workflow_board_propose"
+            && args
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| {
+                    caller
+                        .draft_authority
+                        .as_ref()
+                        .is_some_and(|authority| authority.allowed_proposal_kinds().contains(&kind))
+                })
+            && args.get("delegatedDecision").is_none());
+    let outcome = if caller.draft_authority.is_some() && !allowed_draft_action {
+        Err(
+            "Native draft authorization permits only the bound stage's explicit draft proposal kinds."
+                .to_owned(),
+        )
+    } else if caller.managed_stage_run_id.is_some() && !allowed_managed_action {
+        Err("Managed Spec authorization is limited to reading this brief and applying an exact delegated decision.".to_owned())
+    } else {
+        match canonical {
+            "project_list" => with_db(state, |conn| project_list(conn, args)),
+            "thread_list" => with_db(state, |conn| thread_list(conn, args)),
+            "thread_read" => match required_str(args, "threadId") {
+                Ok(tid) => with_db(state, |conn| thread_read(conn, tid, args)),
+                Err(err) => Err(err),
+            },
+            "thread_launch" => thread_launch(state, args).await,
+            "thread_send" => thread_send(state, args).await,
+            "submit_output" => submit_output(state, args).await,
+            "thread_wait" => thread_wait(state, caller, args).await,
+            "workflow" => workflow_tool(state, caller, args).await,
+            "feedback" => feedback_tool(state, caller, args),
+            "workflow_board_read_brief" => {
+                super::mcp_workflow_board::handle_read_brief(state, caller, args)
+            }
+            "workflow_board_propose" => {
+                super::mcp_workflow_board_propose::handle_propose(state, caller, args).await
+            }
+            _ => Err(format!("Unknown MCP tool `{name}`.")),
         }
-        "workflow_board_propose" => {
-            super::mcp_workflow_board_propose::handle_propose(state, caller, args).await
-        }
-        _ => Err(format!("Unknown MCP tool `{name}`.")),
     };
 
     match outcome {

@@ -1,6 +1,11 @@
 #![forbid(unsafe_code)]
 //! Regression tests for M4 CLI-imported `execute`-stage task claim & preflight alignment.
 
+#[path = "workflow_board_m4_support/mod.rs"]
+mod cli_fixture_support;
+
+#[path = "workflow_board_m4_support/late_markers.rs"]
+mod late_markers;
 #[path = "workflow_board_m2_support/mod.rs"]
 mod support;
 
@@ -38,6 +43,13 @@ fn copy_ready_cli_fixture(repo_path: &Path) -> Result<PathBuf, Box<dyn std::erro
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.legion-cli");
     let dst = repo_path.join(".legion-cli");
     copy_dir_recursive(&src, &dst)?;
+    cli_fixture_support::prepare_native_supported_cli_task_fixture(&dst)?;
+    let config_path = dst.join("config.yaml");
+    fs::write(
+        &config_path,
+        fs::read_to_string(&config_path)?
+            .replace("requireHardened: true", "requireHardened: false"),
+    )?;
     let tsk2_path = dst.join("tasks/TSK-0002.md");
     let tsk2_raw = fs::read_to_string(&tsk2_path)?;
     fs::write(
@@ -84,6 +96,44 @@ fn execute_input(
 }
 
 #[tokio::test]
+async fn hardened_sandbox_requirement_is_not_satisfied_by_acknowledgement() -> TestResult {
+    let (_tmp, orch, board, root) = setup_m2_board()?;
+    let cli = copy_ready_cli_fixture(Path::new(&root))?;
+    let config = cli.join("config.yaml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)?.replace("requireHardened: false", "requireHardened: true"),
+    )?;
+    let applied = board.apply_cli_import(&WorkflowBoardApplyCliImportInput {
+        project_id: ProjectId::new("proj-board-1")?,
+        cli_dir: None,
+        spec_id: None,
+        expected_source_digest: None,
+        acknowledge_unsupported_policies: Some(true),
+        acknowledged_policies: None,
+        model_selection: Some(replay_model()),
+        runtime_mode: Some(RuntimeMode::FullAccess),
+        interaction_mode: None,
+        workspace_strategy: None,
+    })?;
+    let error = board
+        .start_stage(&execute_input(&applied.card_id, 1, Some(true)))
+        .await
+        .expect_err("acknowledgement cannot supply a missing hardened sandbox");
+    assert!(error.message.contains("requireHardened"));
+    let conn = orch.sink().db().lock().map_err(|_| "lock")?;
+    assert_eq!(
+        conn.query_row(
+            "SELECT COUNT(*) FROM workflow_board_stage_runs WHERE card_id=?1",
+            [applied.card_id.as_str()],
+            |row| row.get::<_, u64>(0)
+        )?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn start_stage_execute_claims_cli_todo_task_and_guards_stale_or_native() -> TestResult {
     let (_tmp, orch, board, repo_str) = setup_m2_board()?;
     let repo_path = Path::new(&repo_str);
@@ -92,6 +142,8 @@ async fn start_stage_execute_claims_cli_todo_task_and_guards_stale_or_native() -
     let applied = board.apply_cli_import(&WorkflowBoardApplyCliImportInput {
         project_id: project_id.clone(),
         cli_dir: None,
+        spec_id: None,
+        expected_source_digest: None,
         acknowledge_unsupported_policies: None,
         acknowledged_policies: None,
         model_selection: Some(replay_model()),
@@ -107,11 +159,43 @@ async fn start_stage_execute_claims_cli_todo_task_and_guards_stale_or_native() -
     assert_eq!(started.task_id.as_deref(), Some("TSK-0002"));
     assert!(started.run_id.is_some());
     assert!(!started.resumed);
+    let assurance = started
+        .effective_assurance
+        .as_ref()
+        .ok_or("missing assurance")?;
+    assert_eq!(assurance.runtime_mode, Some(RuntimeMode::FullAccess));
+    assert_eq!(
+        assurance.provider_instance_id.as_deref(),
+        Some(replay_model().instance_id.as_str())
+    );
+    assert!(assurance.provider_version.is_none());
+    let value = serde_json::to_value(assurance)?;
+    assert_eq!(value["assessment"], "resolvedLaunch");
+    assert!(
+        value["controls"]
+            .as_array()
+            .ok_or("controls")?
+            .iter()
+            .any(|entry| entry["control"] == "filesystemConfinement"
+                && entry["assurance"] == "unknown")
+    );
 
     let detail = board.get_card_detail(&WorkflowBoardGetCardInput {
         card_id: card_id.clone(),
         project_id: None,
     })?;
+    let profiles = detail
+        .assurance_profiles
+        .as_ref()
+        .ok_or("missing refresh assurance")?;
+    assert!(profiles.len() <= 3);
+    assert!(
+        profiles
+            .iter()
+            .all(|profile| !profile.limitations.is_empty()
+                && serde_json::to_value(profile)
+                    .is_ok_and(|value| value["assessment"] == "currentRoute"))
+    );
     let tsk2 = detail
         .tasks
         .iter()
@@ -169,6 +253,8 @@ async fn assert_stale_cli_plan_blocks_before_run(
     let imp2 = board.apply_cli_import(&WorkflowBoardApplyCliImportInput {
         project_id: p2,
         cli_dir: None,
+        spec_id: None,
+        expected_source_digest: None,
         acknowledge_unsupported_policies: Some(true),
         acknowledged_policies: None,
         model_selection: Some(replay_model()),
@@ -277,6 +363,8 @@ async fn assert_tampered_cli_deliverable_blocks_execute(
     let imp = board.apply_cli_import(&WorkflowBoardApplyCliImportInput {
         project_id: pid,
         cli_dir: None,
+        spec_id: None,
+        expected_source_digest: None,
         acknowledge_unsupported_policies: None,
         acknowledged_policies: None,
         model_selection: Some(replay_model()),
@@ -414,6 +502,11 @@ async fn reapprove_spec_and_plan_after_return(
 
     let plan_upd = board
         .update_plan(&WorkflowBoardUpdatePlanInput {
+            required_preventive_controls: None,
+            exclusive_resources: None,
+            immutable_check_candidates: None,
+            preparation_artifacts: None,
+            acceptance_method_catalog: None,
             card_id: cid.clone(),
             expected_revision: spec_app.revision,
             lenses: Some(six_completed_lenses()),
@@ -476,6 +569,8 @@ async fn return_for_revision_on_cli_card_stales_historical_approvals_and_allows_
     let applied = board.apply_cli_import(&WorkflowBoardApplyCliImportInput {
         project_id,
         cli_dir: None,
+        spec_id: None,
+        expected_source_digest: None,
         acknowledge_unsupported_policies: None,
         acknowledged_policies: None,
         model_selection: Some(replay_model()),

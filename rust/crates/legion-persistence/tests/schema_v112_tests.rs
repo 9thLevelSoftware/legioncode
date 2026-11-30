@@ -40,11 +40,10 @@ const EXPECTED_M2_CARD_COLUMNS: &[&str] = &[
 
 #[test]
 fn fresh_bootstrap_creates_v112_columns_tables_indexes_and_migration_record() -> TestResult {
-    assert_eq!(BUILD_MIGRATION_HEAD, 114);
     let dir = tempfile::tempdir()?;
     let db_path = dir.path().join("fresh_v112.sqlite");
     let store = SqliteStore::open(&db_path)?;
-    assert_eq!(store.recorded_migration_head()?, Some(114));
+    assert_eq!(store.recorded_migration_head()?, Some(BUILD_MIGRATION_HEAD));
 
     let conn = store.connection();
     for col in EXPECTED_M2_CARD_COLUMNS {
@@ -145,12 +144,15 @@ fn v111_to_v112_upgrade_is_idempotent_and_cascades_across_all_m2_tables() -> Tes
     pre.close().map_err(|(_, e)| e)?;
 
     let store = SqliteStore::open(&db_path)?;
-    assert_eq!(store.recorded_migration_head()?, Some(114));
+    assert_eq!(store.recorded_migration_head()?, Some(BUILD_MIGRATION_HEAD));
     store.close()?;
 
     let reopened = SqliteStore::open(&db_path)?;
     let conn = reopened.connection();
-    assert_eq!(reopened.recorded_migration_head()?, Some(114));
+    assert_eq!(
+        reopened.recorded_migration_head()?,
+        Some(BUILD_MIGRATION_HEAD)
+    );
 
     // Composite PKs allow TSK-0001 and D-001 on two distinct cards without colliding.
     create_card(

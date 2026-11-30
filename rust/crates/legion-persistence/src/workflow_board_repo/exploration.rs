@@ -38,26 +38,37 @@ fn validate_explore_answers(
     Ok(())
 }
 
+/// Whether this action changes the decision inputs used by Spec and downstream approvals.
+pub fn changes_exploration_commitment(
+    action: &str,
+    answer: Option<&str>,
+    previous: Option<(&str, Option<&str>)>,
+) -> bool {
+    previous.is_none_or(|(status, accepted)| {
+        action == "edit"
+            && (!matches!(status, "resolved" | "accepted")
+                || accepted.map(str::trim) != answer.map(str::trim))
+    })
+}
+
 fn upsert_decision_row(
     conn: &Connection,
     card_id: &str,
     round_index: i64,
     entry: &ExploreAnswerInput<'_>,
     now: &str,
-) -> Result<(), WorkflowBoardRepoError> {
+    permit: Option<&super::decision_revision::Permit>,
+) -> Result<bool, WorkflowBoardRepoError> {
     let decision_id = entry.decision_id.trim();
     let action = entry.action.trim();
+    if action == "edit" {
+        super::decision_graph::require_prerequisites(conn, card_id, decision_id)?;
+    }
     let trimmed_answer = entry
         .answer
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let next_status = match action {
-        "edit" => "resolved",
-        "recommend" if trimmed_answer.is_some() => "resolved",
-        _ => "unresolved",
-    };
-
     let existing_status: Option<(String, Option<String>)> = conn
         .query_row(
             "SELECT status, answer FROM workflow_board_decisions
@@ -71,9 +82,30 @@ fn upsert_decision_row(
             source,
         })?;
 
+    let commitment_changed = changes_exploration_commitment(
+        action,
+        trimmed_answer.as_deref(),
+        existing_status
+            .as_ref()
+            .map(|(status, answer)| (status.as_str(), answer.as_deref())),
+    );
+    if commitment_changed {
+        let card = load_card_row(conn, card_id)?;
+        if super::decision_revision::requires_review(conn, &card.project_id, card_id, decision_id)?
+            && !permit.is_some_and(|p| p.matches(card_id, decision_id, trimmed_answer.as_deref()))
+        {
+            return Err(WorkflowBoardRepoError::PreconditionFailed(
+                super::decision_revision::REQUIRED.into(),
+            ));
+        }
+    }
+    if commitment_changed && load_card_row(conn, card_id)?.stage != "spec" {
+        super::cli_source_return::require_explicit_route(conn, card_id, "spec")?;
+    }
     let (final_status, final_answer) = match (action, existing_status) {
-        ("resume", Some((st, ans))) => (st, trimmed_answer.or(ans)),
-        _ => (next_status.to_owned(), trimmed_answer),
+        ("edit", _) if commitment_changed => ("resolved".to_owned(), trimmed_answer),
+        (_, Some((status, answer))) => (status, answer),
+        _ => ("unresolved".to_owned(), None),
     };
 
     conn.execute(
@@ -82,7 +114,7 @@ fn upsert_decision_row(
            last_action, status, answer, rationale, created_at, updated_at
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
          ON CONFLICT(card_id, decision_id) DO UPDATE SET
-           round_index = excluded.round_index,
+           round_index = CASE WHEN ?11 THEN workflow_board_decisions.round_index ELSE excluded.round_index END,
            prompt = CASE WHEN excluded.prompt != '' THEN excluded.prompt ELSE workflow_board_decisions.prompt END,
            recommendation = COALESCE(excluded.recommendation, workflow_board_decisions.recommendation),
            last_action = excluded.last_action,
@@ -101,13 +133,20 @@ fn upsert_decision_row(
             final_answer,
             entry.rationale,
             now,
+            permit.is_some(),
         ],
     )
     .map_err(|source| WorkflowBoardRepoError::Sqlite {
         operation: "upsert_decision_row",
         source,
     })?;
-    Ok(())
+    if action == "edit" {
+        super::decision_graph::bind_resolution(conn, card_id, decision_id)?;
+    }
+    if commitment_changed {
+        super::product_decision_dependencies::commitment_changed(conn, card_id, decision_id, now)?;
+    }
+    Ok(commitment_changed)
 }
 
 fn resolve_round_index(
@@ -133,6 +172,11 @@ fn resolve_round_index(
     }
 }
 
+enum RoundUpdate {
+    Preserve,
+    Record,
+}
+
 struct PersistExplorationCtx<'a> {
     existing: &'a super::CardRow,
     input: &'a ExploreStepInput<'a>,
@@ -140,9 +184,10 @@ struct PersistExplorationCtx<'a> {
     round_index: i64,
     is_pause: bool,
     is_resume: bool,
-    staled_spec: bool,
+    commitment_changed: bool,
     revision_id: &'a str,
     now: &'a str,
+    round_update: RoundUpdate,
 }
 
 fn persist_exploration_round_and_card(
@@ -158,6 +203,9 @@ fn persist_exploration_round_and_card(
             operation: "serialize_exploration_decision_ids",
             source,
         })?;
+    if matches!(ctx.round_update, RoundUpdate::Preserve) {
+        return bump_card_after_exploration(conn, ctx, &decision_ids_json);
+    }
 
     let advancing_new_round = ctx
         .latest_round
@@ -216,7 +264,7 @@ fn bump_card_after_exploration(
     let existing = ctx.existing;
     let card_id = existing.card_id.as_str();
     let next_revision = existing.revision + 1;
-    let regressing = existing.stage != "spec" && (ctx.staled_spec || !ctx.input.answers.is_empty());
+    let regressing = existing.stage != "spec" && ctx.commitment_changed;
     let clear_pause_and_blocker = regressing || (ctx.is_resume && existing.status == "paused");
     let next_stage = if regressing { "spec" } else { &existing.stage };
     let (next_card_status, next_action) = if ctx.is_pause {
@@ -299,6 +347,24 @@ pub fn explore_step(
     input: &ExploreStepInput<'_>,
     now_iso: &str,
 ) -> Result<CardPlanningDetail, WorkflowBoardRepoError> {
+    explore_step_inner(conn, input, now_iso, None)
+}
+
+pub(super) fn explore_step_reviewed(
+    conn: &Connection,
+    input: &ExploreStepInput<'_>,
+    now_iso: &str,
+    permit: &super::decision_revision::Permit,
+) -> Result<CardPlanningDetail, WorkflowBoardRepoError> {
+    explore_step_inner(conn, input, now_iso, Some(permit))
+}
+
+fn explore_step_inner(
+    conn: &Connection,
+    input: &ExploreStepInput<'_>,
+    now_iso: &str,
+    permit: Option<&super::decision_revision::Permit>,
+) -> Result<CardPlanningDetail, WorkflowBoardRepoError> {
     let card_id = require_non_empty(input.card_id, "card_id")?;
     let revision_id = require_non_empty(input.revision_id, "revision_id")?;
     let now = require_non_empty(now_iso, "now_iso")?;
@@ -326,18 +392,15 @@ pub fn explore_step(
             actual_revision: existing.revision,
         });
     }
-    let regressing_edit = existing.stage != "spec"
+    let has_decision_action = existing.stage != "spec"
         && input
             .answers
             .iter()
             .any(|a| !matches!(a.action.trim(), "pause" | "resume"));
     if (existing.stage != "spec" || matches!(existing.status.as_str(), "completed" | "shipped"))
-        && !regressing_edit
+        && !has_decision_action
     {
-        return Err(WorkflowBoardRepoError::InvalidStateTransition(format!(
-            "cannot run non-regressing exploreStep in stage `{}` with status `{}`",
-            existing.stage, existing.status
-        )));
+        return Err(exploration_stage_error(&existing));
     }
 
     let latest_round: Option<(i64, String, bool)> = conn
@@ -360,17 +423,25 @@ pub fn explore_step(
     let is_pause =
         top_action == Some("pause") || input.answers.iter().any(|a| a.action.trim() == "pause");
     let is_resume = top_action == Some("resume") && !is_pause;
-    let round_index = resolve_round_index(latest_round.as_ref(), input)?;
+    let round_index = if permit.is_some() {
+        latest_round.as_ref().map_or(1, |r| r.0)
+    } else {
+        resolve_round_index(latest_round.as_ref(), input)?
+    };
 
+    let mut commitment_changed = false;
     for entry in input.answers {
-        upsert_decision_row(conn, card_id, round_index, entry, now)?;
+        commitment_changed |= upsert_decision_row(conn, card_id, round_index, entry, now, permit)?;
+    }
+    if existing.stage != "spec" && !commitment_changed && (is_pause || is_resume) {
+        return Err(exploration_stage_error(&existing));
     }
 
-    let staled_spec = maybe_stale_on_explore(
+    maybe_stale_on_explore(
         conn,
         card_id,
-        !input.answers.is_empty(),
-        latest_round.is_none(),
+        commitment_changed,
+        latest_round.is_none() && input.answers.is_empty() && !is_pause && !is_resume,
         now,
     )?;
 
@@ -383,13 +454,25 @@ pub fn explore_step(
             round_index,
             is_pause,
             is_resume,
-            staled_spec,
+            commitment_changed,
             revision_id,
             now,
+            round_update: if permit.is_some() {
+                RoundUpdate::Preserve
+            } else {
+                RoundUpdate::Record
+            },
         },
     )?;
 
     let detail = load_card_planning_detail_inner(conn, card_id)?;
     tx.commit()?;
     Ok(detail)
+}
+
+fn exploration_stage_error(card: &super::CardRow) -> WorkflowBoardRepoError {
+    WorkflowBoardRepoError::InvalidStateTransition(format!(
+        "cannot change exploration flow in stage `{}` with status `{}`",
+        card.stage, card.status
+    ))
 }

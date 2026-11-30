@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 //! Spec approval (`approveSpec`) and stage return (`returnForRevision`) mutations.
 
+use crate::workflow_board_cli_component_assurance::require_current_asset;
+use crate::workflow_board_cli_source_guard::require_spec_ready;
+use std::path::Path;
 use std::sync::Arc;
 
 use legion_contracts::workflow_board::{
@@ -38,6 +41,8 @@ pub(crate) async fn approve_spec_impl(
     orchestrator: &Arc<Orchestrator>,
     input: &WorkflowBoardApproveSpecInput,
     approved_by: &str,
+    session: Option<&str>,
+    component_asset_catalog: Option<&Path>,
     notify_project: impl Fn(&str),
 ) -> Result<WorkflowBoardApproveSpecResult, WorkflowBoardRequestError> {
     let card_id = validate_safe_card_id(input.card_id.as_str())?;
@@ -46,6 +51,7 @@ pub(crate) async fn approve_spec_impl(
     let expected_rev_i64 = parse_expected_rev(input.expected_revision)?;
 
     let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
+    crate::workflow_board_approvals::require_approval_session(&conn, approved_by, session)?;
     let invalidated = reconcile_card_external_edits(&conn, card_id, &now_iso)?;
     let planning = get_card_planning_detail(&conn, card_id).map_err(map_repo_err)?;
     let current = &planning.card_detail;
@@ -89,12 +95,17 @@ pub(crate) async fn approve_spec_impl(
         .map_err(map_repo_err)?;
 
     let ws_root = resolve_card_workspace_root(&conn, &current.card)?;
+    require_spec_ready(&conn, &ws_root, &current.card)?;
+    ensure_brownfield_sources(&conn, &ws_root, current, &now_iso, &notify_project)?;
     let card_dir = ensure_confined_card_dir(&ws_root, card_id)?;
     let writes = prepare_approve_card_json(current, &now_iso)?;
 
     let rev_id = format!("rev-{}", Uuid::new_v4().simple());
     let app_id = format!("apr-{}", Uuid::new_v4().simple());
     let updated = execute_journaled_writes(&conn, card_id, &card_dir, &writes, &now_iso, |tx| {
+        crate::workflow_board_approvals::require_approval_session(tx, approved_by, session)?;
+        require_current_asset(tx, component_asset_catalog, card_id)?;
+        require_spec_ready(tx, &ws_root, &current.card)?;
         approve_spec(
             tx,
             &ApproveSpecInput {
@@ -109,6 +120,7 @@ pub(crate) async fn approve_spec_impl(
             &now_iso,
         )
         .map_err(map_repo_err)?;
+        crate::workflow_board_approvals::record_approval_session(tx, &app_id, session)?;
         get_card_planning_detail(tx, card_id).map_err(map_repo_err)
     })?;
     let updated = clear_deliverable_stale_if_clean_and_reload(&conn, card_id, updated, &now_iso)?;
@@ -150,6 +162,7 @@ pub(crate) async fn return_for_revision_impl(
     let target_str = enum_as_str(&input.target_stage).unwrap_or_else(|| "spec".to_owned());
 
     let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
+    require_source_return_route(&conn, card_id, &target_str)?;
     let invalidated = reconcile_card_external_edits(&conn, card_id, &now_iso)?;
     let planning = get_card_planning_detail(&conn, card_id).map_err(map_repo_err)?;
     let current = &planning.card_detail;
@@ -239,4 +252,41 @@ fn prepare_approve_card_json(
         expected_digest: sha256_prefixed(card_json.as_bytes()),
         revision: Some(next_card.revision),
     }])
+}
+
+fn ensure_brownfield_sources(
+    conn: &rusqlite::Connection,
+    root: &std::path::Path,
+    current: &CardDetail,
+    now: &str,
+    notify_project: &impl Fn(&str),
+) -> Result<(), WorkflowBoardRequestError> {
+    if let Err(error) = crate::workflow_board_brownfield::validate_current(
+        root,
+        parse_stored_spec_fields(&current.card.spec_json)
+            .brownfield_context
+            .as_ref(),
+    ) {
+        legion_persistence::workflow_board_repo::invalidate_spec_approval(
+            conn,
+            &current.card.card_id,
+            "brownfield_source_changed",
+            now,
+        )
+        .map_err(map_repo_err)?;
+        notify_project(&current.card.project_id);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn require_source_return_route(
+    conn: &rusqlite::Connection,
+    card: &str,
+    target: &str,
+) -> Result<(), WorkflowBoardRequestError> {
+    legion_persistence::workflow_board_repo::cli_source_return::require_explicit_route(
+        conn, card, target,
+    )
+    .map_err(map_repo_err)
 }

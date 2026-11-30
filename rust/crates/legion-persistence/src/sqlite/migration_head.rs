@@ -80,11 +80,11 @@ pub fn read_recorded_migrations(database_path: impl AsRef<Path>) -> Option<Vec<R
 /// let store = SqliteStore::open(&db_path)?;
 /// store.connection().execute(
 ///     "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (?1, ?2)",
-///     rusqlite::params![150, "FutureMigration"],
+///     rusqlite::params![BUILD_MIGRATION_HEAD + 1, "FutureMigration"],
 /// )?;
 /// drop(store);
 ///
-/// assert_eq!(read_migration_head(&db_path), Some(150));
+/// assert_eq!(read_migration_head(&db_path), Some(BUILD_MIGRATION_HEAD + 1));
 /// # Ok(())
 /// # }
 /// ```

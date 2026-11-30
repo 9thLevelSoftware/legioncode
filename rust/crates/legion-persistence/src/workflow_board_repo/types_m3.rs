@@ -32,6 +32,8 @@ pub struct ContractViolationRow {
 /// Row representation from `workflow_board_check_receipts`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckReceiptRow {
+    pub immutable_input:
+        Option<legion_contracts::workflow_board::WorkflowBoardImmutableCheckInputReceipt>,
     pub id: String,
     pub card_id: String,
     pub check_id: String,
@@ -307,6 +309,7 @@ pub struct ResumeCardInput<'a> {
 /// Input parameters for [`super::retry_step`].
 #[derive(Debug, Clone)]
 pub struct RetryStepInput<'a> {
+    pub change_disposition: Option<&'a str>,
     pub card_id: &'a str,
     pub revision_id: &'a str,
     pub expected_revision: i64,
@@ -318,6 +321,7 @@ pub struct RetryStepInput<'a> {
 /// Input parameters for [`super::propose_amendment`].
 #[derive(Debug, Clone)]
 pub struct ProposeAmendmentInput<'a> {
+    pub change_disposition: Option<&'a str>,
     pub card_id: &'a str,
     pub revision_id: &'a str,
     pub amendment_id: &'a str,
@@ -360,6 +364,9 @@ pub struct ReconcileInterruptedActionInput<'a> {
 /// Input parameters for [`super::record_manual_acceptance`].
 #[derive(Debug, Clone)]
 pub struct RecordManualAcceptanceInput<'a> {
+    pub expected_procedure_digest: Option<&'a str>,
+    pub boundary: Option<&'a str>,
+    pub applicability_observation: Option<&'a str>,
     pub card_id: &'a str,
     pub revision_id: &'a str,
     pub expected_revision: i64,

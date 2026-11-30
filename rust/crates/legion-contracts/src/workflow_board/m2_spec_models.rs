@@ -15,6 +15,8 @@ pub enum WorkflowBoardIntakeGoal {
     Greenfield,
     /// Brownfield feature or behavioral change.
     Change,
+    /// Bounded change to existing behavior with a focused verification procedure.
+    Maintenance,
     /// Codebase audit or investigation.
     Audit,
 }
@@ -29,6 +31,21 @@ pub struct WorkflowBoardSourceInputDigest {
     /// SHA-256 content digest.
     #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
     pub digest: String,
+}
+
+/// Directly observed source bytes and declared entry points in a brownfield inventory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardObservedSource {
+    /// Workspace-relative path that was inspected.
+    #[serde(deserialize_with = "deserialize_artifact_key")]
+    pub path: String,
+    /// SHA-256 digest of the inspected bytes.
+    #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
+    pub digest: String,
+    /// Recognized build, development and validation entry points advertised by the source.
+    #[serde(deserialize_with = "deserialize_trimmed_non_empty_vec")]
+    pub entry_points: Vec<String>,
 }
 
 /// Summary of intake decision analysis derived from brief or codebase inputs.
@@ -47,6 +64,12 @@ pub struct WorkflowBoardSpecIntakeAnalysis {
     /// Optional primary source digest.
     #[serde(deserialize_with = "deserialize_opt_trimmed_non_empty")]
     pub source_digest: Option<String>,
+    /// Source evidence captured by the bounded workspace inventory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observed_sources: Vec<WorkflowBoardObservedSource>,
+    /// Limits of the inventory and areas left for investigation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unexamined_scope: Vec<String>,
 }
 
 /// Structured diff emitted when `workflowBoard.updateSpec` changes spec content.
@@ -110,6 +133,8 @@ pub enum WorkflowBoardExplorationDecisionStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardExplorationDecision {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub followup: Option<super::WorkflowDecisionFollowupRecord>,
     /// Decision identifier (e.g. `DEC-1`).
     #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
     pub id: String,
@@ -130,6 +155,9 @@ pub struct WorkflowBoardExplorationDecision {
     pub recommendation: Option<String>,
     /// Last update ISO-8601 timestamp.
     pub updated_at: String,
+    /// Card-local decision prerequisites, when supplied by this server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depends_on: Option<Vec<String>>,
 }
 
 /// Resumable guided exploration state for a card.

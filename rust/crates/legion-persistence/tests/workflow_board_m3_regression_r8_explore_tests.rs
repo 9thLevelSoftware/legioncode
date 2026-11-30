@@ -311,6 +311,9 @@ fn r8_13_7_explore_step_pause_only_answers_cannot_unship_or_bypass_non_spec_guar
     let accepted = record_manual_acceptance(
         conn,
         &RecordManualAcceptanceInput {
+            expected_procedure_digest: None,
+            boundary: None,
+            applicability_observation: None,
             card_id: "card-137-ship",
             revision_id: "r-137-ac",
             expected_revision: ship_rev,

@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 //! Regression tests for multi-project `.legion-cli` `specId` collision handling.
 
+#[path = "workflow_board_m4_support/mod.rs"]
+mod cli_fixture_support;
+
 #[path = "workflow_board_m2_support/mod.rs"]
 mod support;
 
@@ -58,6 +61,15 @@ fn init_ready_project_repo(root: &Path, name: &str) -> Result<PathBuf, Box<dyn s
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.legion-cli");
     let dst = repo_dir.join(".legion-cli");
     copy_dir_recursive(&src, &dst)?;
+    cli_fixture_support::prepare_native_supported_cli_task_fixture(&dst)?;
+    // The hardened-sandbox execution block is covered in workflow_board_m4_cli_import_tests.
+    let config = dst.join("config.yaml");
+    let raw = fs::read_to_string(&config)?;
+    assert!(raw.contains("requireHardened: true"));
+    fs::write(
+        &config,
+        raw.replacen("requireHardened: true", "requireHardened: false", 1),
+    )?;
     let tsk2_path = dst.join("tasks/TSK-0002.md");
     let tsk2_raw = fs::read_to_string(&tsk2_path)?;
     fs::write(
@@ -93,6 +105,8 @@ fn apply_ready_import(
     Ok(board.apply_cli_import(&WorkflowBoardApplyCliImportInput {
         project_id,
         cli_dir: None,
+        spec_id: None,
+        expected_source_digest: None,
         acknowledge_unsupported_policies: None,
         acknowledged_policies: None,
         model_selection: Some(replay_model()),

@@ -1,3 +1,5 @@
+import { WorkflowBoardDecisionFollowup } from "./WorkflowBoardDecisionFollowup";
+import { WorkflowBoardDecisionRevisionPanel } from "./WorkflowBoardDecisionRevisionPanel";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import {
@@ -24,9 +26,18 @@ interface DecisionDraft {
   readonly answer: string;
 }
 
+const DECISIONS_PER_ROUND = 3;
+
 export function WorkflowBoardExplorationWizard(props: {
   readonly environmentId: EnvironmentId;
-  readonly card: WorkflowCardDetail;
+  readonly card: Pick<
+    WorkflowCardDetail,
+    "cardId" | "projectId" | "revision" | "stage" | "status" | "exploration"
+  >;
+  readonly selectedDecisionId?: string;
+  readonly followupAuthoringAvailable?: boolean;
+  readonly decisionInvestigationProbeAvailable?: boolean;
+  readonly decisionRevisionAvailable?: boolean;
   readonly onActionError: (message: string | null) => void;
   readonly onActionNotice: (message: string | null) => void;
 }) {
@@ -42,10 +53,19 @@ export function WorkflowBoardExplorationWizard(props: {
 
   const [drafts, setDrafts] = useState<Record<string, DecisionDraft>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [decisionPage, setDecisionPage] = useState<{ anchor: string | undefined; page: number }>();
+  const focusDecision = (element: HTMLElement | null) => element?.focus();
 
   const exploration = card.exploration ?? null;
   const decisions = exploration?.decisions ?? [];
-  const unresolved = decisions.filter((d) => d.status === "unresolved").slice(0, 3);
+  const pending = decisions.filter((d) => d.status === "unresolved");
+  const lastPage = Math.max(0, Math.ceil(pending.length / DECISIONS_PER_ROUND) - 1);
+  const selectedIndex = pending.findIndex((decision) => decision.id === props.selectedDecisionId);
+  const selectedPage = Math.max(0, Math.floor(selectedIndex / DECISIONS_PER_ROUND));
+  const manualPage =
+    decisionPage?.anchor === props.selectedDecisionId ? decisionPage?.page : undefined;
+  const page = Math.min(manualPage ?? selectedPage, lastPage);
+  const unresolved = pending.slice(page * DECISIONS_PER_ROUND, (page + 1) * DECISIONS_PER_ROUND);
   const resolved = decisions.filter((d) => d.status === "resolved");
   const isPaused = exploration?.paused ?? false;
   const pendingRoundPrompt = exploration?.pendingRoundPrompt ?? false;
@@ -107,7 +127,12 @@ export function WorkflowBoardExplorationWizard(props: {
       return;
     }
 
-    setDrafts({});
+    if (payload.answers !== undefined) {
+      const submittedDecisions = new Set(payload.answers.map((answer) => answer.decisionId));
+      setDrafts((previous) =>
+        Object.fromEntries(Object.entries(previous).filter(([id]) => !submittedDecisions.has(id))),
+      );
+    }
     if (result.value.paused) {
       props.onActionNotice(
         gt("Exploration paused. Saved answers are preserved without approving the spec."),
@@ -233,10 +258,14 @@ export function WorkflowBoardExplorationWizard(props: {
         <div className="flex flex-col gap-3">
           {unresolved.map((decision) => {
             const draft = getDraft(decision);
+            const recommendation = decision.recommendation?.trim();
+            const selected = decision.id === props.selectedDecisionId;
             return (
               <div
                 key={decision.id}
-                className="flex flex-col gap-2 rounded-md border bg-muted/20 p-3"
+                ref={selected ? focusDecision : undefined}
+                tabIndex={selected ? -1 : undefined}
+                className="flex flex-col gap-2 rounded-md border bg-muted/20 p-3 focus:outline-2 focus:outline-ring"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-xs font-semibold text-foreground">
@@ -264,12 +293,31 @@ export function WorkflowBoardExplorationWizard(props: {
                     {decision.explanation}
                   </p>
                 ) : null}
-                {decision.recommendation ? (
-                  <p className="rounded bg-background p-2 text-xs text-muted-foreground">
-                    <T>
-                      Recommendation: <Var>{decision.recommendation}</Var>
-                    </T>
-                  </p>
+                {recommendation ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-background p-2">
+                    <p className="text-xs text-muted-foreground">
+                      <T>
+                        Recommendation: <Var>{recommendation}</Var>
+                      </T>
+                    </p>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={!canExplore || submitting || isPaused}
+                      onClick={() =>
+                        void runExploreStep({
+                          action: "step",
+                          ...(pendingRoundPrompt ? { continueRound: true } : {}),
+                          answers: [
+                            { decisionId: decision.id, action: "edit", answer: recommendation },
+                          ],
+                        })
+                      }
+                    >
+                      <T>Accept recommendation</T>
+                    </Button>
+                  </div>
                 ) : null}
                 {draft.action === "edit" ? (
                   <Input
@@ -281,9 +329,46 @@ export function WorkflowBoardExplorationWizard(props: {
                     onValueChange={(value) => setDecisionDraft(decision, { answer: value })}
                   />
                 ) : null}
+                {props.followupAuthoringAvailable || decision.followup ? (
+                  <WorkflowBoardDecisionFollowup
+                    key={`${decision.id}:${decision.followup?.recordedAt ?? ""}`}
+                    environmentId={props.environmentId}
+                    card={card}
+                    decision={decision}
+                    authoringAvailable={props.followupAuthoringAvailable === true}
+                    investigationProbeAvailable={props.decisionInvestigationProbeAvailable === true}
+                  />
+                ) : null}
               </div>
             );
           })}
+
+          {lastPage > 0 ? (
+            <div className="flex flex-wrap justify-between gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={page === 0 || submitting}
+                onClick={() =>
+                  setDecisionPage({ anchor: props.selectedDecisionId, page: page - 1 })
+                }
+              >
+                <T>Previous decisions</T>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={page === lastPage || submitting}
+                onClick={() =>
+                  setDecisionPage({ anchor: props.selectedDecisionId, page: page + 1 })
+                }
+              >
+                <T>Next decisions</T>
+              </Button>
+            </div>
+          ) : null}
 
           <div className="flex flex-wrap items-center justify-end gap-2">
             {pendingRoundPrompt ? (
@@ -332,14 +417,40 @@ export function WorkflowBoardExplorationWizard(props: {
             </T>
           </span>
           <ul className="space-y-1 text-xs">
-            {resolved.map((decision) => (
-              <li key={decision.id} className="rounded bg-muted/20 px-2.5 py-1.5">
-                <span className="font-mono font-medium text-foreground">{decision.id}</span>
-                {decision.answer ? (
-                  <span className="text-muted-foreground"> : {decision.answer}</span>
-                ) : null}
-              </li>
-            ))}
+            {resolved.map((decision) => {
+              const selected = decision.id === props.selectedDecisionId;
+              return (
+                <li
+                  key={decision.id}
+                  ref={selected ? focusDecision : undefined}
+                  tabIndex={selected ? -1 : undefined}
+                  className="rounded bg-muted/20 px-2.5 py-1.5 focus:outline-2 focus:outline-ring"
+                >
+                  <p className="font-medium text-foreground">{decision.prompt}</p>
+                  {decision.answer ? (
+                    <p className="text-muted-foreground">{decision.answer}</p>
+                  ) : null}
+                  {decision.followup || props.decisionInvestigationProbeAvailable ? (
+                    <WorkflowBoardDecisionFollowup
+                      environmentId={props.environmentId}
+                      card={card}
+                      decision={decision}
+                      authoringAvailable={false}
+                      investigationProbeAvailable={
+                        props.decisionInvestigationProbeAvailable === true
+                      }
+                    />
+                  ) : null}
+                  {props.decisionRevisionAvailable ? (
+                    <WorkflowBoardDecisionRevisionPanel
+                      environmentId={props.environmentId}
+                      card={card}
+                      decision={decision}
+                    />
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}

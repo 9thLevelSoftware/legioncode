@@ -14,6 +14,26 @@ use serde_json::Value;
 
 use crate::thread_launcher::ThreadLaunchError;
 
+pub(crate) fn stored_change_disposition(
+    raw: &str,
+) -> Result<
+    Option<legion_contracts::workflow_board::WorkflowBoardChangeDisposition>,
+    WorkflowBoardRequestError,
+> {
+    let Ok(payload) = serde_json::from_str::<Value>(raw) else {
+        return Ok(None);
+    };
+    let Some(value) = payload
+        .get("changeDisposition")
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(None);
+    };
+    serde_json::from_value(value.clone())
+        .map(Some)
+        .map_err(|error| internal(format!("Invalid persisted change disposition: {error}")))
+}
+
 pub(crate) fn parse_workspace_strategy(
     raw: &str,
 ) -> Result<WorkspaceStrategy, WorkflowBoardRequestError> {
@@ -121,6 +141,9 @@ pub(crate) fn map_repo_err(err: WorkflowBoardRepoError) -> WorkflowBoardRequestE
             wb_err(C::RevisionConflict, err.to_string()).with_current_revision(rev)
         }
         WorkflowBoardRepoError::PreconditionFailed(msg) => {
+            if msg == legion_persistence::workflow_board_repo::decision_revision::REQUIRED {
+                return wb_err(C::DecisionRevisionRequired, msg);
+            }
             let lower = msg.to_ascii_lowercase();
             let code = if lower.contains("exploration")
                 || lower.contains("decision")

@@ -11,6 +11,7 @@ use super::invalidation::{
 };
 use super::plan_readiness::{extract_spec_ac_ids, validate_plan_approval_readiness};
 use super::planning_queries::load_card_planning_detail_inner;
+use super::product_governance::approval_metadata_with_product_governance;
 use super::types_m2::{ApprovePlanInput, CardPlanningDetail};
 use super::{WorkflowBoardRepoError, WriteTx, require_non_empty};
 
@@ -100,6 +101,7 @@ fn persist_plan_approval_and_advance(
         .iter()
         .map(|t| {
             compute_task_contract_digest(&TaskDigestFields {
+                parent_id: t.parent_id.as_deref(),
                 task_id: &t.task_id,
                 title: &t.title,
                 blocked_by_json: &t.blocked_by_json,
@@ -120,16 +122,21 @@ fn persist_plan_approval_and_advance(
         .map(|c| format!("{}\0{}", c.check_id, c.argv_json))
         .collect();
     let checks_digest = compute_aggregate_tasks_digest(check_digests.iter().map(String::as_str));
-    let metadata_json = serde_json::to_string(&json!({
-        "taskIds": task_ids,
-        "checkIds": check_ids,
-        "acceptanceIds": ctx.spec_ac_ids,
-        "checksDigest": checks_digest,
-    }))
-    .map_err(|source| WorkflowBoardRepoError::Json {
-        operation: "serialize_plan_approval_metadata",
-        source,
-    })?;
+    let metadata = approval_metadata_with_product_governance(
+        conn,
+        &existing.card_id,
+        json!({
+            "taskIds": task_ids,
+            "checkIds": check_ids,
+            "acceptanceIds": ctx.spec_ac_ids,
+            "checksDigest": checks_digest,
+        }),
+    )?;
+    let metadata_json =
+        serde_json::to_string(&metadata).map_err(|source| WorkflowBoardRepoError::Json {
+            operation: "serialize_plan_approval_metadata",
+            source,
+        })?;
 
     let next_revision = existing.revision + 1;
     conn.execute(
@@ -166,6 +173,8 @@ fn persist_plan_approval_and_advance(
         operation: "insert_plan_approval",
         source,
     })?;
+
+    super::cli_adoption_plan_mapping::bind_approval(conn, &existing.card_id, ctx.approval_id)?;
 
     advance_card_after_plan_approval(conn, ctx, next_revision, &tasks_digest, &metadata_json)
 }
@@ -261,6 +270,7 @@ pub fn approve_plan(
     now_iso: &str,
 ) -> Result<CardPlanningDetail, WorkflowBoardRepoError> {
     let card_id = require_non_empty(input.card_id, "card_id")?;
+    super::cli_adoption_plan_mapping::require_current(conn, card_id)?;
     let revision_id = require_non_empty(input.revision_id, "revision_id")?;
     let approval_id = require_non_empty(input.approval_id, "approval_id")?;
     let approved_by = require_non_empty(input.approved_by, "approved_by")?;
@@ -297,6 +307,7 @@ pub fn approve_plan(
     let current = load_card_planning_detail_inner(conn, card_id)?;
     let spec_ac_ids = extract_spec_ac_ids(&existing.spec_json);
     validate_plan_approval_readiness(&current, &spec_ac_ids)?;
+    super::acceptance_procedures::validate_plan_applicability(&existing.spec_json, &current)?;
 
     persist_plan_approval_and_advance(
         conn,

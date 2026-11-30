@@ -142,6 +142,9 @@ fn verify_explore_regression_from_shipped_and_interrupted(
     let acc = record_manual_acceptance(
         conn,
         &RecordManualAcceptanceInput {
+            expected_procedure_digest: None,
+            boundary: None,
+            applicability_observation: None,
             card_id: "card-exp-ship",
             revision_id: "r-es-ac",
             expected_revision: rev_r.planning.card_detail.card.revision,

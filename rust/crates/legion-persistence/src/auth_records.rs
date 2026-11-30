@@ -13,8 +13,8 @@ use thiserror::Error;
 pub(crate) use format::format_client_metadata;
 pub use format::{format_pairing_credential_list, format_session_list};
 pub use queries::{
-    insert_peer_link, list_active_pairing_links, list_active_sessions, list_peer_links,
-    unlink_peer_link,
+    active_human_session_grants, insert_peer_link, list_active_pairing_links, list_active_sessions,
+    list_peer_links, unlink_peer_link,
 };
 
 /// Errors produced when querying, mutating, or formatting auth and peer-link records.

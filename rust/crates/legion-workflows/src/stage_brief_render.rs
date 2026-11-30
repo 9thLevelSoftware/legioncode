@@ -155,8 +155,33 @@ pub(crate) fn render_spec_brief_markdown(input: &SpecBriefInput) -> String {
         }
     }
 
+    append_spec_output_contract(&mut md, &input.expected_output_contract);
+    md
+}
+
+fn append_spec_output_contract(md: &mut String, custom: &str) {
     let _ = writeln!(md, "## Expected Spec Output Contract");
-    if input.expected_output_contract.trim().is_empty() {
+    let _ = writeln!(
+        md,
+        "- For an unapproved change, maintenance, audit or codebase draft, investigate repository facts before asking business preferences. A normal bound Spec proposal can append `brownfieldContext` with the exact current `expectedRevision` from read_brief. Include observations with sourcePaths and limitations, preservation linked to observationIds, intendedChanges, and uncertainties with investigation, owner and revisitWhen. Existing IDs can only repeat identical records. Preserve prior source identities and ask the user to revisit stale observations or accepted intent. These statements record authored source inspection and require human review.\n"
+    );
+    let _ = writeln!(
+        md,
+        "- Use exact workspace-relative paths such as `src/session.ts` in `sourcePaths`. Cite only files you inspected."
+    );
+    let _ = writeln!(
+        md,
+        "- Save an observable requirement as an item in `acceptanceCriteria` on a `spec` proposal. Use its stable `id` (such as `AC-01`) and its observable `text`."
+    );
+    let _ = writeln!(
+        md,
+        "- To raise a challenge concern, send a separate `challenge` proposal with `action` set to `start` and new concerns marked `unresolved`. Use the current revision after each accepted proposal."
+    );
+    let _ = writeln!(
+        md,
+        "- For challenge `synthesize`, copy the concerns from `card.challengeReceipt.concerns`. Keep each `id`, `summary`, and `disposition` verbatim, along with the recorded `answer` or `reason` and any other recorded concern fields."
+    );
+    if custom.trim().is_empty() {
         let _ = writeln!(
             md,
             "- Use `legion_workflow_board_read_brief` and `legion_workflow_board_propose` (`stage: \"spec\"`)."
@@ -166,9 +191,8 @@ pub(crate) fn render_spec_brief_markdown(input: &SpecBriefInput) -> String {
             "- Never self-approve the spec or run `git commit` on `.legion/workflows/`."
         );
     } else {
-        let _ = writeln!(md, "{}", input.expected_output_contract.trim());
+        let _ = writeln!(md, "{}", custom.trim());
     }
-    md
 }
 
 pub(crate) fn append_plan_m2_context(md: &mut String, input: &PlanBriefInput) {

@@ -5,9 +5,9 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use super::m2_task_models::WorkflowBoardTaskStatus;
 use super::m2_validators::is_valid_argv_command;
 use super::validators::{
-    deserialize_artifact_key, deserialize_artifact_key_vec, deserialize_opt_positive_revision,
-    deserialize_opt_trimmed_non_empty, deserialize_trimmed_non_empty,
-    deserialize_trimmed_non_empty_vec,
+    deserialize_artifact_key, deserialize_artifact_key_vec, deserialize_opt_artifact_key,
+    deserialize_opt_positive_revision, deserialize_opt_trimmed_non_empty,
+    deserialize_trimmed_non_empty, deserialize_trimmed_non_empty_vec,
 };
 
 fn deserialize_argv_command_vec<'de, D>(deserializer: D) -> Result<Vec<Vec<String>>, D::Error>
@@ -102,7 +102,7 @@ pub struct WorkflowBoardCliImportUnsupportedPolicy {
     pub configured_value: Option<String>,
     /// Acknowledgement status.
     pub status: WorkflowBoardCliImportPolicyStatus,
-    /// Whether this policy blocks Execute until acknowledged.
+    /// Blocking policy; acknowledgement cannot supply a required unavailable enforcement control.
     pub blocks_execution: bool,
     /// Relative path where the policy was declared.
     #[serde(deserialize_with = "deserialize_artifact_key")]
@@ -137,6 +137,8 @@ pub enum WorkflowBoardCliImportHistoricalStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardCliImportHistoricalReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_evidence: Option<super::WorkflowBoardCliHistoricalExecutionEvidence>,
     /// Deterministic receipt identifier.
     #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
     pub id: String,
@@ -203,6 +205,252 @@ pub struct WorkflowBoardCliImportTaskPreview {
     pub missing_log_notes: Vec<WorkflowBoardCliImportMissingLogNote>,
 }
 
+/// How the CLI chooses one prepared acceptance method for a criterion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowBoardCliImportMethodSelection {
+    /// The one prepared method may be inferred when no ID is supplied.
+    SoleMethod,
+    /// The caller must supply an exact prepared method ID.
+    ExplicitMethod,
+}
+
+/// Source method categories from policy-2 workflow preparation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowBoardCliImportPreparationMethodKind {
+    /// Verification command from a responsible task.
+    TaskCheck,
+    /// Planned integration check.
+    IntegrationCheck,
+    /// Adopted assurance validator.
+    Assurance,
+    /// Manual evidence procedure.
+    Manual,
+    /// External evidence procedure.
+    External,
+}
+
+/// One prepared acceptance method. Command text is historical preview data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBoardCliImportPreparationMethod {
+    /// Exact source method ID.
+    pub id: String,
+    /// Source method category.
+    pub kind: WorkflowBoardCliImportPreparationMethodKind,
+    /// Observation requested by the source preparation.
+    pub expected_observation: String,
+    /// Responsible task for a task check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    /// Historical source command text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Source assurance validator ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub validator_id: Option<String>,
+    /// Source manual or external evidence procedure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub procedure: Option<String>,
+}
+
+/// Prepared acceptance methods for an exact source criterion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliImportPreparationMapping {
+    /// Source criterion ID.
+    pub criterion_id: String,
+    /// Source responsible task IDs.
+    pub task_ids: Vec<String>,
+    /// Source non-applicability condition.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_applicable_when: Option<String>,
+    /// Exact methods in source order.
+    pub methods: Vec<WorkflowBoardCliImportPreparationMethod>,
+    /// Selection semantics from the source policy.
+    pub method_selection: WorkflowBoardCliImportMethodSelection,
+}
+
+/// One source applicability assessment, retained without deriving native readiness.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliImportPreparationStage {
+    /// Exact source preparation area.
+    pub stage: String,
+    /// Required or not-applicable disposition from the source.
+    pub decision: String,
+    /// Original applicability rationale.
+    pub rationale: String,
+    /// Original evidence references, including labeled assumptions.
+    pub evidence_refs: Vec<String>,
+}
+
+/// Source assessment preserved without promoting its readiness claims.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliImportPreparationAssessment {
+    /// Exact source assessment format.
+    pub schema_version: String,
+    /// Source policy version.
+    pub policy_version: u32,
+    /// Assessed specification identity.
+    pub spec_id: String,
+    /// Original CLI input fingerprint, independent of the native source digest.
+    pub input_fingerprint: String,
+    /// Source stage decisions, retaining their original order and duplicates.
+    pub stage_decisions: Vec<WorkflowBoardCliImportPreparationStage>,
+    /// Outstanding source decisions.
+    pub unresolved_decisions: Vec<String>,
+    /// Original predecessor specification identity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub predecessor_spec_id: Option<String>,
+}
+
+/// An original file reference and its declared identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowBoardCliImportPreparationInput {
+    /// Original workspace-relative path, displayed without reading it.
+    pub path: String,
+    /// Original source digest.
+    pub digest: String,
+}
+
+/// Preparation artifact metadata retained for inspection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowBoardCliImportPreparationArtifact {
+    /// Source preparation area.
+    pub stage: String,
+    /// Original artifact path, displayed without reading it.
+    pub path: String,
+    /// Declared artifact digest.
+    pub digest: String,
+    /// Original artifact dependencies.
+    pub inputs: Vec<WorkflowBoardCliImportPreparationInput>,
+    /// Exact source design fields.
+    pub fields: std::collections::BTreeMap<String, String>,
+}
+
+/// Read-only preparation structure with the full source document for unmapped semantics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliImportPreparationReview {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_preparation_proposal: Option<super::WorkflowBoardCliNativePreparationProposal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planning_decision_preview: Option<super::WorkflowBoardCliPlanningDecisionPreview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison_preview: Option<super::WorkflowBoardCliComparisonPreview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub testing_method_preview: Option<super::WorkflowBoardCliTestingMethodPreview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy_preview: Option<super::WorkflowBoardCliStrategyPreview>,
+    /// Validated command proposals, never imported acceptance or takeover authority.
+    #[serde(default)]
+    pub native_check_translations: Vec<WorkflowBoardCliImportNativeCheckTranslation>,
+    #[serde(default)]
+    pub native_check_alternatives: Vec<WorkflowBoardCliImportNativeCheckTranslation>,
+    #[serde(default)]
+    pub native_check_alternatives_truncated: bool,
+    #[serde(default)]
+    pub native_acceptance_plan_proposals: Vec<super::WorkflowBoardCliAcceptancePlanProposal>,
+    #[serde(default)]
+    pub native_acceptance_plan_proposals_truncated: bool,
+    #[serde(default)]
+    pub native_check_translation_diagnostics: Vec<String>,
+    /// Manual/external source procedures retained as proposals; never active native procedures.
+    #[serde(default)]
+    pub native_manual_external_procedure_proposals:
+        Vec<WorkflowBoardCliManualExternalProcedureProposal>,
+    /// Exact source preparation format.
+    pub schema_version: String,
+    /// Original source assessment.
+    pub assessment: WorkflowBoardCliImportPreparationAssessment,
+    /// Governing context and requirement artifacts.
+    pub spec_artifacts: Vec<WorkflowBoardCliImportPreparationArtifact>,
+    /// Downstream planning artifacts.
+    pub plan_artifacts: Vec<WorkflowBoardCliImportPreparationArtifact>,
+    /// Original parsed source, including unknown extensions and absent optional fields.
+    #[serde(default)]
+    pub source_document: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliImportNativeCheckTranslation {
+    pub criterion_id: String,
+    pub method_id: String,
+    pub kind: WorkflowBoardCliImportPreparationMethodKind,
+    pub source_command: String,
+    pub expected_observation: String,
+    pub task_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_applicable_when: Option<String>,
+    pub planned_check: super::WorkflowBoardPlannedCheck,
+    pub limitations: Vec<String>,
+}
+
+/// A source-backed manual or external procedure that still needs a native route.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliManualExternalProcedureProposal {
+    pub criterion_id: String,
+    /// Exact original method ID; this proposal never allocates a native method identity.
+    pub method_id: String,
+    pub kind: WorkflowBoardCliImportPreparationMethodKind,
+    /// Non-empty procedure from the original preparation record, not an active native procedure.
+    pub procedure: String,
+    pub expected_observation: String,
+    /// Exact preparation source identity for revalidation before any native use.
+    pub source_path: String,
+    pub source_digest: String,
+    pub task_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_applicable_when: Option<String>,
+    pub authority_boundary: super::WorkflowBoardCliAcceptanceProposalBoundary,
+    pub requires_native_phase_confirmation: bool,
+    pub requires_native_route_confirmation: bool,
+    pub requires_native_approval: bool,
+}
+
+/// One discovered specification and its preparation source identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliImportSpecManifestEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_receipt: Option<super::WorkflowBoardCliAcceptanceReceiptPreview>,
+    /// Specification directory identity.
+    #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
+    pub spec_id: String,
+    /// Discovered `SPEC.md` or `prd.md` path, when present.
+    #[serde(deserialize_with = "deserialize_opt_artifact_key")]
+    pub spec_path: Option<String>,
+    /// Policy-2 preparation path, when present.
+    #[serde(deserialize_with = "deserialize_opt_artifact_key")]
+    pub preparation_path: Option<String>,
+    /// Digest of the preparation file bytes, when present.
+    #[serde(deserialize_with = "deserialize_opt_trimmed_non_empty")]
+    pub preparation_digest: Option<String>,
+    /// Policy version declared by the preparation record, when readable.
+    pub preparation_policy_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predecessor_spec_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_input_fingerprint: Option<String>,
+    /// Well-formed preparation mappings, scoped to this source specification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparation_acceptance_mappings: Option<Vec<WorkflowBoardCliImportPreparationMapping>>,
+    /// Read-only source structure, independent of native gate eligibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparation_review: Option<WorkflowBoardCliImportPreparationReview>,
+    /// Reason a source preparation could not be structurally presented.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparation_review_error: Option<String>,
+}
+
 /// Fixed `"legion-cli"` source system marker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkflowBoardCliImportSourceSystem {
@@ -219,10 +467,36 @@ pub enum WorkflowBoardCliImportOwner {
     Legioncode,
 }
 
+/// A file read during the source capture, identified by the digest of its raw bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliSourceInput {
+    #[serde(deserialize_with = "deserialize_artifact_key")]
+    pub path: String,
+    #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
+    pub digest: String,
+}
+
+/// Bounded file inventory for a canonical CLI source capture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardCliSourceInputManifest {
+    pub capture_version: u8,
+    #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
+    pub source_digest: String,
+    pub file_count: usize,
+    pub omitted_file_count: usize,
+    pub files: Vec<WorkflowBoardCliSourceInput>,
+}
+
 /// Provenance, policy, and historical receipt metadata attached to `WorkflowCardDetail.cliImport`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardCliImportProvenance {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub assistance_history: Option<super::WorkflowBoardCliAssistanceHistory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adoption: Option<super::WorkflowBoardCliAdoptionDraft>,
     /// Source system (`"legion-cli"`).
     pub source_system: WorkflowBoardCliImportSourceSystem,
     /// Source CLI directory relative path (e.g. `".legion-cli"`).
@@ -240,6 +514,8 @@ pub struct WorkflowBoardCliImportProvenance {
     /// Canonical SHA-256 digest of scanned `.legion-cli` inputs.
     #[serde(deserialize_with = "deserialize_opt_trimmed_non_empty")]
     pub source_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_input_manifest: Option<WorkflowBoardCliSourceInputManifest>,
     /// Preserved CLI decision IDs (`D-*`).
     #[serde(deserialize_with = "deserialize_trimmed_non_empty_vec")]
     pub decision_ids: Vec<String>,

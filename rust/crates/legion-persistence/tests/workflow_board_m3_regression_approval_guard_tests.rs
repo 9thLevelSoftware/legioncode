@@ -223,6 +223,9 @@ fn verify_approve_spec_rejects_shipped_card(conn: &rusqlite::Connection, t: &str
     let accepted = record_manual_acceptance(
         conn,
         &RecordManualAcceptanceInput {
+            expected_procedure_digest: None,
+            boundary: None,
+            applicability_observation: None,
             card_id: "card-107-shipped",
             revision_id: "r-107-ac",
             expected_revision: reviewed.planning.card_detail.card.revision,

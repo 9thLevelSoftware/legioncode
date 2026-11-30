@@ -70,12 +70,15 @@ fn cli_import_rejects_linked_source_ancestor_without_creating_card() -> TestResu
         .preview_cli_import(&WorkflowBoardPreviewCliImportInput {
             project_id: project_id.clone(),
             cli_dir: Some(cli_dir.clone()),
+            spec_id: None,
         })
         .expect_err("CLI import must reject linked ancestors");
     let apply = board
         .apply_cli_import(&WorkflowBoardApplyCliImportInput {
             project_id: project_id.clone(),
             cli_dir: Some(cli_dir),
+            spec_id: None,
+            expected_source_digest: None,
             acknowledge_unsupported_policies: None,
             acknowledged_policies: None,
             model_selection: None,
@@ -150,6 +153,8 @@ async fn junction_secret_intake_bypass_is_blocked() -> TestResult {
     let (cid, rev) = setup_spec_approved_card(&board, PatchValue::Null).await?;
     let err_update_inputs = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid,
             expected_revision: rev,
             title: None,
@@ -182,6 +187,8 @@ async fn junction_deliverable_write_escape_is_blocked() -> TestResult {
     create_dir_link(&card_dir.join("wireframes"), &outside_dir)?;
     let wf_err = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid.clone(),
             expected_revision: rev,
             title: None,
@@ -257,7 +264,10 @@ async fn reconcile_and_journal_reject_card_dir_junction_bypass() -> TestResult {
     let spec_digest = sha256_prefixed(&spec_bytes);
     fs::write(outside_card.join("spec.md"), &spec_bytes)?;
     fs::write(outside_card.join("keep.tmp"), b"outside temp")?;
-    fs::write(outside_card.join("staged_committed.tmp"), &spec_bytes)?;
+    fs::write(
+        outside_card.join("spec.md.wj-junc-committed.tmp"),
+        &spec_bytes,
+    )?;
     fs::write(
         outside_card.join("victim_uncommitted.tmp"),
         b"uncommitted staging victim",
@@ -313,7 +323,7 @@ async fn reconcile_and_journal_reject_card_dir_junction_bypass() -> TestResult {
             "wj-junc-committed",
             cid.as_str(),
             &spec_target,
-            &card_dir.join("staged_committed.tmp"),
+            &card_dir.join("spec.md.wj-junc-committed.tmp"),
             Some(&spec_digest),
             rev_i64,
         )?;
@@ -328,19 +338,26 @@ async fn reconcile_and_journal_reject_card_dir_junction_bypass() -> TestResult {
         )?;
         let report = reconcile_incomplete_write_journal(&conn, "2026-11-24T12:00:01Z")?;
         assert_eq!(report.committed, 0);
-        assert_eq!(report.rolled_back, 2);
+        assert_eq!(report.rolled_back, 1);
+        assert_eq!(report.conflicts, 1);
         assert_eq!(report.temp_files_cleaned, 0);
-        for jid in ["wj-junc-committed", "wj-junc-uncommitted"] {
+        for (jid, expected_status) in [
+            ("wj-junc-committed", "staged"),
+            ("wj-junc-uncommitted", "rolled_back"),
+        ] {
             let status: String = conn.query_row(
                 "SELECT status FROM workflow_board_write_journal WHERE id = ?1",
                 [jid],
                 |r| r.get(0),
             )?;
-            assert_eq!(status, "rolled_back");
+            assert_eq!(status, expected_status);
         }
     }
     assert!(outside_card.join("keep.tmp").exists());
-    assert!(outside_card.join("staged_committed.tmp").exists());
+    assert_eq!(
+        fs::read(outside_card.join("spec.md.wj-junc-committed.tmp"))?,
+        spec_bytes
+    );
     assert!(outside_card.join("victim_uncommitted.tmp").exists());
     Ok(())
 }
@@ -377,6 +394,8 @@ async fn pre_approval_leaf_spec_junction_is_rejected_by_update_spec() -> TestRes
 
     let err = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: created.summary.card_id,
             expected_revision: created.summary.revision,
             title: Some("Updated Title".to_owned()),

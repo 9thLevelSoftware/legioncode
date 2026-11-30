@@ -3,12 +3,12 @@
 
 use legion_contracts::ids::{ThreadId, WorkflowBoardApprovalId};
 use legion_contracts::workflow_board::{
-    WorkflowBoardAcEvidenceStatus, WorkflowBoardAcObservationRecord, WorkflowBoardDeliveryReceipt,
-    WorkflowBoardDeliveryStatus, WorkflowBoardExternalEditRecord, WorkflowBoardExternalEditStatus,
-    WorkflowBoardFindingDisposition, WorkflowBoardFixPointer, WorkflowBoardPlanAmendmentRecord,
-    WorkflowBoardRecoveryEntry, WorkflowBoardRecoveryState, WorkflowBoardRequestError,
-    WorkflowBoardReviewFinding, WorkflowBoardReviewReport, WorkflowBoardShipBlocker,
-    WorkflowBoardShipReadiness,
+    WorkflowBoardAcEvidenceStatus, WorkflowBoardAcObservationRecord, WorkflowBoardApprovalStatus,
+    WorkflowBoardDeliveryReceipt, WorkflowBoardDeliveryStatus, WorkflowBoardExternalEditRecord,
+    WorkflowBoardExternalEditStatus, WorkflowBoardFindingDisposition, WorkflowBoardFixPointer,
+    WorkflowBoardPlanAmendmentRecord, WorkflowBoardRecoveryEntry, WorkflowBoardRecoveryState,
+    WorkflowBoardRequestError, WorkflowBoardReviewFinding, WorkflowBoardReviewReport,
+    WorkflowBoardShipBlocker, WorkflowBoardShipReadiness,
 };
 use legion_persistence::workflow_board_repo::types::WriteJournalRow;
 use legion_persistence::workflow_board_repo::types_m3::{
@@ -16,6 +16,7 @@ use legion_persistence::workflow_board_repo::types_m3::{
 };
 use serde_json::Value;
 
+use crate::workflow_board_hydration::shipped_delivery_status;
 use crate::workflow_board_types::{internal, parse_enum};
 
 pub(crate) fn hydrate_review_report(
@@ -79,6 +80,20 @@ pub(crate) fn hydrate_ac_observations(
         .iter()
         .map(|ac| {
             Ok(WorkflowBoardAcObservationRecord {
+                acceptance_procedure: ac
+                    .acceptance_procedure_json
+                    .as_deref()
+                    .map(serde_json::from_str)
+                    .transpose()
+                    .map_err(|e| internal(e.to_string()))?,
+                procedure_digest: ac.procedure_digest.clone(),
+                observed_procedure_digest: ac.observed_procedure_digest.clone(),
+                observed_boundary: ac
+                    .observed_boundary
+                    .as_deref()
+                    .map(|v| parse_enum(v, "ac.observedBoundary"))
+                    .transpose()?,
+                applicability_observation: ac.applicability_observation.clone(),
                 criterion_id: ac.criterion_id.clone(),
                 method: parse_enum(&ac.method, "ac.method")?,
                 status: parse_enum::<WorkflowBoardAcEvidenceStatus>(&ac.status, "ac.status")?,
@@ -127,6 +142,7 @@ pub(crate) fn to_delivery_receipt(
 pub(crate) fn hydrate_ship_readiness(
     exec: &CardExecutionDetail,
     delivery_receipt: Option<WorkflowBoardDeliveryReceipt>,
+    plan_status: Option<WorkflowBoardApprovalStatus>,
 ) -> Result<WorkflowBoardShipReadiness, WorkflowBoardRequestError> {
     let card = &exec.planning.card_detail.card;
     let blockers: Vec<WorkflowBoardShipBlocker> = exec
@@ -136,7 +152,10 @@ pub(crate) fn hydrate_ship_readiness(
         .collect::<Result<Vec<_>, _>>()?;
     let ready = blockers.is_empty();
     let status = if card.status == "shipped" {
-        WorkflowBoardDeliveryStatus::Shipped
+        shipped_delivery_status(
+            plan_status,
+            delivery_receipt.as_ref().map(|receipt| receipt.status),
+        )
     } else if !ready {
         WorkflowBoardDeliveryStatus::Blocked
     } else if matches!(card.stage.as_str(), "execute" | "ship") {
@@ -146,7 +165,7 @@ pub(crate) fn hydrate_ship_readiness(
     };
     Ok(WorkflowBoardShipReadiness {
         status,
-        ready,
+        ready: ready && status != WorkflowBoardDeliveryStatus::Blocked,
         product_snapshot_digest: card.product_snapshot_digest.clone(),
         blockers,
         delivery_receipt,
@@ -253,6 +272,7 @@ pub(crate) fn hydrate_recovery_state(
         .is_some_and(|s| s != "clean");
     let requires_reconciliation = incomplete_journal_count > 0 || has_interrupted || has_ext_state;
     Ok(WorkflowBoardRecoveryState {
+        workspace_gap: None,
         incomplete_journal_count,
         pending_journal_entries: pending_entries,
         external_edits,
@@ -268,6 +288,9 @@ pub(crate) fn hydrate_amendments(
         .iter()
         .map(|a| {
             Ok(WorkflowBoardPlanAmendmentRecord {
+                change_disposition: crate::workflow_board_types::stored_change_disposition(
+                    &a.proposed_changes_json,
+                )?,
                 id: a.id.clone(),
                 card_revision: u64::try_from(a.card_revision.max(1)).unwrap_or(1),
                 target_stage: Some(parse_enum(&a.target_stage, "amendment.target_stage")?),

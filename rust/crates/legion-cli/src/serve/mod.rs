@@ -6,11 +6,13 @@ pub mod config;
 mod init;
 pub mod mcp;
 mod mcp_milestones;
+mod mcp_stage_draft;
 mod mcp_tools;
 mod mcp_wf_feedback;
 mod mcp_workflow_board;
 mod mcp_workflow_board_exec;
 mod mcp_workflow_board_propose;
+mod mcp_workflow_board_role;
 pub(crate) mod rpc;
 mod rpc_terminal;
 pub mod rpc_wave_d;
@@ -42,7 +44,7 @@ use legion_persistence::{CancellationToken, read_migration_head};
 use legion_protocol::milestones::MilestoneHub;
 use legion_protocol::rpc_codec::OutputWindowRegistry;
 use legion_server_runtime::{
-    RuntimeHttpState, RuntimeOutboxExecutor, TerminalRuntime, runtime_api_router,
+    ManagedSpecMcp, RuntimeHttpState, RuntimeOutboxExecutor, TerminalRuntime, runtime_api_router,
     static_assets_router,
 };
 use legion_workflows::store::WorkflowStore;
@@ -58,6 +60,7 @@ pub(crate) struct AppState {
     pub descriptor: ExecutionEnvironmentDescriptor,
     pub orchestrator: Arc<Orchestrator>,
     pub runtime_http: Arc<RuntimeHttpState>,
+    pub managed_spec_mcp: Option<Arc<ManagedSpecMcp>>,
     pub terminal_runtime: Arc<TerminalRuntime>,
     pub workflow_store: Option<WorkflowStore>,
     pub paths: ServerDerivedPaths,
@@ -68,6 +71,10 @@ pub(crate) struct AppState {
 
 /// Live server handle returned by [`spawn_server`].
 pub struct RunningServer {
+    #[cfg(test)]
+    managed_test_board: Option<Arc<legion_server_runtime::ProjectWorkflowBoardService>>,
+    #[cfg(test)]
+    managed_test_broker: Option<Arc<ManagedSpecMcp>>,
     addr: SocketAddr,
     origin: String,
     paths: ServerDerivedPaths,
@@ -232,6 +239,7 @@ pub async fn spawn_server_with_dev_url(
     let descriptor = build_descriptor(environment_id.clone(), &config.cwd, database_migration);
 
     let (bind_host, listener, local_addr) = bind_server_listener(&config).await?;
+    let managed_spec_mcp = initialize_managed_spec_mcp(&orchestrator, local_addr)?;
 
     let mut runtime_state =
         PersistedServerRuntimeState::for_current_process(local_addr.port(), config.host.as_deref());
@@ -241,7 +249,8 @@ pub async fn spawn_server_with_dev_url(
     }
     let published = owner_lock.publish(runtime_state)?;
 
-    let outbox_executor = RuntimeOutboxExecutor::new(Arc::clone(&orchestrator));
+    let outbox_executor = RuntimeOutboxExecutor::new(Arc::clone(&orchestrator))
+        .with_managed_spec_mcp(managed_spec_mcp.clone());
     outbox_executor.set_settings_path(paths.settings_path.clone());
     outbox_executor.set_secrets_dir(paths.secrets_dir.clone());
     let outbox_worker =
@@ -275,6 +284,7 @@ pub async fn spawn_server_with_dev_url(
         descriptor,
         orchestrator: Arc::clone(&orchestrator),
         runtime_http: Arc::clone(&runtime_http),
+        managed_spec_mcp: managed_spec_mcp.clone(),
         terminal_runtime: Arc::clone(&terminal_runtime),
         workflow_store,
         paths: paths.clone(),
@@ -282,20 +292,16 @@ pub async fn spawn_server_with_dev_url(
         live_clients: Mutex::new(HashSet::new()),
         output_windows: Mutex::new(OutputWindowRegistry::new()),
     });
+    #[cfg(test)]
+    let managed_test_board = runtime_http.workflow_board.clone();
     let router = build_server_router(state, runtime_http, config.static_dir);
-    let nodelay_listener = listener.tap_io(|s| {
-        let _ = s.set_nodelay(true);
-    });
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-    let fence_wait = fence.clone();
-    let task = tokio::spawn(async move {
-        axum::serve(nodelay_listener, router)
-            .with_graceful_shutdown(async move {
-                tokio::select! { _ = shutdown_rx => {} () = fence_wait.cancelled() => {} }
-            })
-            .await
-    });
+    let task = spawn_http_server(listener, router, shutdown_rx, fence.clone());
     Ok(RunningServer {
+        #[cfg(test)]
+        managed_test_board,
+        #[cfg(test)]
+        managed_test_broker: managed_spec_mcp,
         addr: local_addr,
         origin: published.origin,
         paths,
@@ -309,6 +315,38 @@ pub async fn spawn_server_with_dev_url(
         task: Some(task),
         bg_tasks,
     })
+}
+
+fn spawn_http_server(
+    listener: TcpListener,
+    router: axum::Router,
+    shutdown_rx: oneshot::Receiver<()>,
+    fence: CancellationToken,
+) -> JoinHandle<Result<(), std::io::Error>> {
+    let listener = listener.tap_io(|socket| {
+        let _ = socket.set_nodelay(true);
+    });
+    tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async move {
+                tokio::select! {_ = shutdown_rx=>{},()=fence.cancelled()=>{}}
+            })
+            .await
+    })
+}
+
+fn initialize_managed_spec_mcp(
+    orchestrator: &Orchestrator,
+    listener: SocketAddr,
+) -> Result<Option<Arc<ManagedSpecMcp>>, ServeError> {
+    let conn = orchestrator
+        .sink()
+        .db()
+        .lock()
+        .map_err(|_| ServeError::ServerTask("database lock poisoned".to_owned()))?;
+    ManagedSpecMcp::invalidate_previous_process(&conn)
+        .map_err(|error| ServeError::ServerTask(error.to_string()))?;
+    Ok(ManagedSpecMcp::for_listener(listener).map(Arc::new))
 }
 
 fn build_server_router(
@@ -345,3 +383,12 @@ async fn handle_environment(
 pub async fn run(args: &[String]) -> i32 {
     cli_entry::run_entry(cli_flags::ServerEntryKind::Serve, args, args).await
 }
+
+#[cfg(test)]
+mod managed_codex_draft_tests;
+#[cfg(test)]
+mod managed_codex_plan_draft_tests;
+#[cfg(test)]
+mod managed_codex_plan_semantic_tests;
+#[cfg(test)]
+mod managed_codex_transport_tests;

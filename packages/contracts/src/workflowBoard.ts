@@ -1,10 +1,25 @@
+import { WorkflowDecisionFollowupContent } from "./workflowBoardDecisionFollowup.ts";
+import { WorkflowBoardEffectiveAssurance } from "./workflowBoardAssurance.ts";
+import { WorkflowBoardAcceptanceBoundary } from "./workflowBoardAcceptance.ts";
+import { WorkflowBoardImmutableCheckCandidates } from "./workflowBoardImmutableCheck.ts";
 import * as Schema from "effect/Schema";
+
+import {
+  WorkflowBoardBrownfieldContext,
+  WorkflowBoardBrownfieldContextInput,
+} from "./workflowBoardBrownfield.ts";
+export {
+  WorkflowBoardBrownfieldContext,
+  WorkflowBoardBrownfieldContextInput,
+} from "./workflowBoardBrownfield.ts";
 
 import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -15,6 +30,7 @@ import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import {
   WorkflowBoardAcObservationRecord,
   WorkflowBoardAmendmentTargetStage,
+  WorkflowBoardChangeDisposition,
   WorkflowBoardDeliveryStatus,
   WorkflowBoardDiffFileEntry,
   WorkflowBoardFindingResolveDisposition,
@@ -32,15 +48,28 @@ import {
 } from "./workflowBoardM3.ts";
 import {
   WorkflowBoardApplyCliImportInput,
+  WorkflowBoardCliAdoptionCompatibility,
+  WorkflowBoardCliAdoptionReview,
+  WorkflowBoardCliAssistanceHistory,
+  WorkflowBoardCliLocalMethodFacts,
   WorkflowBoardCliImportHistoricalReceipt,
   WorkflowBoardCliImportLockEntry,
   WorkflowBoardCliImportMissingLogNote,
   WorkflowBoardCliImportProvenance,
+  WorkflowBoardCliImportSpecManifestEntry,
+  WorkflowBoardCliSourceInputManifest,
   WorkflowBoardCliImportTaskPreview,
   WorkflowBoardCliImportUnsupportedPolicy,
   WorkflowBoardPreviewCliImportInput,
 } from "./workflowBoardM4.ts";
 import {
+  WorkflowBoardPreparationArtifacts,
+  WorkflowBoardPreparationObligations,
+} from "./workflowBoardPreparation.ts";
+import {
+  AcceptanceMethodCatalog,
+  AcceptanceMethodCatalogIdentity,
+  AcceptanceMethodSelection,
   WorkflowBoardAcEvidenceMapping,
   WorkflowBoardAcEvidenceMappingsArray,
   WorkflowBoardArtifactKey,
@@ -53,6 +82,7 @@ import {
   WorkflowBoardExplorationState,
   WorkflowBoardExploreAnswersArray,
   WorkflowBoardExploreStepAction,
+  WorkflowBoardExclusiveResources,
   WorkflowBoardIntakeGoal,
   WorkflowBoardNonGitArtifactKey,
   WorkflowBoardPlanAlternative,
@@ -62,6 +92,7 @@ import {
   WorkflowBoardPlanLensesArray,
   WorkflowBoardPlannedCheck,
   WorkflowBoardPlanningStrategy,
+  WorkflowBoardRequiredPreventiveControls,
   WorkflowBoardReturnTargetStage,
   WorkflowBoardSafeInputPath,
   WorkflowBoardSourceInputDigest,
@@ -139,6 +170,13 @@ export type WorkflowBoardStageRunStatus = typeof WorkflowBoardStageRunStatus.Typ
 export const WorkflowBoardAcceptanceCriterion = Schema.Struct({
   id: TrimmedNonEmptyString,
   text: TrimmedNonEmptyString,
+  notApplicableWhen: Schema.optional(
+    TrimmedNonEmptyString.check(
+      Schema.makeFilter((value) => new TextEncoder().encode(value).byteLength <= 8192, {
+        message: "A criterion applicability condition must fit within 8192 UTF-8 bytes.",
+      }),
+    ),
+  ),
 });
 export type WorkflowBoardAcceptanceCriterion = typeof WorkflowBoardAcceptanceCriterion.Type;
 
@@ -154,14 +192,70 @@ export const WorkflowBoardSpecDocument = Schema.Struct({
   specDigest: Schema.NullOr(TrimmedNonEmptyString),
   updatedAt: IsoDateTime,
   intakeGoal: Schema.optional(Schema.NullOr(WorkflowBoardIntakeGoal)),
+  maintenanceIntake: Schema.optional(Schema.Boolean),
   briefPath: Schema.optional(Schema.NullOr(WorkflowBoardArtifactKey)),
   briefDigest: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   sourceDigest: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   sourceInputDigests: Schema.optional(Schema.Array(WorkflowBoardSourceInputDigest)),
   intakeAnalysis: Schema.optional(Schema.NullOr(WorkflowBoardSpecIntakeAnalysis)),
   wireframesDigest: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  brownfieldContext: Schema.optional(WorkflowBoardBrownfieldContext),
+  preparationObligations: Schema.optional(WorkflowBoardPreparationObligations),
 });
 export type WorkflowBoardSpecDocument = typeof WorkflowBoardSpecDocument.Type;
+
+const WorkflowBoardIntakeProbePath = Schema.Literals([
+  "Cargo.toml",
+  "package.json",
+  "pyproject.toml",
+  "go.mod",
+  "README.md",
+  "AGENTS.md",
+]);
+const WorkflowBoardIntakeProbeDigest = Schema.String.check(
+  Schema.isPattern(/^sha256:[a-f0-9]{64}$/),
+);
+const WorkflowBoardIntakeSourceAssessmentRow = Schema.Struct({
+  path: WorkflowBoardIntakeProbePath,
+  capturedDigest: WorkflowBoardIntakeProbeDigest,
+  currentDigest: Schema.NullOr(WorkflowBoardIntakeProbeDigest),
+  status: Schema.Literals(["unchanged", "changed", "missing", "unavailable"]),
+  unavailableReason: Schema.optionalKey(
+    Schema.Literals([
+      "linkedPath",
+      "notRegularFile",
+      "permissionDenied",
+      "tooLarge",
+      "unstablePath",
+      "ioUnavailable",
+    ]),
+  ),
+}).check(
+  Schema.makeFilter((row) => {
+    if (row.status === "unavailable")
+      return row.currentDigest === null && row.unavailableReason !== undefined;
+    if (row.unavailableReason !== undefined) return false;
+    if (row.status === "missing") return row.currentDigest === null;
+    if (row.status === "unchanged") return row.currentDigest === row.capturedDigest;
+    return row.currentDigest !== null && row.currentDigest !== row.capturedDigest;
+  }),
+);
+
+export const WorkflowBoardIntakeSourceAssessment = Schema.Struct({
+  cardId: WorkflowCardId,
+  projectId: ProjectId,
+  revision: PositiveInt,
+  specDigest: WorkflowBoardSpecDocument.fields.specDigest,
+  observationBoundary: Schema.Literal("currentRegisteredProjectRoot"),
+  sources: Schema.Array(WorkflowBoardIntakeSourceAssessmentRow).check(Schema.isMaxLength(6)),
+  uncapturedProbePaths: Schema.Array(WorkflowBoardIntakeProbePath).check(Schema.isMaxLength(6)),
+}).check(
+  Schema.makeFilter(({ sources, uncapturedProbePaths }) => {
+    const paths = [...sources.map(({ path }) => path), ...uncapturedProbePaths];
+    return paths.length === 6 && new Set(paths).size === 6;
+  }),
+);
+export type WorkflowBoardIntakeSourceAssessment = typeof WorkflowBoardIntakeSourceAssessment.Type;
 
 export const WorkflowBoardApprovalReceipt = Schema.Struct({
   id: WorkflowBoardApprovalId,
@@ -173,6 +267,7 @@ export const WorkflowBoardApprovalReceipt = Schema.Struct({
   wireframesDigest: Schema.NullOr(TrimmedNonEmptyString),
   approvedAt: IsoDateTime,
   approvedBy: TrimmedNonEmptyString,
+  approvedSession: Schema.optionalKey(TrimmedNonEmptyString),
   planDigest: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   tasksDigest: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   checksDigest: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -205,10 +300,44 @@ export const WorkflowBoardStageRunLink = Schema.Struct({
 });
 export type WorkflowBoardStageRunLink = typeof WorkflowBoardStageRunLink.Type;
 
+const WorkflowBoardProviderUsageCounts = {
+  status: Schema.Literals(["complete", "partial", "unknown"]),
+  providerTurnId: Schema.optional(ProviderTurnId),
+  inputTokens: Schema.optional(NonNegativeInt),
+  outputTokens: Schema.optional(NonNegativeInt),
+  hasSubagents: Schema.optional(Schema.Boolean),
+};
+export const WorkflowBoardStageUsage = Schema.Struct({
+  rows: Schema.Array(
+    Schema.Struct({
+      stageRunId: WorkflowBoardStageRunId,
+      scope: Schema.Literal("initialProviderAttemptMainAgent"),
+      ...WorkflowBoardProviderUsageCounts,
+      orchestrationRunId: Schema.optional(RunId),
+      runAttemptId: Schema.optional(RunAttemptId),
+      laterAttempts: Schema.optionalKey(
+        Schema.Struct({
+          rows: Schema.Array(
+            Schema.Struct({
+              ...WorkflowBoardProviderUsageCounts,
+              attemptOrdinal: PositiveInt,
+              runAttemptId: RunAttemptId,
+            }),
+          ).check(Schema.isMaxLength(4)),
+          truncated: Schema.Boolean,
+        }),
+      ),
+    }),
+  ),
+  truncated: Schema.Boolean,
+});
+export type WorkflowBoardStageUsage = typeof WorkflowBoardStageUsage.Type;
+
 export const WorkflowBoardRevisionEntry = Schema.Struct({
   revision: PositiveInt,
   stage: WorkflowBoardStage,
   kind: TrimmedNonEmptyString,
+  changeDisposition: Schema.optionalKey(WorkflowBoardChangeDisposition),
   summary: Schema.String,
   specDigest: Schema.NullOr(TrimmedNonEmptyString),
   createdAt: IsoDateTime,
@@ -246,6 +375,10 @@ export type WorkflowBoardCardSummary = typeof WorkflowBoardCardSummary.Type;
 export const ProjectWorkflowBoardSnapshot = Schema.Struct({
   projectId: ProjectId,
   revision: NonNegativeInt,
+  productRevision: Schema.optional(NonNegativeInt),
+  designRevision: Schema.optional(NonNegativeInt),
+  releaseRevision: Schema.optional(NonNegativeInt),
+  objectiveVersion: Schema.optional(NonNegativeInt),
   cards: Schema.Array(WorkflowBoardCardSummary),
   generatedAt: IsoDateTime,
 });
@@ -288,6 +421,9 @@ export const WorkflowBoardShipReadiness = Schema.Struct({
 export type WorkflowBoardShipReadiness = typeof WorkflowBoardShipReadiness.Type;
 
 export const WorkflowCardDetail = Schema.Struct({
+  acceptanceMethodCatalogIdentity: Schema.optional(AcceptanceMethodCatalogIdentity),
+  acceptanceMethodSelections: Schema.optional(Schema.Array(AcceptanceMethodSelection)),
+  assuranceProfiles: Schema.optional(Schema.Array(WorkflowBoardEffectiveAssurance)),
   ...WorkflowBoardCardSummary.fields,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: Schema.NullOr(ModelSelection),
@@ -296,6 +432,7 @@ export const WorkflowCardDetail = Schema.Struct({
   spec: WorkflowBoardSpecDocument,
   specApproval: Schema.NullOr(WorkflowBoardApprovalReceipt),
   stageRuns: Schema.Array(WorkflowBoardStageRunLink),
+  stageUsage: Schema.optional(WorkflowBoardStageUsage),
   revisions: Schema.Array(WorkflowBoardRevisionEntry),
   artifactKeys: Schema.Array(WorkflowBoardArtifactKey),
   wireframesIndex: Schema.optional(Schema.NullOr(WorkflowBoardArtifactKey)),
@@ -328,9 +465,55 @@ export const WorkflowCardDetail = Schema.Struct({
   recoveryState: Schema.optional(Schema.NullOr(WorkflowBoardRecoveryState)),
   amendments: Schema.optional(Schema.Array(WorkflowBoardPlanAmendmentRecord)),
   cliImport: Schema.optional(WorkflowBoardCliImportProvenance),
+  cliAdoptionReview: Schema.optionalKey(WorkflowBoardCliAdoptionReview),
 });
 export type WorkflowCardDetail = typeof WorkflowCardDetail.Type;
 
+const CliAdoptionConfirmationFields = {
+  projectId: ProjectId,
+  cardId: WorkflowCardId,
+  receiptId: TrimmedNonEmptyString,
+  expectedRevision: PositiveInt,
+  expectedManifestDigest: TrimmedNonEmptyString,
+  predecessorReceiptId: Schema.optionalKey(TrimmedNonEmptyString),
+};
+export const WorkflowBoardConfirmCliSpecMappingInput = Schema.Struct({
+  ...CliAdoptionConfirmationFields,
+  expectedSpecDigest: TrimmedNonEmptyString,
+});
+export type WorkflowBoardConfirmCliSpecMappingInput =
+  typeof WorkflowBoardConfirmCliSpecMappingInput.Type;
+export const WorkflowBoardConfirmCliPlanMappingInput = Schema.Struct({
+  ...CliAdoptionConfirmationFields,
+  expectedPlanDigest: TrimmedNonEmptyString,
+  specReceiptId: TrimmedNonEmptyString,
+});
+export type WorkflowBoardConfirmCliPlanMappingInput =
+  typeof WorkflowBoardConfirmCliPlanMappingInput.Type;
+export const WorkflowBoardCompleteCliMethodCatalogInput = Schema.Struct({
+  ...CliAdoptionConfirmationFields,
+  expectedPlanDigest: TrimmedNonEmptyString,
+  expectedCatalogDigest: TrimmedNonEmptyString,
+  expectedHistoricalDigest: TrimmedNonEmptyString,
+  localMethods: Schema.Array(WorkflowBoardCliLocalMethodFacts).check(Schema.isMaxLength(128)),
+});
+export type WorkflowBoardCompleteCliMethodCatalogInput =
+  typeof WorkflowBoardCompleteCliMethodCatalogInput.Type;
+export const WorkflowBoardCliMappingConfirmation = Schema.Struct({
+  receiptId: TrimmedNonEmptyString,
+  receiptDigest: TrimmedNonEmptyString,
+  projectId: ProjectId,
+  cardId: WorkflowCardId,
+  phase: Schema.Literals(["spec", "plan"]),
+  cardRevision: PositiveInt,
+  subjectDigest: TrimmedNonEmptyString,
+  manifestDigest: TrimmedNonEmptyString,
+  predecessorReceiptId: Schema.optionalKey(TrimmedNonEmptyString),
+  specReceiptId: Schema.optionalKey(TrimmedNonEmptyString),
+  specReceiptDigest: Schema.optionalKey(TrimmedNonEmptyString),
+  recordedBy: TrimmedNonEmptyString,
+  recordedAt: IsoDateTime,
+});
 export const WorkflowBoardArtifact = Schema.Struct({
   cardId: WorkflowCardId,
   key: WorkflowBoardArtifactKey,
@@ -394,6 +577,8 @@ export const WorkflowBoardUpdateSpecInput = Schema.Struct({
   constraints: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   sourceRefs: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   wireframesIndex: Schema.optional(Schema.NullOr(WorkflowBoardNonGitArtifactKey)),
+  brownfieldContext: Schema.optional(WorkflowBoardBrownfieldContextInput),
+  preparationObligations: Schema.optional(WorkflowBoardPreparationObligations),
 });
 export type WorkflowBoardUpdateSpecInput = typeof WorkflowBoardUpdateSpecInput.Type;
 
@@ -441,6 +626,7 @@ export const WorkflowBoardStartStageInput = Schema.Struct({
 export type WorkflowBoardStartStageInput = typeof WorkflowBoardStartStageInput.Type;
 
 export const WorkflowBoardStartStageResult = Schema.Struct({
+  effectiveAssurance: Schema.optional(WorkflowBoardEffectiveAssurance),
   cardId: WorkflowCardId,
   revision: PositiveInt,
   stage: WorkflowBoardStageRunStage,
@@ -451,6 +637,15 @@ export const WorkflowBoardStartStageResult = Schema.Struct({
   resumed: Schema.Boolean,
 });
 export type WorkflowBoardStartStageResult = typeof WorkflowBoardStartStageResult.Type;
+
+export const WorkflowBoardRecordDecisionFollowupInput = Schema.Struct({
+  cardId: WorkflowCardId,
+  decisionId: TrimmedNonEmptyString,
+  expectedRevision: PositiveInt,
+  followup: Schema.NullOr(WorkflowDecisionFollowupContent),
+});
+export type WorkflowBoardRecordDecisionFollowupInput =
+  typeof WorkflowBoardRecordDecisionFollowupInput.Type;
 
 export const WorkflowBoardExploreStepInput = Schema.Struct({
   cardId: WorkflowCardId,
@@ -528,6 +723,11 @@ export const WorkflowBoardChallengeStepResult = Schema.Struct({
 export type WorkflowBoardChallengeStepResult = typeof WorkflowBoardChallengeStepResult.Type;
 
 export const WorkflowBoardUpdatePlanInput = Schema.Struct({
+  requiredPreventiveControls: Schema.optionalKey(WorkflowBoardRequiredPreventiveControls),
+  exclusiveResources: Schema.optionalKey(WorkflowBoardExclusiveResources),
+  acceptanceMethodCatalog: Schema.optional(AcceptanceMethodCatalog),
+  immutableCheckCandidates: Schema.optional(WorkflowBoardImmutableCheckCandidates),
+  preparationArtifacts: Schema.optional(WorkflowBoardPreparationArtifacts),
   cardId: WorkflowCardId,
   expectedRevision: PositiveInt,
   lenses: Schema.optional(WorkflowBoardPlanLensesArray),
@@ -590,6 +790,23 @@ export const WorkflowBoardUpdatePlanInput = Schema.Struct({
   ),
 );
 export type WorkflowBoardUpdatePlanInput = typeof WorkflowBoardUpdatePlanInput.Type;
+
+export const SelectAcceptanceMethodInput = Schema.Struct({
+  commandId: TrimmedNonEmptyString,
+  cardId: WorkflowCardId,
+  expectedRevision: PositiveInt,
+  expectedPlanApprovalId: TrimmedNonEmptyString,
+  catalogDigest: TrimmedNonEmptyString,
+  criterionId: TrimmedNonEmptyString,
+  methodId: TrimmedNonEmptyString,
+  methodDigest: TrimmedNonEmptyString,
+});
+export type SelectAcceptanceMethodInput = typeof SelectAcceptanceMethodInput.Type;
+export const SelectAcceptanceMethodResult = Schema.Struct({
+  selection: AcceptanceMethodSelection,
+  card: WorkflowCardDetail,
+});
+export type SelectAcceptanceMethodResult = typeof SelectAcceptanceMethodResult.Type;
 
 export const WorkflowBoardUpdatePlanResult = Schema.Struct({
   cardId: WorkflowCardId,
@@ -703,6 +920,7 @@ export const WorkflowBoardRetryStepInput = Schema.Struct({
   stepKind: WorkflowBoardRetryStepKind,
   targetId: Schema.optional(TrimmedNonEmptyString),
   reason: Schema.optional(TrimmedNonEmptyString),
+  changeDisposition: Schema.optionalKey(WorkflowBoardChangeDisposition),
 }).check(
   Schema.makeFilter(
     (input) => {
@@ -714,6 +932,14 @@ export const WorkflowBoardRetryStepInput = Schema.Struct({
     {
       expected: "a retry step with non-empty `targetId` when `stepKind` is `'task'` or `'check'`",
     },
+  ),
+  Schema.makeFilter(
+    ({ changeDisposition, stepKind, reason }) =>
+      changeDisposition === undefined ||
+      (changeDisposition === "defect" &&
+        (stepKind === "task" || stepKind === "check") &&
+        reason !== undefined),
+    { expected: "a defect retry for an exact task or check with a reason" },
   ),
 );
 export type WorkflowBoardRetryStepInput = typeof WorkflowBoardRetryStepInput.Type;
@@ -731,6 +957,7 @@ export const WorkflowBoardProposeAmendmentInput = Schema.Struct({
   cardId: WorkflowCardId,
   expectedRevision: PositiveInt,
   targetStage: Schema.optional(WorkflowBoardAmendmentTargetStage),
+  changeDisposition: Schema.optionalKey(WorkflowBoardChangeDisposition),
   reason: TrimmedNonEmptyString,
   summary: Schema.optional(TrimmedNonEmptyString),
   sourceTaskId: Schema.optional(TrimmedNonEmptyString),
@@ -739,7 +966,15 @@ export const WorkflowBoardProposeAmendmentInput = Schema.Struct({
   plannedChecks: Schema.optional(Schema.Array(WorkflowBoardPlannedCheck)),
   acMappings: Schema.optional(WorkflowBoardAcEvidenceMappingsArray),
   deliverables: Schema.optional(Schema.Array(WorkflowBoardArtifactKey)),
-});
+}).check(
+  Schema.makeFilter(
+    ({ changeDisposition, targetStage }) =>
+      changeDisposition === undefined ||
+      (changeDisposition === "implementationRefinement" && (targetStage ?? "plan") === "plan") ||
+      (changeDisposition === "intentChange" && targetStage === "spec"),
+    { expected: "a Plan refinement or a Spec intent change" },
+  ),
+);
 export type WorkflowBoardProposeAmendmentInput = typeof WorkflowBoardProposeAmendmentInput.Type;
 
 export const WorkflowBoardProposeAmendmentResult = Schema.Struct({
@@ -786,6 +1021,9 @@ export const WorkflowBoardResolveFindingResult = Schema.Struct({
 export type WorkflowBoardResolveFindingResult = typeof WorkflowBoardResolveFindingResult.Type;
 
 export const WorkflowBoardRecordManualAcceptanceInput = Schema.Struct({
+  expectedProcedureDigest: Schema.optional(TrimmedNonEmptyString),
+  boundary: Schema.optional(WorkflowBoardAcceptanceBoundary),
+  applicabilityObservation: Schema.optional(TrimmedNonEmptyString),
   cardId: WorkflowCardId,
   expectedRevision: PositiveInt,
   criterionId: TrimmedNonEmptyString,
@@ -842,9 +1080,39 @@ export type WorkflowBoardApproveDeliveryResult = typeof WorkflowBoardApproveDeli
 
 export { WorkflowBoardPreviewCliImportInput, WorkflowBoardApplyCliImportInput };
 
+export const WorkflowBoardCliImportReconciliation = Schema.Struct({
+  cardId: WorkflowCardId,
+  importedSourceDigest: TrimmedNonEmptyString,
+  currentSourceDigest: TrimmedNonEmptyString,
+  lastImportedRevision: PositiveInt,
+  cardRevision: PositiveInt,
+  nativeOwned: Schema.Boolean,
+  sourceChanged: Schema.Boolean,
+  sourceFileComparison: Schema.optional(
+    Schema.Struct({
+      complete: Schema.Boolean,
+      omittedChangeCount: NonNegativeInt,
+      changes: Schema.Array(
+        Schema.Struct({
+          path: WorkflowBoardArtifactKey,
+          importedDigest: Schema.NullOr(TrimmedNonEmptyString),
+          currentDigest: Schema.NullOr(TrimmedNonEmptyString),
+        }),
+      ),
+    }),
+  ),
+});
+export type WorkflowBoardCliImportReconciliation = typeof WorkflowBoardCliImportReconciliation.Type;
+
 export const WorkflowBoardPreviewCliImportResult = Schema.Struct({
+  assistanceHistory: Schema.optionalKey(WorkflowBoardCliAssistanceHistory),
+  adoptionCompatibility: Schema.optional(WorkflowBoardCliAdoptionCompatibility),
+  reconciliation: Schema.optional(WorkflowBoardCliImportReconciliation),
   projectId: ProjectId,
   sourcePath: WorkflowBoardArtifactKey,
+  sourceDigest: Schema.optional(TrimmedNonEmptyString),
+  sourceInputManifest: Schema.optional(WorkflowBoardCliSourceInputManifest),
+  specManifest: Schema.optional(Schema.Array(WorkflowBoardCliImportSpecManifestEntry)),
   specId: TrimmedNonEmptyString,
   title: TrimmedNonEmptyString,
   stage: WorkflowBoardStage,
@@ -888,8 +1156,10 @@ export const WorkflowBoardRequestErrorCode = Schema.Literals([
   "spec_not_approved",
   "plan_not_approved",
   "exploration_unresolved",
+  "decision_revision_required",
   "challenge_unresolved",
   "external_edit_detected",
+  "input_capture_incomplete",
   "contract_conflict",
   "digest_mismatch",
   "invalid_artifact_key",
@@ -906,5 +1176,6 @@ export class WorkflowBoardRequestError extends Schema.TaggedError<WorkflowBoardR
     code: WorkflowBoardRequestErrorCode,
     message: Schema.String,
     currentRevision: Schema.optional(PositiveInt),
+    availableSpecIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   },
 ) {}

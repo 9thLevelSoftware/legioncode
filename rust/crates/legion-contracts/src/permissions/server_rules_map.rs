@@ -21,7 +21,8 @@ pub(super) fn static_server_scope(method: &WsMethod) -> Option<EnvironmentScope>
         | WsMethod::WorkspaceTaskFolder
         | WsMethod::ReviewGetBranchCommits
         | WsMethod::ReviewGetDiffPreview
-        | WsMethod::ReviewGetDiffFileContents => Some(EnvironmentScope::FilesystemRead),
+        | WsMethod::ReviewGetDiffFileContents
+        | WsMethod::WorkflowBoardInspectDesignSources => Some(EnvironmentScope::FilesystemRead),
 
         WsMethod::ProjectsWriteFile => Some(EnvironmentScope::FilesystemWrite),
 
@@ -108,6 +109,8 @@ pub(super) fn static_server_scope(method: &WsMethod) -> Option<EnvironmentScope>
         | WsMethod::VcsRemoveWorktree
         | WsMethod::VcsCreateRef
         | WsMethod::VcsSwitchRef
+        | WsMethod::WorkflowBoardAdvanceIntegrationRef
+        | WsMethod::WorkflowBoardReconcileIntegrationRef
         | WsMethod::VcsInit
         | WsMethod::GitRunStackedAction
         | WsMethod::GitPreparePullRequestThread
@@ -243,8 +246,37 @@ pub(super) fn static_server_scope(method: &WsMethod) -> Option<EnvironmentScope>
         | WsMethod::WorkflowsGet
         | WsMethod::WorkflowsGetDefinition
         | WsMethod::WorkflowBoardSubscribe
+        | WsMethod::WorkflowBoardGetProductTarget
+        | WsMethod::WorkflowBoardGetRelease
+        | WsMethod::WorkflowBoardGetLocalDeliveryTarget
+        | WsMethod::WorkflowBoardPreviewIntegrationRef
+        | WsMethod::WorkflowBoardIntegrationRefRecovery
+        | WsMethod::WorkflowBoardGetRequirementTracePage
+        | WsMethod::WorkflowBoardGetExecutionObjective
+        | WsMethod::WorkflowBoardGetDesign
+        | WsMethod::WorkflowBoardListDecisions
+        | WsMethod::WorkflowBoardGetDecisionGraph
+        | WsMethod::WorkflowBoardPreviewCliDecisionAdoption
+        | WsMethod::WorkflowBoardPreviewCliComponentAssurance
+        | WsMethod::WorkflowBoardPreviewCliComponentAssuranceSet
+        | WsMethod::WorkflowBoardGetCliComponentAssuranceSet
+        | WsMethod::WorkflowBoardPreviewCliVerificationOutput
+        | WsMethod::WorkflowBoardGetCliVerificationOutputHistory
+        | WsMethod::WorkflowBoardPreviewCliTitleReconciliation
+        | WsMethod::WorkflowBoardGetCliTitleReconciliationHistory
+        | WsMethod::WorkflowBoardGetCliTitleSourceReviewHistory
+        | WsMethod::WorkflowBoardPreviewCliSourceReturn
+        | WsMethod::WorkflowBoardGetCliSourceReturnHistory
+        | WsMethod::WorkflowBoardPreviewCliOriginalSourceRestoration
+        | WsMethod::WorkflowBoardGetCliOriginalSourceRestorationHistory
+        | WsMethod::WorkflowBoardExportProductIntent
         | WsMethod::WorkflowBoardGetCard
+        | WsMethod::WorkflowBoardGetDecisionInvestigationProbeState
+        | WsMethod::WorkflowBoardPreviewDecisionRevision
+        | WsMethod::WorkflowBoardDecisionRevisionHistory
+        | WsMethod::WorkflowBoardAssessIntakeSources
         | WsMethod::WorkflowBoardGetArtifact
+        | WsMethod::WorkflowBoardGetReviewRemediation
         | WsMethod::WorkflowBoardGetCardDiff => Some(EnvironmentScope::OrchestrationRead),
 
         WsMethod::ProjectsMutate
@@ -286,21 +318,56 @@ pub(super) fn static_server_scope(method: &WsMethod) -> Option<EnvironmentScope>
         | WsMethod::WorkflowBoardCreateCard
         | WsMethod::WorkflowBoardUpdateSpec
         | WsMethod::WorkflowBoardApproveSpec
+        | WsMethod::WorkflowBoardApplyProductCommand
+        | WsMethod::WorkflowBoardManageDecisionDelegation
+        | WsMethod::WorkflowBoardRunDecisionInvestigationProbe
+        | WsMethod::WorkflowBoardProposeDecisionRevision
+        | WsMethod::WorkflowBoardAcceptDecisionRevision
+        | WsMethod::WorkflowBoardWithdrawDecisionRevision
+        | WsMethod::WorkflowBoardRecordDecisionFollowup
+        | WsMethod::WorkflowBoardSetDecisionGraph
+        | WsMethod::WorkflowBoardGetDecisionDelegations
+        | WsMethod::WorkflowBoardApplyReleaseCommand
+        | WsMethod::WorkflowBoardRunReleaseNativeCheck
+        | WsMethod::WorkflowBoardApplyExecutionObjectiveCommand
+        | WsMethod::WorkflowBoardApplyDesignCommand
         | WsMethod::WorkflowBoardStartStage
         | WsMethod::WorkflowBoardExploreStep
         | WsMethod::WorkflowBoardChallengeStep
         | WsMethod::WorkflowBoardUpdatePlan
         | WsMethod::WorkflowBoardApprovePlan
+        | WsMethod::WorkflowBoardSelectAcceptanceMethod
         | WsMethod::WorkflowBoardReturnForRevision
         | WsMethod::WorkflowBoardPauseCard
         | WsMethod::WorkflowBoardResumeCard
         | WsMethod::WorkflowBoardRetryStep
         | WsMethod::WorkflowBoardProposeAmendment
         | WsMethod::WorkflowBoardResolveFinding
+        | WsMethod::WorkflowBoardQualifyReviewFinding
+        | WsMethod::WorkflowBoardAuthorizeStageDraft
+        | WsMethod::WorkflowBoardGetStageDraftAuthorization
+        | WsMethod::WorkflowBoardRevokeStageDraftAuthorization
         | WsMethod::WorkflowBoardRecordManualAcceptance
         | WsMethod::WorkflowBoardApproveDelivery
         | WsMethod::WorkflowBoardPreviewCliImport
         | WsMethod::WorkflowBoardApplyCliImport
+        | WsMethod::WorkflowBoardAdoptAssessedCliDraft
+        | WsMethod::WorkflowBoardSelectCliComparisonOption
+        | WsMethod::WorkflowBoardAdoptCliDecisionGraph
+        | WsMethod::WorkflowBoardConfirmCliSpecMapping
+        | WsMethod::WorkflowBoardConfirmCliPlanMapping
+        | WsMethod::WorkflowBoardBindCliComponentAssurance
+        | WsMethod::WorkflowBoardBindCliComponentAssuranceSet
+        | WsMethod::WorkflowBoardRunCliComponentAssurance
+        | WsMethod::WorkflowBoardRunCliVerificationOutput
+        | WsMethod::WorkflowBoardRunLocalDelivery
+        | WsMethod::WorkflowBoardReconcileLocalDelivery
+        | WsMethod::WorkflowBoardAcceptCliTitleReconciliation
+        | WsMethod::WorkflowBoardProposeCliTitleSourceRevision
+        | WsMethod::WorkflowBoardReviewCliTitleSourceRevision
+        | WsMethod::WorkflowBoardReturnCliSourceForRevision
+        | WsMethod::WorkflowBoardAcceptCliOriginalSourceRestoration
+        | WsMethod::WorkflowBoardCompleteCliMethodCatalog
         | WsMethod::AgentFeedbackAnswerRequest => Some(EnvironmentScope::OrchestrationOperate),
 
         WsMethod::Custom(raw) => static_custom_scope(raw),

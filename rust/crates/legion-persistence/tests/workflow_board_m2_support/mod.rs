@@ -129,6 +129,7 @@ pub fn seed_ready_plan(conn: &Connection, card_id: &str) -> TestResult {
             strategy_metadata_json: None,
             granularity: Some("balanced"),
             tasks: Some(&[TaskContractInput {
+                parent_id: None,
                 task_id: "TSK-0001",
                 title: "Implement",
                 depends_on: &[],
@@ -149,6 +150,7 @@ pub fn seed_ready_plan(conn: &Connection, card_id: &str) -> TestResult {
             }]),
             ac_mappings: Some(&[
                 AcMappingInput {
+                    acceptance_procedure: None,
                     criterion_id: "AC-01",
                     method: "automated",
                     check_ids: &["CHK-01"],
@@ -158,6 +160,7 @@ pub fn seed_ready_plan(conn: &Connection, card_id: &str) -> TestResult {
                     external_source: None,
                 },
                 AcMappingInput {
+                    acceptance_procedure: None,
                     criterion_id: "AC-02",
                     method: "manual",
                     check_ids: &[],

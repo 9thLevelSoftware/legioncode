@@ -33,12 +33,11 @@ const EXPECTED_INDEXES: &[&str] = &[
 
 #[test]
 fn fresh_bootstrap_creates_v111_tables_indexes_and_migration_record() -> TestResult {
-    assert_eq!(BUILD_MIGRATION_HEAD, 114);
     let dir = tempfile::tempdir()?;
     let db_path = dir.path().join("fresh.sqlite");
     let store = SqliteStore::open(&db_path)?;
 
-    assert_eq!(store.recorded_migration_head()?, Some(114));
+    assert_eq!(store.recorded_migration_head()?, Some(BUILD_MIGRATION_HEAD));
     let conn = store.connection();
 
     for table in EXPECTED_TABLES {
@@ -119,7 +118,7 @@ fn v110_to_v111_upgrade_preserves_existing_data_and_is_idempotent() -> TestResul
     pre.close().map_err(|(_, e)| e)?;
 
     let store = SqliteStore::open(&db_path)?;
-    assert_eq!(store.recorded_migration_head()?, Some(114));
+    assert_eq!(store.recorded_migration_head()?, Some(BUILD_MIGRATION_HEAD));
     let title: String = store.connection().query_row(
         "SELECT title FROM projection_projects WHERE project_id = 'proj-legacy'",
         [],
@@ -130,7 +129,10 @@ fn v110_to_v111_upgrade_preserves_existing_data_and_is_idempotent() -> TestResul
 
     // Second open must stay idempotent.
     let reopened = SqliteStore::open(&db_path)?;
-    assert_eq!(reopened.recorded_migration_head()?, Some(114));
+    assert_eq!(
+        reopened.recorded_migration_head()?,
+        Some(BUILD_MIGRATION_HEAD)
+    );
     for table in EXPECTED_TABLES {
         let count: i64 = reopened.connection().query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",

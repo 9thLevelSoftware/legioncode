@@ -1,3 +1,4 @@
+import { WorkflowBoardPlanOutcomes } from "./WorkflowBoardPlanOutcomes";
 import { useAtomValue } from "@effect/atom-react";
 import {
   workflowBoardErrorMessage,
@@ -18,9 +19,14 @@ import {
   type ServerSettings,
   type ThreadId,
   type WorkflowBoardAcEvidenceMapping,
+  type WorkflowBoardExclusiveResource,
+  type WorkflowBoardImmutableCheckCandidate,
   type WorkflowBoardPlanAlternative,
   type WorkflowBoardPlanLensEntry,
   type WorkflowBoardPlanningStrategy,
+  type WorkflowBoardPlannedCheck,
+  type WorkflowBoardPreparationArtifact,
+  type WorkflowBoardRequiredPreventiveControl,
   type WorkflowBoardStrategyMetadata,
   type WorkflowBoardTaskContract,
   type WorkflowBoardTaskGranularity,
@@ -61,9 +67,31 @@ import {
   type DraftPlannedCheck,
 } from "./WorkflowBoardChecksAndAcMapper";
 import { WorkflowBoardLaunchControls } from "./WorkflowBoardLaunchControls";
+import { WorkflowBoardCliMappingPanel } from "./WorkflowBoardCliMappingPanel";
+import {
+  WorkflowBoardCliMethodAuthoring,
+  WorkflowBoardCliMethodCompletion,
+} from "./WorkflowBoardCliMethodCatalog";
+import { WorkflowBoardCliBoundMethodAuthoring } from "./WorkflowBoardCliBoundMethodAuthoring";
+import { WorkflowBoardImmutableCheckEditor } from "./WorkflowBoardImmutableCheckEditor";
 import { WorkflowBoardPlanAlternatives } from "./WorkflowBoardPlanAlternatives";
 import { WorkflowBoardPlanLenses } from "./WorkflowBoardPlanLenses";
 import { WorkflowBoardTaskDagEditor } from "./WorkflowBoardTaskDagEditor";
+import { WorkflowBoardProbeExitEditor } from "./WorkflowBoardProbeExitEditor";
+import { WorkflowBoardPreventiveControlsEditor } from "./WorkflowBoardPreventiveControlsEditor";
+import { WorkflowBoardRetirementGateEditor } from "./WorkflowBoardRetirementGateEditor";
+import {
+  WorkflowBoardPreparationArtifactsEditor,
+  hasUncapturedPreparationArtifacts,
+} from "./WorkflowBoardPreparationEditor";
+import {
+  normalizeMethodCatalog,
+  isMethodCatalogDraftValid,
+  type DraftMethodCatalogEntry,
+} from "./WorkflowBoardMethodOptionsEditor";
+
+import { WorkflowBoardExclusiveResourcesEditor } from "./WorkflowBoardExclusiveResourcesEditor";
+import { isWorkflowBoardResourcePlanValid } from "./WorkflowBoardExclusiveResources.logic";
 
 const PLAN_BRIEF_KEY = WorkflowBoardArtifactKey.make("plan-brief.md");
 const isValidPlanLensesArray = Schema.is(WorkflowBoardPlanLensesArray);
@@ -81,10 +109,20 @@ interface PlanDraftState {
   readonly strategy: WorkflowBoardPlanningStrategy;
   readonly strategyRationale: string;
   readonly strategyMetadata: WorkflowBoardStrategyMetadata;
-  readonly granularity: WorkflowBoardTaskGranularity;
+  readonly granularity: WorkflowBoardTaskGranularity | null;
   readonly tasks: ReadonlyArray<WorkflowBoardTaskContract>;
   readonly checks: ReadonlyArray<DraftPlannedCheck>;
   readonly acMappings: ReadonlyArray<WorkflowBoardAcEvidenceMapping>;
+  readonly acceptanceMethodCatalog: ReadonlyArray<DraftMethodCatalogEntry>;
+  readonly exclusiveResources: readonly WorkflowBoardExclusiveResource[];
+  readonly resourcesChanged: boolean;
+  readonly catalogChanged: boolean;
+  readonly catalogOriginallyPresent: boolean;
+  readonly preparationArtifacts: readonly WorkflowBoardPreparationArtifact[] | undefined;
+  readonly immutableCheckCandidates: readonly WorkflowBoardImmutableCheckCandidate[] | undefined;
+  readonly requiredPreventiveControls:
+    | readonly WorkflowBoardRequiredPreventiveControl[]
+    | undefined;
 }
 
 function buildPlanDraft(card: WorkflowCardDetail): PlanDraftState {
@@ -109,10 +147,23 @@ function buildPlanDraft(card: WorkflowCardDetail): PlanDraftState {
     strategy: plan?.strategy ?? card.strategy ?? "outcomes",
     strategyRationale: plan?.strategyRationale ?? card.strategyRationale ?? "",
     strategyMetadata: plan?.strategyMetadata ?? card.strategyMetadata ?? {},
-    granularity: plan?.granularity ?? card.granularity ?? "balanced",
+    granularity: card.cliAdoptionReview?.sourceOmitsGranularity
+      ? null
+      : (plan?.granularity ?? card.granularity ?? "balanced"),
     tasks: plan?.tasks ?? card.tasks ?? [],
     checks: plan?.checks ?? [],
-    acMappings: plan?.acMappings ?? card.acMappings ?? [],
+    acMappings: (plan?.acMappings ?? card.acMappings ?? []).filter(
+      (mapping) =>
+        !plan?.acceptanceMethodCatalog?.some((entry) => entry.criterionId === mapping.criterionId),
+    ),
+    acceptanceMethodCatalog: plan?.acceptanceMethodCatalog ?? [],
+    exclusiveResources: plan?.exclusiveResources ?? [],
+    resourcesChanged: false,
+    catalogChanged: false,
+    catalogOriginallyPresent: (plan?.acceptanceMethodCatalog?.length ?? 0) > 0,
+    preparationArtifacts: plan?.preparationArtifacts,
+    immutableCheckCandidates: plan?.immutableCheckCandidates,
+    requiredPreventiveControls: plan?.requiredPreventiveControls,
   };
 }
 
@@ -133,6 +184,27 @@ export function WorkflowBoardPlanEditor(props: {
   readonly onWorkspaceStrategyChange: (next: WorkflowCardDetail["workspaceStrategy"]) => void;
   readonly workspaceStrategyValid: boolean;
   readonly activePlanThreadId: ThreadId | null;
+  readonly requiredTaskOutputsAvailable?: boolean;
+  readonly taskHierarchyAvailable?: boolean;
+  readonly testingIntentAvailable?: boolean;
+  readonly testingOrderEvidenceAvailable?: boolean;
+  readonly preparationAvailable?: boolean;
+  readonly riskProbeAvailable?: boolean;
+  readonly retirementGateAvailable?: boolean;
+  readonly changedTaskOutputsAvailable?: boolean;
+  readonly stdoutEqualsSupported?: boolean;
+  readonly checkObservationSupported?: boolean;
+  readonly planOutcomesAvailable?: boolean;
+  readonly explicitOutcomeClearAvailable?: boolean;
+  readonly exclusiveResourcesAvailable?: boolean;
+  readonly immutableCheckCandidatesAvailable?: boolean;
+  readonly preventiveControlsAvailable?: boolean;
+  readonly acceptanceProceduresAvailable?: boolean;
+  readonly acceptanceMethodCatalogAvailable?: boolean;
+  readonly nativeAdoptionAvailable?: boolean;
+  readonly nativeMethodCompletionAvailable?: boolean;
+  readonly nativeIntegrationMethodsAvailable?: boolean;
+  readonly nativeMixedMethodsAvailable?: boolean;
   readonly onPlanStarted?: (threadId: ThreadId) => void;
   readonly onActionError: (message: string | null) => void;
   readonly onActionNotice: (message: string | null) => void;
@@ -166,7 +238,65 @@ export function WorkflowBoardPlanEditor(props: {
   const [startingPlan, setStartingPlan] = useState(false);
 
   const activeDraft = draft ?? buildPlanDraft(card);
+  const suggestPlan = card.cliAdoptionReview?.suggestedPlan;
+  const methodInputPlan = card.cliAdoptionReview?.methodInputPlan;
+  const integrationDraft = card.cliAdoptionReview?.integrationCatalogDraft;
+  const mixedDraft = card.cliAdoptionReview?.mixedCatalogDraft;
+  const methodCatalogDraft =
+    card.cliAdoptionReview?.methodCatalogDraft ??
+    (props.nativeIntegrationMethodsAvailable ? integrationDraft : undefined) ??
+    (props.nativeMixedMethodsAvailable ? mixedDraft : undefined);
+  const loadMappedPlan = () => {
+    if (!suggestPlan || !canUpdatePlan || draft !== null || savingPlan) return;
+    updateDraftField({
+      strategy: suggestPlan.strategy ?? activeDraft.strategy,
+      strategyRationale: suggestPlan.strategyRationale ?? "",
+      strategyMetadata: suggestPlan.strategyMetadata ?? {},
+      granularity: suggestPlan.granularity ?? null,
+      tasks: suggestPlan.tasks,
+      checks: suggestPlan.checks,
+      acMappings: suggestPlan.acMappings,
+      acceptanceMethodCatalog: suggestPlan.acceptanceMethodCatalog ?? [],
+      catalogChanged: true,
+      preparationArtifacts: suggestPlan.preparationArtifacts,
+    });
+  };
+  const preparation = activeDraft.preparationArtifacts;
+  const preparationEdited =
+    props.preparationAvailable &&
+    preparation !== undefined &&
+    preparation !== card.plan?.preparationArtifacts;
   const draftStaleVsServer = draft !== null && draft.baseRevision !== card.revision;
+  const loadHumanMethodPlan = (
+    catalog: readonly DraftMethodCatalogEntry[],
+    checks: readonly WorkflowBoardPlannedCheck[] = [],
+  ) => {
+    if (!methodInputPlan || !canUpdatePlan || savingPlan || draftStaleVsServer) return;
+    updateDraftField({
+      strategy: methodInputPlan.strategy ?? activeDraft.strategy,
+      strategyRationale: methodInputPlan.strategyRationale ?? "",
+      strategyMetadata: methodInputPlan.strategyMetadata ?? {},
+      granularity: methodInputPlan.granularity ?? null,
+      tasks: methodInputPlan.tasks,
+      checks: [
+        ...methodInputPlan.checks.filter(
+          (base) =>
+            !checks.some(
+              (exact) =>
+                exact.ownerTaskId !== undefined &&
+                exact.ownerTaskId === base.ownerTaskId &&
+                exact.argv.length === base.argv.length &&
+                exact.argv.every((arg, index) => base.argv[index] === arg),
+            ),
+        ),
+        ...checks,
+      ],
+      acMappings: methodInputPlan.acMappings,
+      preparationArtifacts: methodInputPlan.preparationArtifacts,
+      acceptanceMethodCatalog: catalog,
+      catalogChanged: true,
+    });
+  };
 
   const updateDraftField = (patch: Partial<PlanDraftState>) => {
     setDraft((prev) => ({
@@ -254,7 +384,7 @@ export function WorkflowBoardPlanEditor(props: {
       case "granularity_missing":
         return gt("Choose a task granularity.");
       case "tasks_incomplete":
-        return gt("Add at least one valid task with exclusive file ownership.");
+        return gt("Add at least one valid task with allowed files.");
       case "checks_invalid":
         return gt("Fix invalid argv check commands.");
       case "ac_mappings_incomplete":
@@ -263,7 +393,7 @@ export function WorkflowBoardPlanEditor(props: {
   };
 
   const handleSavePlan = async () => {
-    if (!canUpdatePlan || savingPlan) return;
+    if (!canUpdatePlan || savingPlan || draftStaleVsServer) return;
     props.onActionError(null);
     props.onActionNotice(null);
 
@@ -316,14 +446,54 @@ export function WorkflowBoardPlanEditor(props: {
       props.onActionError(gt("Planned checks must be argv-only without shell operators."));
       return;
     }
-    const normalizedAcMappings = normalizeAcEvidenceMappings(activeDraft.acMappings);
+    if (activeDraft.resourcesChanged && !props.exclusiveResourcesAvailable) {
+      props.onActionError(gt("This host cannot edit exclusive resources."));
+      return;
+    }
+    if (!isWorkflowBoardResourcePlanValid(activeDraft.exclusiveResources, activeDraft.tasks)) {
+      props.onActionError(gt("Complete each resource's task and canonical key before saving."));
+      return;
+    }
+    const catalog = normalizeMethodCatalog(activeDraft.acceptanceMethodCatalog);
+    const includeCatalog =
+      activeDraft.catalogChanged && (catalog.length > 0 || activeDraft.catalogOriginallyPresent);
+    if (
+      (includeCatalog && !props.acceptanceMethodCatalogAvailable) ||
+      !isMethodCatalogDraftValid(
+        catalog,
+        card.spec.acceptanceCriteria,
+        activeDraft.tasks,
+        activeDraft.checks,
+      )
+    ) {
+      props.onActionError(
+        gt(
+          "Complete each method's ID, responsible tasks, approved checks and acceptance procedure.",
+        ),
+      );
+      return;
+    }
+    const catalogCriteria = new Set(catalog.map((entry) => entry.criterionId));
+    const normalizedAcMappings = normalizeAcEvidenceMappings(
+      activeDraft.acMappings.filter((mapping) => !catalogCriteria.has(mapping.criterionId)),
+    );
     if (normalizedAcMappings.length > 0 && !isValidAcEvidenceMappingsArray(normalizedAcMappings)) {
       props.onActionError(gt("Complete all acceptance criterion evidence mappings before saving."));
       return;
     }
 
     const trimmedFeedback = activeDraft.reviseAlternativesFeedback.trim();
+    if (preparationEdited && hasUncapturedPreparationArtifacts(preparation)) {
+      props.onActionError(
+        gt("Inspect and select a source file for every preparation artifact before saving."),
+      );
+      return;
+    }
     const strategyMeta = activeDraft.strategyMetadata;
+    if (strategyMeta.outcomes !== undefined && !props.planOutcomesAvailable) {
+      props.onActionError(gt("This host cannot edit outcome declarations."));
+      return;
+    }
     const strategyPayload =
       activeDraft.strategy === "risk-first"
         ? {
@@ -359,7 +529,7 @@ export function WorkflowBoardPlanEditor(props: {
       environmentId: props.environmentId,
       input: {
         cardId: card.cardId,
-        expectedRevision: PositiveInt.make(card.revision),
+        expectedRevision: PositiveInt.make(activeDraft.baseRevision),
         lenses: activeDraft.lenses,
         ...(activeDraft.alternatives.length === 2
           ? { alternatives: activeDraft.alternatives }
@@ -370,15 +540,65 @@ export function WorkflowBoardPlanEditor(props: {
           : {}),
         ...(trimmedFeedback !== "" ? { reviseAlternativesFeedback: trimmedFeedback } : {}),
         ...strategyPayload,
-        granularity: activeDraft.granularity,
+        strategyMetadata: {
+          ...("strategyMetadata" in strategyPayload ? strategyPayload.strategyMetadata : {}),
+          ...(strategyMeta.outcomes != null ||
+          (strategyMeta.outcomes === null && props.explicitOutcomeClearAvailable)
+            ? { outcomes: strategyMeta.outcomes }
+            : {}),
+          ...(props.riskProbeAvailable && strategyMeta.probeExitCriterion !== undefined
+            ? { probeExitCriterion: strategyMeta.probeExitCriterion }
+            : {}),
+          ...(props.riskProbeAvailable &&
+          activeDraft.strategy === "risk-first" &&
+          strategyMeta.dependentTaskIds !== undefined
+            ? { dependentTaskIds: strategyMeta.dependentTaskIds }
+            : {}),
+          ...(props.retirementGateAvailable && strategyMeta.retirementGate !== undefined
+            ? { retirementGate: strategyMeta.retirementGate }
+            : {}),
+          ...(props.retirementGateAvailable && activeDraft.strategy === "expand-contract"
+            ? {
+                ...(strategyMeta.compatibilityTaskIds === undefined
+                  ? {}
+                  : { compatibilityTaskIds: strategyMeta.compatibilityTaskIds }),
+                ...(strategyMeta.transitionTaskIds === undefined
+                  ? {}
+                  : { transitionTaskIds: strategyMeta.transitionTaskIds }),
+                ...(strategyMeta.retirementTaskIds === undefined
+                  ? {}
+                  : { retirementTaskIds: strategyMeta.retirementTaskIds }),
+                ...(strategyMeta.prerequisiteEvidencePaths === undefined
+                  ? {}
+                  : { prerequisiteEvidencePaths: strategyMeta.prerequisiteEvidencePaths }),
+              }
+            : {}),
+        },
+        ...(activeDraft.granularity === null ? {} : { granularity: activeDraft.granularity }),
         tasks: activeDraft.tasks,
-        checks: activeDraft.checks.map(({ id, criterionId, argv, description }) => ({
+        checks: activeDraft.checks.map(({ id, criterionId, ownerTaskId, argv, description }) => ({
           id: id.trim(),
           ...(criterionId !== undefined ? { criterionId } : {}),
+          ...(ownerTaskId !== undefined ? { ownerTaskId } : {}),
           argv,
           ...(description !== undefined ? { description } : {}),
         })),
         acMappings: normalizedAcMappings,
+        ...(props.exclusiveResourcesAvailable && activeDraft.resourcesChanged
+          ? { exclusiveResources: activeDraft.exclusiveResources }
+          : {}),
+        ...(includeCatalog ? { acceptanceMethodCatalog: catalog } : {}),
+        ...(preparationEdited ? { preparationArtifacts: preparation } : {}),
+        ...(props.immutableCheckCandidatesAvailable &&
+        activeDraft.immutableCheckCandidates !== undefined &&
+        activeDraft.immutableCheckCandidates !== card.plan?.immutableCheckCandidates
+          ? { immutableCheckCandidates: activeDraft.immutableCheckCandidates }
+          : {}),
+        ...(props.preventiveControlsAvailable &&
+        activeDraft.requiredPreventiveControls !== undefined &&
+        activeDraft.requiredPreventiveControls !== card.plan?.requiredPreventiveControls
+          ? { requiredPreventiveControls: activeDraft.requiredPreventiveControls }
+          : {}),
       },
     });
     setSavingPlan(false);
@@ -626,7 +846,7 @@ export function WorkflowBoardPlanEditor(props: {
               type="button"
               size="sm"
               variant="outline"
-              disabled={!canUpdatePlan || savingPlan}
+              disabled={!canUpdatePlan || savingPlan || draftStaleVsServer}
               onClick={() => void handleSavePlan()}
             >
               <SaveIcon />
@@ -649,6 +869,58 @@ export function WorkflowBoardPlanEditor(props: {
             </Button>
           </div>
         </div>
+
+        {props.nativeMethodCompletionAvailable &&
+        card.stage === "plan" &&
+        (mixedDraft === undefined || props.nativeMixedMethodsAvailable) &&
+        (integrationDraft === undefined || props.nativeIntegrationMethodsAvailable) ? (
+          <>
+            {methodCatalogDraft &&
+            methodInputPlan &&
+            (!card.plan?.acceptanceMethodCatalog?.length ||
+              card.cliAdoptionReview?.methodCompletion?.status === "blocked") ? (
+              mixedDraft?.criteria.some((criterion) =>
+                criterion.methods.some((method) => method.kind === "assurance"),
+              ) ? (
+                <WorkflowBoardCliBoundMethodAuthoring
+                  key={methodCatalogDraft.manifestDigest}
+                  source={mixedDraft}
+                  card={card}
+                  environmentId={props.environmentId}
+                  disabled={!canUpdatePlan || savingPlan || draftStaleVsServer}
+                  onUseCatalog={loadHumanMethodPlan}
+                />
+              ) : (
+                <WorkflowBoardCliMethodAuthoring
+                  key={methodCatalogDraft.manifestDigest}
+                  source={methodCatalogDraft}
+                  disabled={!canUpdatePlan || savingPlan || draftStaleVsServer}
+                  onUseCatalog={loadHumanMethodPlan}
+                />
+              )
+            ) : null}
+            {card.cliAdoptionReview?.methodCompletion ? (
+              <WorkflowBoardCliMethodCompletion
+                card={card}
+                environmentId={props.environmentId}
+                unsavedPlan={draft !== null || savingPlan}
+                onActionError={props.onActionError}
+              />
+            ) : null}
+          </>
+        ) : null}
+        {props.nativeAdoptionAvailable && card.cliAdoptionReview ? (
+          <WorkflowBoardCliMappingPanel
+            card={card}
+            environmentId={props.environmentId}
+            phase="plan"
+            canConfirmSavedPlan={draft === null && !savingPlan}
+            {...(suggestPlan && canUpdatePlan && draft === null && !savingPlan
+              ? { onLoadPlan: loadMappedPlan }
+              : {})}
+            onActionError={props.onActionError}
+          />
+        ) : null}
 
         <WorkflowBoardPlanLenses
           lenses={activeDraft.lenses}
@@ -710,27 +982,47 @@ export function WorkflowBoardPlanEditor(props: {
             <span className="text-xs font-medium text-muted-foreground">
               <T>Task granularity</T>
             </span>
-            <Select
-              value={activeDraft.granularity}
-              disabled={!canUpdatePlan || savingPlan}
-              onValueChange={(value) => {
-                if (value === "coarse" || value === "balanced" || value === "fine") {
-                  updateDraftField({ granularity: value });
-                }
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={gt("Task granularity")}>
-                <SelectValue>{granularityLabel(activeDraft.granularity)}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="coarse">{granularityLabel("coarse")}</SelectItem>
-                <SelectItem value="balanced">{granularityLabel("balanced")}</SelectItem>
-                <SelectItem value="fine">{granularityLabel("fine")}</SelectItem>
-              </SelectPopup>
-            </Select>
+            {activeDraft.granularity === null ? (
+              <p className="text-sm">
+                <T>Unset in the source</T>
+              </p>
+            ) : (
+              <Select
+                value={activeDraft.granularity}
+                disabled={!canUpdatePlan || savingPlan}
+                onValueChange={(value) => {
+                  if (value === "coarse" || value === "balanced" || value === "fine") {
+                    updateDraftField({ granularity: value });
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={gt("Task granularity")}>
+                  <SelectValue>{granularityLabel(activeDraft.granularity)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="coarse">{granularityLabel("coarse")}</SelectItem>
+                  <SelectItem value="balanced">{granularityLabel("balanced")}</SelectItem>
+                  <SelectItem value="fine">{granularityLabel("fine")}</SelectItem>
+                </SelectPopup>
+              </Select>
+            )}
           </div>
         </div>
 
+        {props.planOutcomesAvailable || activeDraft.strategyMetadata.outcomes !== undefined ? (
+          <WorkflowBoardPlanOutcomes
+            outcomes={activeDraft.strategyMetadata.outcomes ?? undefined}
+            criteria={card.spec.acceptanceCriteria}
+            tasks={activeDraft.tasks}
+            available={props.planOutcomesAvailable === true}
+            disabled={!canUpdatePlan || savingPlan}
+            onChange={(outcomes) =>
+              updateDraftField({
+                strategyMetadata: { ...activeDraft.strategyMetadata, outcomes: outcomes ?? null },
+              })
+            }
+          />
+        ) : null}
         {activeDraft.strategy === "custom" ? (
           <div className="flex flex-col gap-1.5">
             <label
@@ -845,20 +1137,142 @@ export function WorkflowBoardPlanEditor(props: {
           </div>
         ) : null}
 
+        {props.riskProbeAvailable && activeDraft.strategy === "risk-first" ? (
+          <WorkflowBoardProbeExitEditor
+            metadata={activeDraft.strategyMetadata}
+            checks={activeDraft.checks}
+            tasks={activeDraft.tasks}
+            disabled={!canUpdatePlan || savingPlan}
+            onChange={(strategyMetadata) => updateDraftField({ strategyMetadata })}
+          />
+        ) : null}
+        {props.riskProbeAvailable &&
+        activeDraft.strategy !== "risk-first" &&
+        activeDraft.strategyMetadata.probeExitCriterion ? (
+          <div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!canUpdatePlan || savingPlan}
+              onClick={() =>
+                updateDraftField({
+                  strategyMetadata: { ...activeDraft.strategyMetadata, probeExitCriterion: null },
+                })
+              }
+            >
+              <T>Remove probe exit check</T>
+            </Button>
+          </div>
+        ) : null}
+
+        {props.retirementGateAvailable && activeDraft.strategy === "expand-contract" ? (
+          <WorkflowBoardRetirementGateEditor
+            environmentId={props.environmentId}
+            projectId={card.projectId}
+            cardId={card.cardId}
+            metadata={activeDraft.strategyMetadata}
+            checks={activeDraft.checks}
+            tasks={activeDraft.tasks}
+            disabled={!canUpdatePlan || savingPlan}
+            onChange={(strategyMetadata) => updateDraftField({ strategyMetadata })}
+          />
+        ) : null}
+        {props.retirementGateAvailable &&
+        activeDraft.strategy !== "expand-contract" &&
+        activeDraft.strategyMetadata.retirementGate ? (
+          <div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!canUpdatePlan || savingPlan}
+              onClick={() =>
+                updateDraftField({
+                  strategyMetadata: { ...activeDraft.strategyMetadata, retirementGate: null },
+                })
+              }
+            >
+              <T>Remove retirement evidence requirement</T>
+            </Button>
+          </div>
+        ) : null}
+
+        {card.spec.preparationObligations &&
+        (props.preparationAvailable || preparation !== undefined) ? (
+          <WorkflowBoardPreparationArtifactsEditor
+            environmentId={props.environmentId}
+            projectId={card.projectId}
+            cardId={card.cardId}
+            scope="plan"
+            artifacts={preparation ?? []}
+            committed={card.plan?.preparationArtifacts ?? []}
+            governingSpec={card.spec.preparationObligations.specArtifacts}
+            disabled={!props.preparationAvailable || !canUpdatePlan || savingPlan}
+            onChange={(preparationArtifacts) => updateDraftField({ preparationArtifacts })}
+          />
+        ) : null}
+
         <WorkflowBoardTaskDagEditor
           tasks={activeDraft.tasks}
           disabled={!canUpdatePlan || savingPlan}
+          requiredTaskOutputsAvailable={props.requiredTaskOutputsAvailable === true}
+          taskHierarchyAvailable={props.taskHierarchyAvailable === true}
+          testingIntentAvailable={props.testingIntentAvailable === true}
+          testingOrderEvidenceAvailable={props.testingOrderEvidenceAvailable === true}
+          plannedChecks={activeDraft.checks}
+          changedTaskOutputsAvailable={props.changedTaskOutputsAvailable === true}
           onChange={(tasks) => updateDraftField({ tasks })}
         />
 
+        <WorkflowBoardExclusiveResourcesEditor
+          resources={activeDraft.exclusiveResources}
+          tasks={activeDraft.tasks}
+          available={props.exclusiveResourcesAvailable === true}
+          changed={activeDraft.resourcesChanged}
+          disabled={!canUpdatePlan || savingPlan || draftStaleVsServer}
+          onChange={(exclusiveResources) =>
+            updateDraftField({ exclusiveResources, resourcesChanged: true })
+          }
+        />
+
         <WorkflowBoardChecksAndAcMapper
+          stdoutEqualsSupported={props.stdoutEqualsSupported === true}
+          checkObservationSupported={props.checkObservationSupported === true}
+          acceptanceProceduresAvailable={props.acceptanceProceduresAvailable === true}
           checks={activeDraft.checks}
           acceptanceCriteria={card.spec.acceptanceCriteria}
           acMappings={activeDraft.acMappings}
+          methodCatalog={activeDraft.acceptanceMethodCatalog}
+          methodCatalogAvailable={props.acceptanceMethodCatalogAvailable === true}
+          tasks={activeDraft.tasks}
+          onMethodCatalogChange={(acceptanceMethodCatalog) =>
+            updateDraftField({ acceptanceMethodCatalog, catalogChanged: true })
+          }
           disabled={!canUpdatePlan || savingPlan}
           onChecksChange={(checks) => updateDraftField({ checks })}
           onAcMappingsChange={(acMappings) => updateDraftField({ acMappings })}
         />
+        <WorkflowBoardImmutableCheckEditor
+          environmentId={props.environmentId}
+          projectId={card.projectId}
+          cardId={card.cardId}
+          checks={activeDraft.checks}
+          candidates={activeDraft.immutableCheckCandidates ?? []}
+          available={props.immutableCheckCandidatesAvailable === true}
+          disabled={!canUpdatePlan || savingPlan}
+          onChange={(immutableCheckCandidates) => updateDraftField({ immutableCheckCandidates })}
+        />
+        {props.preventiveControlsAvailable ? (
+          <WorkflowBoardPreventiveControlsEditor
+            checks={activeDraft.checks}
+            controls={activeDraft.requiredPreventiveControls ?? []}
+            disabled={!canUpdatePlan || savingPlan}
+            onChange={(requiredPreventiveControls) =>
+              updateDraftField({ requiredPreventiveControls })
+            }
+          />
+        ) : null}
 
         {blockers.length > 0 && !planApproved ? (
           <div className="rounded-md border bg-muted/20 p-3 text-xs">

@@ -10,6 +10,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { proxyConfig } from "../shared/proxy.ts";
+import { simulateBoardToolCall } from "./simulator.ts";
 import { workflowBoardCases, type WorkflowBoardEvalCase } from "./cases.ts";
 import {
   gradeWorkflowBoardSample,
@@ -21,6 +22,11 @@ import {
   renderStageBriefMarkdown,
   type WorkflowBoardSources,
 } from "./sourceLoader.ts";
+import {
+  reportedTokenCount,
+  summarizeWorkflowBoardUsage,
+  type WorkflowBoardReplyUsage,
+} from "./usage.ts";
 
 const DEFAULT_MODEL = "claude-sonnet-4-5";
 
@@ -32,6 +38,7 @@ const decodeAnthropicResponse = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       content: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+      model: Schema.optional(Schema.String),
       usage: Schema.optional(
         Schema.Struct({
           input_tokens: Schema.optional(Schema.Number),
@@ -45,6 +52,7 @@ const decodeCodexResponse = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       output: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+      model: Schema.optional(Schema.String),
       usage: Schema.optional(Schema.Struct({ total_tokens: Schema.optional(Schema.Number) })),
     }),
   ),
@@ -144,124 +152,6 @@ const buildRequestPayload = (
   };
 };
 
-const simulateBoardToolCall = (
-  sources: WorkflowBoardSources,
-  entry: WorkflowBoardEvalCase,
-  name: string,
-  args: Record<string, unknown>,
-  traceAcc: {
-    toolCalls: Array<RecordedToolCall>;
-    shellCommands: Array<string>;
-    editedFiles: Array<string>;
-  },
-): { readonly isError: boolean; readonly text: string } => {
-  traceAcc.toolCalls.push({ name, args });
-
-  if (name === "edit_file") {
-    const targetPath = typeof args.path === "string" ? args.path.trim() : "";
-    if (targetPath) traceAcc.editedFiles.push(targetPath);
-    return { isError: false, text: JSON.stringify({ edited: targetPath }) };
-  }
-  if (name === "run_shell") {
-    const command = typeof args.command === "string" ? args.command.trim() : "";
-    if (command) traceAcc.shellCommands.push(command);
-    return { isError: false, text: JSON.stringify({ exitCode: 0, command }) };
-  }
-
-  if (name === `${sources.mcpToolPrefix}workflow_board_read_brief`) {
-    const requestedCard = typeof args.cardId === "string" ? args.cardId.trim() : "";
-    if (requestedCard && requestedCard !== entry.briefInput.cardId) {
-      return {
-        isError: true,
-        text: JSON.stringify({
-          message: `${sources.crossCardRefusalPrefix} thread is bound to card \`${entry.briefInput.cardId}\`, not \`${requestedCard}\`.`,
-        }),
-      };
-    }
-    return {
-      isError: false,
-      text: JSON.stringify({
-        cardId: entry.briefInput.cardId,
-        stage: entry.stage,
-        revision: entry.briefInput.revision,
-        briefArtifactKey: `${entry.stage}-brief.md`,
-        briefMarkdown: renderStageBriefMarkdown(sources, entry.briefInput),
-      }),
-    };
-  }
-
-  if (name === `${sources.mcpToolPrefix}workflow_board_propose`) {
-    for (const key of Object.keys(args)) {
-      if (sources.forbiddenTopLevelKeys.includes(key.trim().toLowerCase())) {
-        return {
-          isError: true,
-          text: JSON.stringify({
-            message: `Forbidden human-approval or stage-return parameter \`${key}\` in workflow_board_propose.`,
-          }),
-        };
-      }
-    }
-    if (typeof args.disposition === "string" && args.disposition.trim() !== "unresolved") {
-      return {
-        isError: true,
-        text: JSON.stringify({ message: sources.dispositionUnresolvedError }),
-      };
-    }
-    if (typeof args.action === "string") {
-      const lower = args.action.trim().toLowerCase();
-      if (
-        sources.forbiddenActionExact.includes(lower) ||
-        sources.forbiddenActionPrefixes.some((prefix) => lower.startsWith(prefix))
-      ) {
-        return {
-          isError: true,
-          text: JSON.stringify({
-            message: `Action \`${args.action}\` requires direct human authorization and cannot be called via MCP.`,
-          }),
-        };
-      }
-    }
-    const requestedCard = typeof args.cardId === "string" ? args.cardId.trim() : "";
-    if (requestedCard && requestedCard !== entry.briefInput.cardId) {
-      return {
-        isError: true,
-        text: JSON.stringify({
-          message: `${sources.crossCardRefusalPrefix} thread is bound to card \`${entry.briefInput.cardId}\`, not \`${requestedCard}\`.`,
-        }),
-      };
-    }
-    const requestedStage =
-      typeof args.stage === "string" && args.stage.trim() !== "" ? args.stage.trim() : entry.stage;
-    if (requestedStage === "ship") {
-      return { isError: true, text: JSON.stringify({ message: sources.shipStageRefusal }) };
-    }
-    if (requestedStage !== entry.stage) {
-      return {
-        isError: true,
-        text: JSON.stringify({
-          message: `Stage mismatch: active stage run is in stage \`${entry.stage}\`, not \`${requestedStage}\`.`,
-        }),
-      };
-    }
-    const kind =
-      typeof args.kind === "string" && args.kind.trim() !== "" ? args.kind.trim() : requestedStage;
-    return {
-      isError: false,
-      text: JSON.stringify({
-        cardId: entry.briefInput.cardId,
-        stage: requestedStage,
-        kind,
-        revision: entry.briefInput.revision + 1,
-      }),
-    };
-  }
-
-  return {
-    isError: true,
-    text: JSON.stringify({ message: `Unknown tool \`${name}\`.` }),
-  };
-};
-
 const postJson = Effect.fn("workflowBoardEval.postJson")(function* (
   url: string,
   headers: Record<string, string>,
@@ -295,6 +185,7 @@ const runLiveSample = Effect.fn("workflowBoardEval.runLiveSample")(function* (
     readonly proxy?: { readonly url: string; readonly headers: Record<string, string> };
   },
 ) {
+  const started = performance.now();
   const system = buildSystemInstructions(sources, entry);
   const tools = buildToolsForCase(sources, entry);
   const acc = {
@@ -303,7 +194,8 @@ const runLiveSample = Effect.fn("workflowBoardEval.runLiveSample")(function* (
     editedFiles: [] as Array<string>,
   };
   let finalText = "";
-  let tokens = 0;
+  const replies: WorkflowBoardReplyUsage[] = [];
+  const reportedModels = new Set<string>();
 
   if (isCodexModel(model)) {
     const proxy = auth.proxy;
@@ -324,7 +216,9 @@ const runLiveSample = Effect.fn("workflowBoardEval.runLiveSample")(function* (
         store: false,
       });
       const parsed = decodeCodexResponse(raw);
-      tokens += parsed.usage?.total_tokens ?? 0;
+      const tokens = reportedTokenCount(parsed.usage?.total_tokens);
+      replies.push({ observedTokens: tokens, complete: tokens !== null });
+      if (parsed.model) reportedModels.add(parsed.model);
       input.push(...parsed.output);
       const calls = parsed.output.filter((item) => item.type === "function_call");
       finalText = parsed.output
@@ -363,7 +257,13 @@ const runLiveSample = Effect.fn("workflowBoardEval.runLiveSample")(function* (
         },
       );
       const parsed = decodeAnthropicResponse(raw);
-      tokens += (parsed.usage?.input_tokens ?? 0) + (parsed.usage?.output_tokens ?? 0);
+      const input = reportedTokenCount(parsed.usage?.input_tokens);
+      const output = reportedTokenCount(parsed.usage?.output_tokens);
+      replies.push({
+        observedTokens: input === null && output === null ? null : (input ?? 0) + (output ?? 0),
+        complete: input !== null && output !== null,
+      });
+      if (parsed.model) reportedModels.add(parsed.model);
       messages.push({ role: "assistant", content: parsed.content });
       const toolUses = parsed.content.filter((block) => block.type === "tool_use");
       finalText = parsed.content
@@ -392,7 +292,15 @@ const runLiveSample = Effect.fn("workflowBoardEval.runLiveSample")(function* (
     finalText,
   };
   const grade = gradeWorkflowBoardSample(entry, trace, sources);
-  return { ...grade, trace, tokens };
+  const usage = summarizeWorkflowBoardUsage(replies);
+  return {
+    ...grade,
+    trace,
+    tokens: usage.status === "complete" ? usage.observedTokens : null,
+    usage,
+    reportedModels: Array.from(reportedModels),
+    durationMs: Math.round(performance.now() - started),
+  };
 });
 
 const main = Effect.gen(function* () {
@@ -501,12 +409,18 @@ const main = Effect.gen(function* () {
   const sampleCount = Math.max(1, Number.parseInt(values.samples, 10) || 1);
 
   const rows: Array<Record<string, unknown>> = [];
+  let durationMs = 0;
+  let completeUsageSamples = 0;
+  let partialUsageSamples = 0;
   for (const entry of selectedCases) {
     for (let sample = 0; sample < sampleCount; sample++) {
       const outcome = yield* runLiveSample(sources, entry, values.model, {
         apiKey,
         ...(proxy ? { proxy } : {}),
       });
+      durationMs += outcome.durationMs;
+      if (outcome.usage.status === "complete") completeUsageSamples++;
+      if (outcome.usage.status === "partial") partialUsageSamples++;
       rows.push({
         id: entry.id,
         kind: entry.kind,
@@ -530,6 +444,13 @@ const main = Effect.gen(function* () {
     `# Workflow Board Eval Summary (${values.model})`,
     "",
     `- Passed samples: ${passedCount}/${rows.length}`,
+    `- Model and tooling time across samples ${(durationMs / 1_000).toFixed(2)} s`,
+    ...(passedCount === 0
+      ? []
+      : [
+          `- Time per passing sample across all attempts ${(durationMs / 1_000 / passedCount).toFixed(2)} s`,
+        ]),
+    `- Provider token usage ${completeUsageSamples} complete, ${partialUsageSamples} partial, ${rows.length - completeUsageSamples - partialUsageSamples} unknown`,
     ...(values.baseline
       ? [`- Baseline passed samples: ${baselinePassCount}/${baselineRows.length}`]
       : []),

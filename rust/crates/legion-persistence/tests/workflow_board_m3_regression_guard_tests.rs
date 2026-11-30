@@ -76,6 +76,7 @@ fn setup_two_independent_tasks_card(
     let rev = setup_approved_execute_card(conn, card_id)?;
     let tasks = [
         TaskContractInput {
+            parent_id: None,
             task_id: "TSK-1",
             title: "Independent Task 1",
             depends_on: &[],
@@ -89,6 +90,7 @@ fn setup_two_independent_tasks_card(
             status: None,
         },
         TaskContractInput {
+            parent_id: None,
             task_id: "TSK-2",
             title: "Independent Task 2",
             depends_on: &[],

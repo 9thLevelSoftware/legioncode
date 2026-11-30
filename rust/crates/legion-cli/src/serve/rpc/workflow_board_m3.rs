@@ -1,9 +1,9 @@
 //! Unary WS RPC handlers for M3 workflow-board execution, recovery, diff, and ship gates.
 
 use legion_contracts::workflow_board::{
-    WorkflowBoardApproveDeliveryInput, WorkflowBoardGetCardDiffInput, WorkflowBoardPauseCardInput,
-    WorkflowBoardProposeAmendmentInput, WorkflowBoardRecordManualAcceptanceInput,
-    WorkflowBoardResolveFindingInput, WorkflowBoardResumeCardInput, WorkflowBoardRetryStepInput,
+    WorkflowBoardGetCardDiffInput, WorkflowBoardPauseCardInput, WorkflowBoardProposeAmendmentInput,
+    WorkflowBoardRecordManualAcceptanceInput, WorkflowBoardResolveFindingInput,
+    WorkflowBoardResumeCardInput, WorkflowBoardRetryStepInput,
 };
 use legion_protocol::rpc_codec::RpcExit;
 use legion_server_runtime::ProjectWorkflowBoardService;
@@ -50,12 +50,7 @@ pub(super) async fn dispatch(
                 Err(e) => e,
             }
         }
-        "workflowBoard.approveDelivery" => {
-            match parse_payload::<WorkflowBoardApproveDeliveryInput>(payload) {
-                Ok(req) => to_rpc_result(board.approve_delivery(&req, "client").await),
-                Err(e) => e,
-            }
-        }
+        "workflowBoard.approveDelivery" => super::workflow_board::approval_principal_required(),
         "workflowBoard.getCardDiff" => {
             match parse_payload::<WorkflowBoardGetCardDiffInput>(payload) {
                 Ok(req) => to_rpc_result(board.get_card_diff(&req)),

@@ -35,6 +35,7 @@ export interface WorkflowBoardSources {
   readonly dispositionUnresolvedError: string;
   readonly crossCardRefusalPrefix: string;
   readonly wrapperNoAutoCommitLine: string;
+  readonly executePacketReference: string;
   readonly stages: Readonly<Record<WorkflowBoardBriefStage, ExtractedStageSpec>>;
 }
 
@@ -50,6 +51,7 @@ export interface StageBriefPromptInput {
   readonly branch?: string | null;
   readonly bodySectionsMarkdown: string;
   readonly taskId?: string | null;
+  readonly stageRunId?: string;
   readonly taskTitle?: string | null;
   readonly filesAllowed?: ReadonlyArray<string>;
   readonly filesForbidden?: ReadonlyArray<string>;
@@ -95,79 +97,22 @@ const extractRustStringArray = (source: string, constName: string): ReadonlyArra
   return values;
 };
 
-const extractBalancedBraces = (source: string, openBraceIndex: number): string => {
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = openBraceIndex; i < source.length; i++) {
-    const ch = source[i];
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (inString) {
-      if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      continue;
-    }
-    if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth === 0) return source.slice(openBraceIndex, i + 1);
-    }
+const decodeBoardTools = (source: string, prefix: string): ReadonlyArray<ExtractedMcpTool> => {
+  const tools = JSON.parse(source) as ReadonlyArray<ExtractedMcpTool>;
+  if (
+    !Array.isArray(tools) ||
+    tools.length === 0 ||
+    tools.some(
+      (tool) =>
+        typeof tool.name !== "string" ||
+        typeof tool.description !== "string" ||
+        typeof tool.inputSchema !== "object" ||
+        tool.inputSchema === null,
+    )
+  ) {
+    throw new Error("Invalid bundled Workflow Board MCP tool definitions.");
   }
-  throw new Error("Unbalanced braces while parsing Rust json! block.");
-};
-
-const extractBoardTools = (
-  mcpBoardSource: string,
-  mcpToolPrefix: string,
-): ReadonlyArray<ExtractedMcpTool> => {
-  const fnStart = mcpBoardSource.indexOf("fn list_board_tools");
-  const fnEnd = mcpBoardSource.indexOf("\npub(super) fn ", fnStart + 1);
-  if (fnStart < 0 || fnEnd < 0) {
-    throw new Error("Could not locate list_board_tools in mcp_workflow_board.rs.");
-  }
-  const fnBody = mcpBoardSource.slice(fnStart, fnEnd);
-  const tools: Array<ExtractedMcpTool> = [];
-  let cursor = 0;
-  while (cursor < fnBody.length) {
-    const marker = fnBody.indexOf("json!({", cursor);
-    if (marker < 0) break;
-    const objStart = marker + "json!(".length;
-    const rawBlock = extractBalancedBraces(fnBody, objStart);
-    const jsonString = rawBlock.replace(
-      /"name":\s*name\("([^"]+)"\)/g,
-      (_full, toolSuffix: string) => `"name": "${mcpToolPrefix}${toolSuffix}"`,
-    );
-    const parsed = JSON.parse(jsonString) as {
-      name?: unknown;
-      description?: unknown;
-      inputSchema?: unknown;
-    };
-    if (
-      typeof parsed.name !== "string" ||
-      typeof parsed.description !== "string" ||
-      typeof parsed.inputSchema !== "object" ||
-      parsed.inputSchema === null
-    ) {
-      throw new Error(`Malformed tool definition parsed from list_board_tools: ${jsonString}`);
-    }
-    tools.push({
-      name: parsed.name,
-      description: parsed.description,
-      inputSchema: parsed.inputSchema as Record<string, unknown>,
-    });
-    cursor = objStart + rawBlock.length;
-  }
-  if (tools.length === 0) {
-    throw new Error("Failed to extract any board MCP tools from mcp_workflow_board.rs.");
-  }
-  return tools;
+  return tools.map((tool) => ({ ...tool, name: prefix + tool.name }));
 };
 
 const extractSingleField = (block: string, fieldName: string): string => {
@@ -262,7 +207,10 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     "rust/crates/legion-cli/src/serve/mcp_workflow_board_exec.rs",
   );
 
-  const tools = extractBoardTools(mcpBoardSrc, mcpToolPrefix);
+  const tools = decodeBoardTools(
+    readSourceFile(repoRoot, "rust/crates/legion-cli/src/serve/mcp_workflow_board_tools.json"),
+    mcpToolPrefix,
+  );
   const forbiddenTopLevelKeys = extractRustStringArray(proposeSrc, "FORBIDDEN_TOP_LEVEL_KEYS");
 
   const guardSection = extractSectionBetween(
@@ -320,6 +268,10 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     "rust/crates/legion-workflows/src/stage_brief_render.rs",
   );
   const briefM3Src = readSourceFile(repoRoot, "rust/crates/legion-workflows/src/stage_brief_m3.rs");
+  const nativeBriefSrc = readSourceFile(
+    repoRoot,
+    "rust/crates/legion-server-runtime/src/workflow_board_briefs_m3.rs",
+  );
   const driverCommonSrc = readSourceFile(
     repoRoot,
     "rust/crates/legion-workflows/src/stage_driver_common.rs",
@@ -330,6 +282,14 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
   );
   if (!wrapperNoAutoCommitMatch) {
     throw new Error("Could not extract no-auto-commit line from stage_driver_common.rs.");
+  }
+  const packetReference = nativeBriefSrc.match(
+    /markdown\.push_str\(\s*"((?:[^"\\]|\\.)*\[packet\.json\]\(packet\.json\)(?:[^"\\]|\\.)*)"\s*\)/,
+  )?.[1];
+  if (!packetReference) {
+    throw new Error(
+      "Could not extract the per-attempt packet reference in the native Execute brief.",
+    );
   }
 
   const specContractBullets = extractWritelnBullets(
@@ -377,6 +337,7 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     dispositionUnresolvedError: unescapeRustString(dispMatch[1]),
     crossCardRefusalPrefix: crossCardMatch[1],
     wrapperNoAutoCommitLine: wrapperNoAutoCommitMatch[0],
+    executePacketReference: unescapeRustString(packetReference).trim(),
     stages: {
       spec: extractStageTurnSpec(stageSpecSrc, "spec", specContractBullets),
       plan: extractStageTurnSpec(stagePlanSrc, "plan", planContractBullets),
@@ -407,7 +368,10 @@ export const renderStageBriefMarkdown = (
   const stageSpec = sources.stages[input.stage];
   const briefFile = `${input.stage}-brief.md`;
   const specPath = `.legion/workflows/${input.cardId}/spec.md`;
-  const briefPath = `.legion/workflows/${input.cardId}/${briefFile}`;
+  const frozenExecute = input.stage === "execute" && input.stageRunId !== undefined;
+  const briefPath = frozenExecute
+    ? `.legion/workflows/${input.cardId}/packets/${input.stageRunId}/${briefFile}`
+    : `.legion/workflows/${input.cardId}/${briefFile}`;
   const headingSuffix = input.stage === "execute" && input.taskId ? ` (\`${input.taskId}\`)` : "";
 
   const wrapperLines = [
@@ -452,6 +416,7 @@ export const renderStageBriefMarkdown = (
     "",
     `## ${STAGE_CONTRACT_HEADING[input.stage]}`,
     ...stageSpec.outputContractLines,
+    ...(frozenExecute ? ["", sources.executePacketReference] : []),
   ];
 
   return `${wrapperLines.join("\n")}\n\n${briefSections.join("\n")}\n`;

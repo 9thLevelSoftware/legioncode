@@ -48,6 +48,19 @@ pub(crate) struct RenderedCliImportArtifacts {
     pub acknowledged_policies_json: String,
 }
 
+fn adopted_preparation(
+    scan: &ScannedCliProject,
+) -> Option<&legion_contracts::workflow_board::WorkflowBoardCliNativePreparationProposal> {
+    scan.adoption.as_ref()?;
+    scan.spec_manifest
+        .iter()
+        .find(|entry| entry.spec_id == scan.spec_id)?
+        .preparation_review
+        .as_ref()?
+        .native_preparation_proposal
+        .as_ref()
+}
+
 pub(crate) fn build_cli_import_artifacts(
     card_id: &str,
     scan: &ScannedCliProject,
@@ -57,6 +70,9 @@ pub(crate) fn build_cli_import_artifacts(
     now_iso: &str,
 ) -> Result<RenderedCliImportArtifacts, WorkflowBoardRequestError> {
     let spec_fields = StoredSpecFields {
+        preparation_obligations: adopted_preparation(scan)
+            .and_then(|proposal| proposal.spec_preparation_obligations.clone()),
+        brownfield_context: None,
         acceptance_criteria: scan.acceptance_criteria.clone(),
         constraints: scan.constraints.clone(),
         source_refs: scan.source_refs.clone(),
@@ -94,6 +110,9 @@ pub(crate) fn build_cli_import_artifacts(
         &tasks_digest,
         now_iso,
     );
+    if let Some(proposal) = adopted_preparation(scan) {
+        plan_doc.preparation_artifacts = Some(proposal.plan_preparation_artifacts.clone());
+    }
 
     let design_md = render_design_markdown(card_id, &scan.title, &plan_doc);
     let design_digest = sha256_prefixed(design_md.as_bytes());
@@ -121,6 +140,12 @@ pub(crate) fn build_cli_import_artifacts(
             format!("Failed to serialize import-provenance.json: {e}"),
         )
     })?;
+    if provenance.adoption.is_some() && provenance_json.len() > 2 * 1024 * 1024 {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::ContractConflict,
+            "Adopted source provenance exceeds 2 MiB; exact obligations remain unavailable for native mapping",
+        ));
+    }
     let unsupported_policies_json =
         serde_json::to_string(&unsupported_policies).unwrap_or_else(|_| "[]".to_owned());
     let acknowledged_policies_json =
@@ -150,6 +175,7 @@ fn build_task_contracts(scan: &ScannedCliProject) -> Vec<WorkflowBoardTaskContra
     scan.tasks
         .iter()
         .map(|t| WorkflowBoardTaskContract {
+            parent_id: t.parent_id.clone(),
             id: Some(t.id.clone()),
             task_id: t.id.clone(),
             title: t.title.clone(),
@@ -157,10 +183,14 @@ fn build_task_contracts(scan: &ScannedCliProject) -> Vec<WorkflowBoardTaskContra
             blocked_by: Some(t.blocked_by.clone()),
             blocks: Some(t.blocks.clone()),
             files_allowed: t.files_allowed.clone(),
-            files_forbidden: Some(t.files_forbidden.clone()),
+            files_forbidden: t.files_forbidden.clone(),
             expected_artifacts: Some(t.expected_artifacts.clone()),
-            verification_commands: Some(t.verification_commands.clone()),
+            required_outputs: None,
+            verification_commands: t
+                .verification_commands_present
+                .then(|| t.verification_commands.clone()),
             testing_method: t.testing_method,
+            testing_intent: None,
             testing_limitations: t.blocker_summary.clone(),
             status: Some(t.status),
         })
@@ -189,6 +219,7 @@ fn build_checks_and_ac_mappings(
             ids.push(check_id.clone());
             planned_checks.push(WorkflowBoardPlannedCheck {
                 id: check_id,
+                owner_task_id: None,
                 criterion_id: t.acceptance_ids.first().cloned(),
                 argv: argv.clone(),
                 description: Some(format!("Imported CLI check for {}", t.id)),
@@ -208,6 +239,7 @@ fn build_checks_and_ac_mappings(
             .collect();
         if linked_checks.is_empty() {
             ac_mappings.push(WorkflowBoardAcEvidenceMapping {
+                acceptance_procedure: None,
                 criterion_id: ac_id.clone(),
                 method: WorkflowBoardEvidenceMethod::Manual,
                 check_ids: None,
@@ -222,6 +254,7 @@ fn build_checks_and_ac_mappings(
             });
         } else {
             ac_mappings.push(WorkflowBoardAcEvidenceMapping {
+                acceptance_procedure: None,
                 criterion_id: ac_id.clone(),
                 method: WorkflowBoardEvidenceMethod::Automated,
                 check_ids: Some(linked_checks),
@@ -279,6 +312,11 @@ fn build_plan_doc(
     now_iso: &str,
 ) -> WorkflowBoardPlanDocument {
     WorkflowBoardPlanDocument {
+        required_preventive_controls: None,
+        exclusive_resources: None,
+        immutable_check_candidates: None,
+        preparation_artifacts: None,
+        acceptance_method_catalog: None,
         lenses,
         alternatives: Vec::new(),
         alternatives_revision_count: 0,
@@ -344,6 +382,8 @@ fn build_provenance_doc(
     now_iso: &str,
 ) -> WorkflowBoardCliImportProvenance {
     WorkflowBoardCliImportProvenance {
+        assistance_history: scan.assistance_history.clone(),
+        adoption: scan.adoption.clone(),
         source_system: WorkflowBoardCliImportSourceSystem::LegionCli,
         source_cli_dir: scan.source_cli_dir.clone(),
         source_spec_id: scan.spec_id.clone(),
@@ -351,6 +391,7 @@ fn build_provenance_doc(
         imported_at: now_iso.to_owned(),
         last_synced_at: now_iso.to_owned(),
         source_digest: Some(scan.source_digest.clone()),
+        source_input_manifest: Some(scan.source_input_manifest.clone()),
         decision_ids: scan.decisions.iter().map(|d| d.id.clone()).collect(),
         assumption_ids: scan.assumption_ids.clone(),
         acceptance_criterion_ids: scan.acceptance_criterion_ids.clone(),

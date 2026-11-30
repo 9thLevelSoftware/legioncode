@@ -89,6 +89,11 @@ fn sample_update_plan_input(
     rev: u64,
 ) -> WorkflowBoardUpdatePlanInput {
     WorkflowBoardUpdatePlanInput {
+        required_preventive_controls: None,
+        exclusive_resources: None,
+        immutable_check_candidates: None,
+        preparation_artifacts: None,
+        acceptance_method_catalog: None,
         card_id: cid,
         expected_revision: rev,
         lenses: Some(all_lenses()),
@@ -102,6 +107,7 @@ fn sample_update_plan_input(
         granularity: Some(WorkflowBoardTaskGranularity::Balanced),
         tasks: Some(vec![
             WorkflowBoardTaskContract {
+                parent_id: None,
                 id: None,
                 task_id: "TSK-01".to_owned(),
                 title: "Brief intake task".to_owned(),
@@ -111,12 +117,15 @@ fn sample_update_plan_input(
                 files_allowed: vec!["docs/input.md".to_owned()],
                 files_forbidden: Some(vec!["README.md".to_owned()]),
                 expected_artifacts: Some(vec!["docs/input.md".to_owned()]),
+                required_outputs: None,
                 verification_commands: Some(vec![vec!["git".to_owned(), "status".to_owned()]]),
                 testing_method: WorkflowBoardTaskTestingMethod::TestFirst,
+                testing_intent: None,
                 testing_limitations: None,
                 status: None,
             },
             WorkflowBoardTaskContract {
+                parent_id: None,
                 id: None,
                 task_id: "TSK-02".to_owned(),
                 title: "Board README check".to_owned(),
@@ -126,13 +135,16 @@ fn sample_update_plan_input(
                 files_allowed: vec!["README.md".to_owned()],
                 files_forbidden: Some(vec!["docs/input.md".to_owned()]),
                 expected_artifacts: Some(vec!["README.md".to_owned()]),
+                required_outputs: None,
                 verification_commands: Some(vec![vec!["git".to_owned(), "status".to_owned()]]),
                 testing_method: WorkflowBoardTaskTestingMethod::RegressionFirst,
+                testing_intent: None,
                 testing_limitations: Some("No network".to_owned()),
                 status: None,
             },
         ]),
         checks: Some(vec![WorkflowBoardPlannedCheck {
+            owner_task_id: None,
             id: "CHK-01".to_owned(),
             criterion_id: Some("TSK-01".to_owned()),
             argv: vec!["git".to_owned(), "status".to_owned()],
@@ -140,6 +152,7 @@ fn sample_update_plan_input(
         }]),
         ac_mappings: Some(vec![
             WorkflowBoardAcEvidenceMapping {
+                acceptance_procedure: None,
                 criterion_id: "AC-01".to_owned(),
                 method: WorkflowBoardEvidenceMethod::Automated,
                 check_ids: Some(vec!["CHK-01".to_owned()]),
@@ -150,6 +163,7 @@ fn sample_update_plan_input(
                 limitations: None,
             },
             WorkflowBoardAcEvidenceMapping {
+                acceptance_procedure: None,
                 criterion_id: "AC-02".to_owned(),
                 method: WorkflowBoardEvidenceMethod::Automated,
                 check_ids: None,
@@ -189,6 +203,8 @@ async fn setup_approved_spec_card(
     let cid = created.summary.card_id.clone();
     let updated_spec = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid.clone(),
             expected_revision: created.summary.revision,
             title: None,
@@ -197,10 +213,12 @@ async fn setup_approved_spec_card(
             input_paths: None,
             acceptance_criteria: Some(vec![
                 WorkflowBoardAcceptanceCriterion {
+                    not_applicable_when: None,
                     id: "AC-01".to_owned(),
                     text: "Check runs".to_owned(),
                 },
                 WorkflowBoardAcceptanceCriterion {
+                    not_applicable_when: None,
                     id: "AC-02".to_owned(),
                     text: "Disjoint tasks".to_owned(),
                 },
@@ -224,10 +242,83 @@ async fn setup_approved_spec_card(
 }
 
 #[tokio::test]
+async fn outcomes_strategy_native_readiness_rejects_incomplete_groups() -> TestResult {
+    let (_tmp, _orch, board, repo) = setup_m2_board()?;
+    let (card_id, mut revision, _) =
+        Box::pin(setup_approved_spec_card(&board, Path::new(&repo))).await?;
+    let complete = serde_json::json!([
+        {"id":"store","statement":"Preserve records.","criterionIds":["AC-01"],"taskIds":["TSK-01"]},
+        {"id":"read","statement":"Read records.","criterionIds":["AC-02"],"taskIds":["TSK-02"]}
+    ]);
+    let mut malformed = complete.clone();
+    malformed[0]["statement"] = serde_json::json!("");
+    for groups in [
+        serde_json::json!([complete[0]]),
+        serde_json::json!([]),
+        malformed,
+        serde_json::Value::Null,
+    ] {
+        let mut input = sample_update_plan_input(card_id.clone(), revision);
+        input.strategy_metadata = Some(serde_json::from_value(
+            serde_json::json!({"outcomes":groups}),
+        )?);
+        let plan = board.update_plan(&input).await?;
+        revision = plan.revision;
+        let failure = board
+            .approve_plan(
+                &WorkflowBoardApprovePlanInput {
+                    card_id: card_id.clone(),
+                    expected_revision: revision,
+                    expected_spec_digest: None,
+                    expected_plan_digest: None,
+                },
+                "client",
+            )
+            .await
+            .expect_err("invalid outcome scope cannot authorize the Plan");
+        assert!(failure.message.contains("outcome"), "{}", failure.message);
+        let unchanged = board.get_card_detail(&WorkflowBoardGetCardInput {
+            card_id: card_id.clone(),
+            project_id: None,
+        })?;
+        assert_eq!(unchanged.summary.revision, revision);
+        assert_eq!(unchanged.plan_approval, None);
+    }
+    let mut input = sample_update_plan_input(card_id.clone(), revision);
+    input.strategy_metadata = Some(serde_json::from_value(
+        serde_json::json!({"outcomes":complete}),
+    )?);
+    let plan = board.update_plan(&input).await?;
+    let approved = board
+        .approve_plan(
+            &WorkflowBoardApprovePlanInput {
+                card_id,
+                expected_revision: plan.revision,
+                expected_spec_digest: None,
+                expected_plan_digest: None,
+            },
+            "client",
+        )
+        .await?;
+    assert_eq!(
+        approved.plan_approval.status,
+        WorkflowBoardApprovalStatus::Valid
+    );
+    let cleared: legion_contracts::workflow_board::WorkflowBoardStrategyMetadata =
+        serde_json::from_value(serde_json::json!({"outcomes":null}))?;
+    assert_eq!(
+        cleared.outcomes,
+        legion_contracts::orchestration::PatchValue::Null
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn m2_plan_approve_invalidation_and_journal_recovery_work() -> TestResult {
     let (_tmp, orch, board, repo_str) = setup_m2_board()?;
     let repo_dir = Path::new(&repo_str);
-    let (cid, spec_app_rev, spec_digest) = setup_approved_spec_card(&board, repo_dir).await?;
+    let (cid, spec_app_rev, spec_digest) =
+        Box::pin(setup_approved_spec_card(&board, repo_dir)).await?;
 
     let updated_plan = board
         .update_plan(&sample_update_plan_input(cid.clone(), spec_app_rev))
@@ -274,7 +365,7 @@ async fn m2_plan_approve_invalidation_and_journal_recovery_work() -> TestResult 
     );
 
     let card_dir = repo_dir.join(".legion/workflows").join(cid.as_str());
-    let torn = card_dir.join("plan.md.wj-torn.tmp");
+    let torn = card_dir.join("plan.md.wj-plan-torn.tmp");
     fs::write(&torn, "torn")?;
     {
         let conn = orch.sink().db().lock().map_err(|_| "db lock")?;
@@ -318,7 +409,7 @@ async fn m2_plan_approve_invalidation_and_journal_recovery_work() -> TestResult 
 async fn update_spec_in_execute_regresses_stage_and_card_json_and_recovers() -> TestResult {
     let (_tmp, _orch, board, repo_str) = setup_m2_board()?;
     let repo_dir = Path::new(&repo_str);
-    let (cid, spec_app_rev, _) = setup_approved_spec_card(&board, repo_dir).await?;
+    let (cid, spec_app_rev, _) = Box::pin(setup_approved_spec_card(&board, repo_dir)).await?;
     let planned = board
         .update_plan(&sample_update_plan_input(cid.clone(), spec_app_rev))
         .await?;
@@ -337,6 +428,8 @@ async fn update_spec_in_execute_regresses_stage_and_card_json_and_recovers() -> 
 
     let edited = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid.clone(),
             expected_revision: in_exec.revision,
             title: None,

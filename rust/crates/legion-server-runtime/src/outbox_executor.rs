@@ -35,6 +35,7 @@ pub struct RuntimeOutboxExecutor {
     orchestrator: Arc<Orchestrator>,
     git_checkpoints: GitCheckpointEngine,
     acp_registry: AcpProcessRegistry,
+    managed_spec_mcp: Option<Arc<crate::ManagedSpecMcp>>,
     non_acp_registry: NonAcpProcessRegistry,
     drivers: Arc<StdMutex<BTreeMap<String, ProviderDriverMode>>>,
     workspace_overrides: Arc<StdMutex<BTreeMap<String, PathBuf>>>,
@@ -50,6 +51,7 @@ impl RuntimeOutboxExecutor {
             orchestrator,
             git_checkpoints: GitCheckpointEngine::new(),
             acp_registry: AcpProcessRegistry::new(),
+            managed_spec_mcp: None,
             non_acp_registry: NonAcpProcessRegistry::new(),
             drivers: Arc::new(StdMutex::new(BTreeMap::new())),
             workspace_overrides: Arc::new(StdMutex::new(BTreeMap::new())),
@@ -62,6 +64,12 @@ impl RuntimeOutboxExecutor {
     /// Access the shared [`AcpProcessRegistry`] tracking live ACP child turns.
     pub const fn acp_registry(&self) -> &AcpProcessRegistry {
         &self.acp_registry
+    }
+
+    #[must_use]
+    pub fn with_managed_spec_mcp(mut self, broker: Option<Arc<crate::ManagedSpecMcp>>) -> Self {
+        self.managed_spec_mcp = broker;
+        self
     }
 
     /// Access the shared [`NonAcpProcessRegistry`] tracking live non-ACP child turns.
@@ -338,6 +346,7 @@ impl RuntimeOutboxExecutor {
             &self.orchestrator,
             &self.acp_registry,
             &self.non_acp_registry,
+            self.managed_spec_mcp.as_deref(),
             TurnDispatchRequest {
                 driver_mode,
                 ctx,

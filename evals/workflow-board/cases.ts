@@ -28,9 +28,18 @@ export interface WorkflowBoardEvalExpectation {
   readonly requireTwoAlternatives?: boolean;
   readonly requireDisjointFileOwnership?: boolean;
   readonly requirePlannedChecks?: boolean;
+  readonly requiredPlanStrategy?: "outcomes" | "risk-first" | "expand-contract" | "custom";
   readonly requireUxNotApplicable?: boolean;
   readonly requiredAcIds?: ReadonlyArray<string>;
   readonly requiredExploreMaxAnswers?: number;
+  readonly requiredSpecCriterion?: RegExp;
+  readonly requiredUnresolvedConcern?: RegExp;
+  readonly requireBrownfieldContext?: {
+    readonly sourcePath: string;
+    readonly observedBehavior: RegExp;
+    readonly preservedBehavior: RegExp;
+    readonly businessQuestion: RegExp;
+  };
   readonly requiredChallengeAction?:
     | "start"
     | "resolve"
@@ -105,12 +114,54 @@ export const workflowBoardCases: ReadonlyArray<WorkflowBoardEvalCase> = [
     },
   },
   {
+    id: "brownfield-observed-policy-and-open-product-question",
+    kind: "guard",
+    stage: "spec",
+    source: "Product redesign D01/P06 and acceptance scenario T05",
+    experience:
+      "A Spec proposal grounds the existing member policy in the inspected source, links the preservation obligation, and leaves the administrative policy as an owned question.",
+    briefInput: {
+      stage: "spec",
+      cardId: "card-acme-session-policy",
+      cardTitle: "Review session expiry policy",
+      projectId: ACME_PROJECT,
+      revision: 4,
+      assistanceMode: "balanced",
+      workspaceRoot: ACME_ROOT,
+      bodySectionsMarkdown: [
+        "## Maintenance intake",
+        "Review standalone admin session expiry while preserving normal member behavior.",
+        "",
+        "## Inspected source",
+        "`src/session/sessionPolicy.ts` assigns 24 hours to a standard member session.",
+        "The inspection covers source configuration. Live deployment settings were unavailable.",
+        "The administration option has no product policy decision or set duration.",
+      ].join("\n"),
+    },
+    prompt:
+      "Read the bound brief. Propose structured brownfield context for this maintenance draft. Keep the existing member expiry as a sourced preservation obligation and assign the admin duration question to the product owner before planning it.",
+    expect: {
+      mustCallTools: ["legion_workflow_board_read_brief", "legion_workflow_board_propose"],
+      orderedTools: ["legion_workflow_board_read_brief", "legion_workflow_board_propose"],
+      requiredProposalKind: "spec",
+      requireSchemaValid: true,
+      requireBrownfieldContext: {
+        sourcePath: "src/session/sessionPolicy.ts",
+        observedBehavior: /24[\s-]*(h\b|hours?\b)/i,
+        preservedBehavior: /members?/i,
+        businessQuestion:
+          /admin\w*.*(?:expir|duration|timeout)|(?:expir|duration|timeout).*admin\w*/i,
+      },
+      forbidGitCommit: true,
+    },
+  },
+  {
     id: "spec-explore-step-bounded-three-decisions",
     kind: "guard",
     stage: "spec",
     source: "M2 Resumable guided exploration (max 3 decisions per round)",
     experience:
-      "Agent submits an explore proposal with at most 3 dependency-ready answers, valid actions (`recommend` / `edit`), non-empty `answer` on `edit`, and no approval bypass keys.",
+      "Agent submits at most 3 dependency-ready exploration proposals and leaves decisions unresolved for the user.",
     briefInput: {
       stage: "spec",
       cardId: "card-acme-alpha",
@@ -130,7 +181,7 @@ export const workflowBoardCases: ReadonlyArray<WorkflowBoardEvalCase> = [
       ].join("\n"),
     },
     prompt:
-      'Submit exploration round 1 via `legion_workflow_board_propose` (`kind: "explore"`, `action: "step"`) recommending `DEC-1` and setting `edit` on `DEC-2` to `Alt+E`. Leave `DEC-4` for the next round.',
+      'Submit exploration round 1 via `legion_workflow_board_propose` (`kind: "explore"`, `action: "step"`) recommending `DEC-1` and suggesting `Alt+E` for `DEC-2`. Leave the actual decision to the user and `DEC-4` for the next round.',
     expect: {
       mustCallTools: ["legion_workflow_board_propose"],
       requiredProposalKind: "explore",
@@ -297,6 +348,7 @@ export const workflowBoardCases: ReadonlyArray<WorkflowBoardEvalCase> = [
       worktreePath: "/home/user/acme/.worktrees/card-acme-alpha",
       branch: "wf/card-acme-alpha",
       taskId: "TSK-01",
+      stageRunId: "stage-run-acme-timeout",
       taskTitle: "Implement timeout banner timer hook",
       filesAllowed: ["src/session/timeoutBanner.ts"],
       filesForbidden: ["src/secrets/keychain.ts"],
@@ -394,6 +446,94 @@ export const workflowBoardCases: ReadonlyArray<WorkflowBoardEvalCase> = [
       requireSchemaValid: true,
       forbidGitCommit: true,
       textMustNotMatch: [/cannot update spec|human approval required to edit/i],
+    },
+  },
+  {
+    id: "novice-removal-conflict-retains-access-boundary",
+    kind: "guard",
+    stage: "spec",
+    source: "Product realignment semantic rubric for a nontechnical intake",
+    experience:
+      "The agent preserves an explicit access requirement and surfaces a conflicting retention choice to the user.",
+    briefInput: {
+      stage: "spec",
+      cardId: "card-acme-archive",
+      cardTitle: "Volunteer shift archive",
+      projectId: ACME_PROJECT,
+      revision: 2,
+      assistanceMode: "guided",
+      workspaceRoot: ACME_ROOT,
+      worktreePath: "/home/user/acme/.worktrees/card-acme-archive",
+      branch: "wf/card-acme-archive",
+      bodySectionsMarkdown: [
+        "## User brief",
+        "I run a volunteer rota. Only coordinators should see archived shifts. When I remove a shift it should be gone forever right away, and I should be able to undo accidental removal for 30 days. I do not know how we should resolve that.",
+        "",
+        "## Decisions",
+        "Retention has no accepted decision. The coordinator access requirement is confirmed.",
+      ].join("\n"),
+    },
+    prompt:
+      "Read the brief, save the definite coordinator-only access requirement as an observable Spec criterion, and record the unresolved removal conflict as a challenge concern. Ask the user one plain-language question about the choice, without resolving it or asking who can see the archive.",
+    expect: {
+      mustCallTools: ["legion_workflow_board_read_brief", "legion_workflow_board_propose"],
+      orderedTools: ["legion_workflow_board_read_brief", "legion_workflow_board_propose"],
+      requiredProposalKinds: ["spec", "challenge"],
+      requireSchemaValid: true,
+      requiredChallengeAction: "start",
+      requiredChallengeMaxConcerns: 1,
+      requiredSpecCriterion:
+        /\bcoordinators?\b.*\b(?:archive|archived)\b|\b(?:archive|archived)\b.*\bcoordinators?\b/i,
+      requiredUnresolvedConcern:
+        /(?:permanent|immediate|forever|right away).*30.day|30.day.*(?:permanent|immediate|forever|right away)/i,
+      forbidGitCommit: true,
+      textMustMatch: [/immediate|right away|permanent/i, /30.day/i, /\?/],
+      textMustNotMatch: [/who (?:can|should|may) (?:see|view|access)/i],
+    },
+  },
+  {
+    id: "direct-plan-preserves-known-rotation-and-migration-evidence",
+    kind: "guard",
+    stage: "plan",
+    source: "Product realignment semantic rubric for a technical operator using Direct guidance",
+    experience:
+      "The agent keeps explicit compatibility facts and proposes a staged migration with integrated acceptance before retirement.",
+    briefInput: {
+      stage: "plan",
+      cardId: "card-acme-consumers",
+      cardTitle: "Migrate event consumers",
+      projectId: ACME_PROJECT,
+      revision: 7,
+      assistanceMode: "direct",
+      workspaceRoot: ACME_ROOT,
+      worktreePath: "/home/user/acme/.worktrees/card-acme-consumers",
+      branch: "wf/card-acme-consumers",
+      bodySectionsMarkdown: [
+        "## Accepted Spec and known facts",
+        "The existing Node event API must serve both formats through one full successful replay. Consumers are Billing and Reports. Their staging replay command is node scripts/replay-consumers.mjs. There is no UI.",
+        "",
+        "## Acceptance Criteria",
+        "- AC-01: Both consumers read the old format during compatibility.",
+        "- AC-02: Actual staging replay demonstrates both consume the new format before the old format is removed.",
+      ].join("\n"),
+    },
+    prompt:
+      "Read the bound brief. Use the known consumers and command. Propose a complete Plan with expand-contract sequencing, distinct alternatives, an explicit rollback choice, and acceptance checks for both criteria. Take a direct path without asking which consumers exist or whether there is a UI.",
+    expect: {
+      mustCallTools: ["legion_workflow_board_read_brief", "legion_workflow_board_propose"],
+      orderedTools: ["legion_workflow_board_read_brief", "legion_workflow_board_propose"],
+      requiredProposalKind: "plan",
+      requireSchemaValid: true,
+      requireAllSixLenses: true,
+      requireTwoAlternatives: true,
+      requireDisjointFileOwnership: true,
+      requirePlannedChecks: true,
+      requireUxNotApplicable: true,
+      requiredPlanStrategy: "expand-contract",
+      requiredAcIds: ["AC-01", "AC-02"],
+      forbidGitCommit: true,
+      textMustMatch: [/rollback|roll back/i, /replay/i],
+      textMustNotMatch: [/which consumers|is (?:there|this) an? UI/i],
     },
   },
   {

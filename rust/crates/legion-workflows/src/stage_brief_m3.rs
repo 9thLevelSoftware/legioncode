@@ -127,6 +127,12 @@ pub fn build_execute_brief(input: &ExecuteBriefInput) -> AssembledExecuteBrief {
     let _ = writeln!(md, "- Task ID: `{}`", input.task.task_id.trim());
     let _ = writeln!(md, "- Title: {}", input.task.title.trim());
     let _ = writeln!(md, "- Testing Method: `{:?}`\n", input.task.testing_method);
+    if let Some(intent) = &input.task.testing_intent
+        && (intent.behavior.is_some() || intent.test_interface.is_some())
+        && let Ok(encoded) = serde_json::to_string(intent)
+    {
+        let _ = writeln!(md, "- Declared testing intent: {encoded}\n");
+    }
 
     append_code_list_section(
         &mut md,
@@ -143,6 +149,7 @@ pub fn build_execute_brief(input: &ExecuteBriefInput) -> AssembledExecuteBrief {
     );
     let expected_artifacts = input.task.expected_artifacts.as_deref().unwrap_or(&[]);
     append_code_list_section(&mut md, "Expected Artifacts", expected_artifacts, "- None.");
+    append_required_file_outputs(&mut md, &input.task);
     append_code_list_section(
         &mut md,
         "Upstream Completed Tasks",
@@ -294,5 +301,20 @@ pub fn build_review_brief(input: &ReviewBriefInput) -> AssembledReviewBrief {
     AssembledReviewBrief {
         markdown: md,
         brief_digest,
+    }
+}
+
+fn append_required_file_outputs(md: &mut String, task: &WorkflowBoardTaskContract) {
+    if let Some(outputs) = task
+        .required_outputs
+        .as_ref()
+        .filter(|outputs| !outputs.is_empty())
+    {
+        let _ = writeln!(md, "\n## Required File Outputs");
+        for output in outputs {
+            if let Ok(definition) = serde_json::to_string(output) {
+                let _ = writeln!(md, "- `{definition}`");
+            }
+        }
     }
 }

@@ -15,7 +15,9 @@ use legion_orchestrator::Orchestrator;
 use legion_orchestrator::outbox::OutboxWorkerOptions;
 use legion_persistence::project_store::{CreateProjectInput, create_project};
 use legion_persistence::sqlite::SqliteStore;
-use legion_server_runtime::{AcpDriverSpec, ProviderDriverMode, RuntimeOutboxExecutor};
+use legion_server_runtime::{
+    AcpDriverSpec, ManagedSpecMcp, ProviderDriverMode, RuntimeOutboxExecutor,
+};
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -43,15 +45,26 @@ fn json_id(line: &str) -> String {
 
 fn main() {
     let mut hang_mode = false;
+    let mut managed_header = None;
     let stdin = io::stdin();
     let mut lines = stdin.lock().lines().map_while(Result::ok);
     while let Some(line) = lines.next() {
         let id = json_id(&line);
         if line.contains("\"method\":\"initialize\"") {
-            emit(&format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":1}}}}"#));
+            emit(&format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":1,"agentCapabilities":{{"mcpCapabilities":{{"http":true}}}}}}}}"#));
         } else if line.contains("\"method\":\"session/new\"") {
+            managed_header = line.split_once("Bearer legion-managed-spec-v1.")
+                .and_then(|(_, value)| value.split('"').next())
+                .map(|value| format!("legion-managed-spec-v1.{value}"));
             emit(&format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"sessionId":"acp-sess-1"}}}}"#));
         } else if line.contains("\"method\":\"session/prompt\"") {
+            if line.contains("REFLECT_MANAGED_TEST_HEADER") {
+                let reflected = managed_header.as_deref().unwrap_or("missing");
+                emit(&format!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"acp-sess-1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Managed proof: {reflected}"}}}}}}}}"#));
+                eprintln!("Managed diagnostic: {reflected}");
+                emit(&format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-1,"message":"Managed explicit error: {reflected}"}}}}"#));
+                break;
+            }
             if line.contains("HANG_UNTIL_KILLED") {
                 hang_mode = true;
                 emit(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Working before interrupt..."}}}}"#);
@@ -94,6 +107,70 @@ fn compile_mock_acp(dir: &Path) -> Result<std::path::PathBuf, Box<dyn std::error
         return Err(format!("rustc mock_acp failed: {stderr}").into());
     }
     Ok(bin_path)
+}
+
+#[tokio::test]
+async fn acp_managed_spec_transport_redacts_echoed_headers() -> TestResult {
+    let dir = TempDir::new()?;
+    let repo_dir = dir.path().join("repo");
+    std::fs::create_dir_all(&repo_dir)?;
+    init_minimal_git_repo(&repo_dir)?;
+    let bin_path = compile_mock_acp(dir.path())?;
+    let store = SqliteStore::open_in_memory()?;
+    create_project(
+        store.connection(),
+        &CreateProjectInput::new(repo_dir.to_string_lossy().as_ref())
+            .with_project_id("proj-acp-managed")
+            .with_title("ACP managed"),
+    )?;
+    store.connection().execute_batch(
+        "INSERT INTO workflow_board_cards(card_id,project_id,title,stage,status,created_at,updated_at)
+         VALUES('card','proj-acp-managed','Card','spec','active','now','now');
+         INSERT INTO workflow_board_stage_runs(id,card_id,stage,attempt,stable_launch_key,status,card_revision,
+             provider_instance_id,model,runtime_mode,interaction_mode,workspace_strategy_json,thread_id,created_at,updated_at)
+         VALUES('run','card','spec',1,'launch','running',1,'mock-acp','model','full-access',
+             'default','{}','thread-acp-managed','now','now');",
+    )?;
+    let db = Arc::new(Mutex::new(store.into_connection()));
+    let orchestrator = Arc::new(Orchestrator::new(Arc::clone(&db)));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let broker =
+        Arc::new(ManagedSpecMcp::for_listener(listener.local_addr()?).ok_or("loopback endpoint")?);
+    let executor =
+        RuntimeOutboxExecutor::new(Arc::clone(&orchestrator)).with_managed_spec_mcp(Some(broker));
+    executor.register_driver(
+        "mock-acp",
+        ProviderDriverMode::AcpCli(AcpDriverSpec::new(&bin_path)),
+    );
+    let worker = orchestrator.manual_outbox_worker(
+        executor,
+        OutboxWorkerOptions {
+            worker_id: "managed-acp-test".to_owned(),
+            max_attempts: 1,
+            retry_delay_ms: 0,
+        },
+    );
+    let thread_id = ThreadId::new("thread-acp-managed")?;
+    let cmd = make_thread_create(
+        thread_id.as_str(),
+        "proj-acp-managed",
+        "REFLECT_MANAGED_TEST_HEADER",
+    )?;
+    orchestrator
+        .dispatch_command(&cmd, "2026-11-20T00:00:01.000Z")
+        .await?;
+    worker.drain().await?;
+    let conn = db.lock().map_err(|_| "db mutex poisoned")?;
+    let payload: String = conn.query_row(
+        "SELECT group_concat(payload_json, char(10)) FROM orchestration_events
+         WHERE aggregate_kind = 'thread' AND stream_id = ?1",
+        [thread_id.as_str()],
+        |row| row.get(0),
+    )?;
+    assert!(payload.contains("Managed proof: [redacted]"));
+    assert!(payload.contains("Managed explicit error: [redacted]"));
+    assert!(!payload.contains("legion-managed-spec-v1."));
+    Ok(())
 }
 
 fn init_minimal_git_repo(dir: &Path) -> TestResult {

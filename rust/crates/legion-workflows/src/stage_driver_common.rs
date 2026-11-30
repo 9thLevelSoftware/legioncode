@@ -217,6 +217,7 @@ pub(crate) fn stage_payload_schema() -> Map<String, Value> {
                 "required": ["instanceId", "model"]
             },
             "runtimeMode": { "type": "string", "minLength": 1 },
+            "effectiveAssurance": {},
             "interactionMode": { "type": "string", "minLength": 1 },
             "workspaceStrategy": { "type": "object" },
             "environmentId": { "type": ["string", "null"] },

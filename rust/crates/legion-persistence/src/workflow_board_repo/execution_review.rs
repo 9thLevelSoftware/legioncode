@@ -57,11 +57,12 @@ pub fn record_review_run(
         .snapshot_digest
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    if let Some(current_snap) = existing
-        .product_snapshot_digest
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    if verdict != "failed"
+        && let Some(current_snap) = existing
+            .product_snapshot_digest
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
         && trimmed_input_snap != Some(current_snap)
     {
         return Err(WorkflowBoardRepoError::PreconditionFailed(format!(
@@ -103,7 +104,8 @@ fn persist_review_run_and_findings(
     now: &str,
 ) -> Result<(), WorkflowBoardRepoError> {
     archive_and_insert_review_run(conn, existing, input, now)?;
-    insert_review_findings_and_finalize_card(conn, existing, input, now)
+    insert_review_findings_and_finalize_card(conn, existing, input, now)?;
+    super::review_remediation::capture_review(conn, existing, input.review_id)
 }
 
 fn archive_and_insert_review_run(
@@ -170,6 +172,8 @@ fn archive_and_insert_review_run(
         operation: "insert_review_run",
         source,
     })?;
+    conn.execute("UPDATE workflow_board_review_runs SET source_capture_required=EXISTS(SELECT 1 FROM workflow_board_review_source_captures WHERE stage_run_id=?2) WHERE id=?1",params![review_id,input.stage_run_id]).map_err(|source|WorkflowBoardRepoError::Sqlite{operation:"bind_review_source_requirement",source})?;
+
     Ok(())
 }
 

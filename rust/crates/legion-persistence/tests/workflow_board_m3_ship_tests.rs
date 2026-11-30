@@ -144,6 +144,9 @@ fn record_finding_and_manual_acceptance(
     let manual = record_manual_acceptance(
         conn,
         &RecordManualAcceptanceInput {
+            expected_procedure_digest: None,
+            boundary: None,
+            applicability_observation: None,
             card_id: "card-ship",
             revision_id: "r-ac-2",
             expected_revision: resolved_f.planning.card_detail.card.revision,
@@ -256,6 +259,9 @@ fn verify_ship_and_amendment(conn: &rusqlite::Connection, resumed_rev: i64, t: &
         record_manual_acceptance(
             conn,
             &RecordManualAcceptanceInput {
+                expected_procedure_digest: None,
+                boundary: None,
+                applicability_observation: None,
                 card_id: "card-ship",
                 revision_id: "r-ac-shipped-fail",
                 expected_revision: shipped.planning.card_detail.card.revision,
@@ -275,6 +281,7 @@ fn verify_ship_and_amendment(conn: &rusqlite::Connection, resumed_rev: i64, t: &
     let amended = propose_amendment(
         conn,
         &ProposeAmendmentInput {
+            change_disposition: None,
             card_id: "card-ship",
             revision_id: "r-amend",
             amendment_id: "am-1",
@@ -296,6 +303,7 @@ fn verify_ship_and_amendment(conn: &rusqlite::Connection, resumed_rev: i64, t: &
     let retried = retry_step(
         conn,
         &RetryStepInput {
+            change_disposition: None,
             card_id: "card-ship",
             revision_id: "r-retry",
             expected_revision: amended.planning.card_detail.card.revision,
@@ -385,5 +393,79 @@ fn snapshot_mismatch_blocks_review_and_ship_and_check_receipt_preserves_paused_a
         Some("Pause before check")
     );
     assert_eq!(paused_card.paused_at.as_deref(), Some(t));
+    verify_resume_check_recovery(conn, paused_card.revision, t)?;
+    Ok(())
+}
+
+fn verify_resume_check_recovery(conn: &rusqlite::Connection, revision: i64, t: &str) -> TestResult {
+    let blocked = resume_card(
+        conn,
+        &ResumeCardInput {
+            card_id: "card-snap-guard",
+            revision_id: "r-resume-failed-check",
+            expected_revision: revision,
+            note: None,
+        },
+        t,
+    )?;
+    let card = &blocked.planning.card_detail.card;
+    assert_eq!(card.status, "blocked");
+    assert_eq!(card.next_action.as_deref(), Some("retry_check"));
+    let paused = pause_card(
+        conn,
+        &PauseCardInput {
+            card_id: "card-snap-guard",
+            revision_id: "r-pause-failed-check",
+            expected_revision: card.revision,
+            reason: Some("Wait for actual Check recovery"),
+        },
+        t,
+    )?;
+    let cmd = vec!["cargo".to_owned(), "test".to_owned()];
+    let recovered = record_check_receipt(
+        conn,
+        &RecordCheckReceiptInput {
+            card_id: "card-snap-guard",
+            revision_id: "r-pass-paused-check",
+            receipt_id: "receipt-paused-recovery",
+            expected_revision: paused.planning.card_detail.card.revision,
+            check_id: "chk-1",
+            argv: &cmd,
+            status: "passed",
+            exit_code: Some(0),
+            log_ref: None,
+            stdout_excerpt: None,
+            stderr_excerpt: None,
+            duration_ms: None,
+            snapshot_digest: "sha256:snap-v2",
+            commit_sha: None,
+        },
+        t,
+    )?;
+    assert_eq!(recovered.planning.card_detail.card.status, "paused");
+    assert_eq!(
+        recovered
+            .planning
+            .card_detail
+            .card
+            .paused_from_status
+            .as_deref(),
+        Some("active")
+    );
+    let resumed = resume_card(
+        conn,
+        &ResumeCardInput {
+            card_id: "card-snap-guard",
+            revision_id: "r-resume-passed-check",
+            expected_revision: recovered.planning.card_detail.card.revision,
+            note: None,
+        },
+        t,
+    )?;
+    assert_eq!(resumed.planning.card_detail.card.status, "active");
+    assert_eq!(
+        resumed.planning.card_detail.card.next_action.as_deref(),
+        Some("continue_stage")
+    );
     Ok(())
 }

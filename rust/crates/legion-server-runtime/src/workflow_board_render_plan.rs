@@ -10,6 +10,16 @@ use legion_contracts::workflow_board::{
 
 use crate::workflow_board_types::enum_as_str;
 
+fn render_immutable_candidates(md: &mut String, plan: &WorkflowBoardPlanDocument) {
+    if let Some(candidates) = &plan.immutable_check_candidates {
+        let _ = writeln!(
+            md,
+            "- Immutable Check Candidates: {}",
+            serde_json::to_string(candidates).unwrap_or_default()
+        );
+    }
+}
+
 /// Renders `.legion/workflows/<card-id>/design.md` from the M2 plan document.
 #[must_use]
 pub(crate) fn render_design_markdown(
@@ -20,9 +30,17 @@ pub(crate) fn render_design_markdown(
     let mut md = String::new();
     let _ = writeln!(md, "# Design: {}\n", title.trim());
     let _ = writeln!(md, "- Card ID: `{card_id}`");
+    render_immutable_candidates(&mut md, plan);
     let _ = writeln!(md, "- Updated At: `{}`\n", plan.updated_at);
 
     let _ = writeln!(md, "## Design Lenses");
+    if let Some(artifacts) = &plan.preparation_artifacts {
+        let _ = writeln!(
+            md,
+            "## Native Preparation Artifacts\n\n```json\n{}\n```\n",
+            serde_json::to_string_pretty(artifacts).unwrap_or_default()
+        );
+    }
     if plan.lenses.is_empty() {
         let _ = writeln!(md, "- None recorded.\n");
     } else {
@@ -84,6 +102,14 @@ pub(crate) fn render_plan_markdown(
 ) -> String {
     let mut md = String::new();
     let _ = writeln!(md, "# Plan: {}\n", title.trim());
+    render_immutable_candidates(&mut md, plan);
+    if let Some(artifacts) = &plan.preparation_artifacts {
+        let _ = writeln!(
+            md,
+            "## Native Preparation Artifacts\n\n```json\n{}\n```\n",
+            serde_json::to_string_pretty(artifacts).unwrap_or_default()
+        );
+    }
     let _ = writeln!(md, "- Card ID: `{card_id}`");
     let _ = writeln!(
         md,
@@ -96,16 +122,27 @@ pub(crate) fn render_plan_markdown(
     if let Some(ref rat) = plan.strategy_rationale {
         let _ = writeln!(md, "- Strategy Rationale: {}", rat.trim());
     }
+    if let Some(metadata) = plan.strategy_metadata.as_ref().filter(|metadata| {
+        metadata.probe_exit_criterion().is_some() || metadata.retirement_gate().is_some()
+    }) {
+        let _ = writeln!(
+            md,
+            "- Strategy Evidence Contract: {}",
+            serde_json::to_string(metadata).unwrap_or_default()
+        );
+    }
     let _ = writeln!(
         md,
         "- Task Granularity: `{}`",
         plan.granularity
             .as_ref()
             .and_then(enum_as_str)
-            .unwrap_or_else(|| "balanced".to_owned())
+            .unwrap_or_else(|| "unset".to_owned())
     );
     let _ = writeln!(md, "- Updated At: `{}`\n", plan.updated_at);
 
+    render_exclusive_resources(&mut md, plan);
+    render_preventive_controls(&mut md, plan);
     let _ = writeln!(md, "## Tasks");
     if plan.tasks.is_empty() {
         let _ = writeln!(md, "- None defined.\n");
@@ -125,6 +162,8 @@ pub(crate) fn render_plan_markdown(
                 dep_text,
                 t.files_allowed.join(", ")
             );
+            append_testing_intent(&mut md, t);
+            append_required_outputs(&mut md, t);
         }
         let _ = writeln!(md);
     }
@@ -135,6 +174,9 @@ pub(crate) fn render_plan_markdown(
     } else {
         for ch in &plan.checks {
             let _ = writeln!(md, "- `{}`: `{}`", ch.id, ch.argv.join(" "));
+            if let Some(owner) = &ch.owner_task_id {
+                let _ = writeln!(md, "  Responsible task: `{owner}`");
+            }
         }
         let _ = writeln!(md);
     }
@@ -145,9 +187,33 @@ pub(crate) fn render_plan_markdown(
     } else {
         for m in &plan.ac_mappings {
             let _ = writeln!(md, "- **{}** ({})", m.criterion_id, describe_ac_mapping(m));
+            if let Some(procedure) = &m.acceptance_procedure
+                && let Ok(json) = serde_json::to_string(procedure)
+            {
+                let _ = writeln!(md, "  Approved method definition: `{json}`");
+            }
         }
     }
+    if let Some(catalog) = &plan.acceptance_method_catalog
+        && let Ok(json) = serde_json::to_string_pretty(catalog)
+    {
+        let _ = writeln!(
+            md,
+            "\n## Approved Acceptance Method Catalog\n\n```json\n{json}\n```"
+        );
+    }
+
     md
+}
+
+fn render_exclusive_resources(md: &mut String, plan: &WorkflowBoardPlanDocument) {
+    if let Some(resources) = &plan.exclusive_resources {
+        let _ = writeln!(
+            md,
+            "## Exclusive resources\n\n```json\n{}\n```\n",
+            serde_json::to_string_pretty(resources).unwrap_or_default()
+        );
+    }
 }
 
 /// Renders `.legion/workflows/<card-id>/tasks/<TSK-ID>.md`.
@@ -193,6 +259,8 @@ pub(crate) fn render_task_contract_markdown(
         "## Files Forbidden\n{}\n",
         format_code_bullets(task.files_forbidden.as_deref().unwrap_or(&[]), "- None")
     );
+    append_testing_intent(&mut md, task);
+    append_required_outputs(&mut md, task);
     if let Some(ref lim) = task.testing_limitations {
         let _ = writeln!(md, "## Testing Limitations\n{}\n", lim.trim());
     }
@@ -275,4 +343,37 @@ fn escape_html(raw: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+fn append_testing_intent(md: &mut String, task: &WorkflowBoardTaskContract) {
+    if let Some(intent) = &task.testing_intent
+        && (intent.behavior.is_some()
+            || intent.test_interface.is_some()
+            || intent.order_evidence().is_some())
+        && let Ok(encoded) = serde_json::to_string(intent)
+    {
+        let _ = writeln!(md, "  - Declared testing intent: {encoded}");
+    }
+}
+
+fn append_required_outputs(md: &mut String, task: &WorkflowBoardTaskContract) {
+    for output in task.required_outputs.iter().flatten() {
+        if let Ok(definition) = serde_json::to_string(output) {
+            let _ = writeln!(md, "- Required output: `{definition}`");
+        }
+    }
+}
+
+fn render_preventive_controls(md: &mut String, plan: &WorkflowBoardPlanDocument) {
+    if let Some(controls) = &plan.required_preventive_controls {
+        for control in controls {
+            let _ = writeln!(
+                md,
+                "- Required Preventive Control: {:?} / {:?} / {}",
+                control.control,
+                control.stage,
+                control.check_id.as_deref().unwrap_or("stage")
+            );
+        }
+    }
 }

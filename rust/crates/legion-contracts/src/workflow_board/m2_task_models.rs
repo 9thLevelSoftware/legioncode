@@ -30,6 +30,42 @@ pub enum WorkflowBoardTaskTestingMethod {
     ExistingChecks,
 }
 
+/// Declared behavior and interface for the task's intended verification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBoardTaskTestingIntent {
+    #[serde(
+        default,
+        skip_serializing_if = "crate::orchestration::PatchValue::is_absent"
+    )]
+    pub order_evidence:
+        crate::orchestration::PatchValue<super::WorkflowBoardTaskTestingOrderEvidence>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_some"
+    )]
+    pub behavior: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_some"
+    )]
+    pub test_interface: Option<String>,
+}
+
+impl WorkflowBoardTaskTestingIntent {
+    #[must_use]
+    pub fn order_evidence(&self) -> Option<&super::WorkflowBoardTaskTestingOrderEvidence> {
+        match &self.order_evidence {
+            crate::orchestration::PatchValue::Set(evidence) => Some(evidence),
+            crate::orchestration::PatchValue::Absent | crate::orchestration::PatchValue::Null => {
+                None
+            }
+        }
+    }
+}
+
 /// Task lifecycle status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +86,27 @@ pub enum WorkflowBoardTaskStatus {
     Skipped,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBoardRequiredTaskOutput {
+    pub path: String,
+    pub change: WorkflowBoardRequiredOutputChange,
+    pub content: WorkflowBoardRequiredOutputContent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkflowBoardRequiredOutputChange {
+    NewOrChanged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkflowBoardRequiredOutputContent {
+    Present,
+    Nonempty,
+}
+
 /// Task contract inside a card's execution DAG.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +116,8 @@ pub struct WorkflowBoardTaskContract {
     pub id: Option<String>,
     /// Unique task identifier within the card (e.g. `TSK-0001`).
     pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     /// Human-readable task title.
     pub title: String,
     /// Upstream dependency task IDs.
@@ -78,11 +137,15 @@ pub struct WorkflowBoardTaskContract {
     /// Expected deliverable artifact keys.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_artifacts: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_outputs: Option<Vec<WorkflowBoardRequiredTaskOutput>>,
     /// Argv-only verification commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification_commands: Option<Vec<Vec<String>>>,
     /// Assigned testing method.
     pub testing_method: WorkflowBoardTaskTestingMethod,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub testing_intent: Option<WorkflowBoardTaskTestingIntent>,
     /// Optional testing limitation note.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub testing_limitations: Option<String>,
@@ -100,6 +163,8 @@ impl<'de> Deserialize<'de> for WorkflowBoardTaskContract {
             id: Option<String>,
             #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
             task_id: String,
+            #[serde(default, deserialize_with = "deserialize_opt_trimmed_non_empty")]
+            parent_id: Option<String>,
             #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
             title: String,
             #[serde(
@@ -126,9 +191,13 @@ impl<'de> Deserialize<'de> for WorkflowBoardTaskContract {
             files_forbidden: Option<Vec<String>>,
             #[serde(default, deserialize_with = "deserialize_present_artifact_key_vec")]
             expected_artifacts: Option<Vec<String>>,
+            #[serde(default, deserialize_with = "deserialize_present_some")]
+            required_outputs: Option<Vec<WorkflowBoardRequiredTaskOutput>>,
             #[serde(default, deserialize_with = "deserialize_present_argv_command_vec")]
             verification_commands: Option<Vec<Vec<String>>>,
             testing_method: WorkflowBoardTaskTestingMethod,
+            #[serde(default, deserialize_with = "deserialize_present_some")]
+            testing_intent: Option<WorkflowBoardTaskTestingIntent>,
             #[serde(default)]
             testing_limitations: Option<String>,
             #[serde(default, deserialize_with = "deserialize_present_some")]
@@ -138,6 +207,7 @@ impl<'de> Deserialize<'de> for WorkflowBoardTaskContract {
         let task = Self {
             id: raw.id,
             task_id: raw.task_id,
+            parent_id: raw.parent_id,
             title: raw.title,
             depends_on: raw.depends_on,
             blocked_by: raw.blocked_by,
@@ -145,8 +215,10 @@ impl<'de> Deserialize<'de> for WorkflowBoardTaskContract {
             files_allowed: raw.files_allowed,
             files_forbidden: raw.files_forbidden,
             expected_artifacts: raw.expected_artifacts,
+            required_outputs: raw.required_outputs,
             verification_commands: raw.verification_commands,
             testing_method: raw.testing_method,
+            testing_intent: raw.testing_intent,
             testing_limitations: raw.testing_limitations,
             status: raw.status,
         };
@@ -159,6 +231,12 @@ impl<'de> Deserialize<'de> for WorkflowBoardTaskContract {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardPlannedCheck {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_trimmed_non_empty"
+    )]
+    pub owner_task_id: Option<String>,
     /// Check identifier.
     #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
     pub id: String,
@@ -193,6 +271,8 @@ pub enum WorkflowBoardEvidenceMethod {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardAcEvidenceMapping {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_procedure: Option<super::WorkflowBoardAcceptanceProcedure>,
     /// Target acceptance criterion ID.
     pub criterion_id: String,
     /// Evidence method.
@@ -222,6 +302,8 @@ impl<'de> Deserialize<'de> for WorkflowBoardAcEvidenceMapping {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Raw {
+            #[serde(default, deserialize_with = "deserialize_present_some")]
+            acceptance_procedure: Option<super::WorkflowBoardAcceptanceProcedure>,
             #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
             criterion_id: String,
             method: WorkflowBoardEvidenceMethod,
@@ -243,6 +325,7 @@ impl<'de> Deserialize<'de> for WorkflowBoardAcEvidenceMapping {
         }
         let raw = Raw::deserialize(deserializer)?;
         let mapping = Self {
+            acceptance_procedure: raw.acceptance_procedure,
             criterion_id: raw.criterion_id,
             method: raw.method,
             check_ids: raw.check_ids,
@@ -261,6 +344,28 @@ impl<'de> Deserialize<'de> for WorkflowBoardAcEvidenceMapping {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardPlanDocument {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::deserialize_required_preventive_controls"
+    )]
+    pub required_preventive_controls: Option<Vec<super::WorkflowBoardRequiredPreventiveControl>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::deserialize_present_some"
+    )]
+    pub exclusive_resources: Option<Vec<super::WorkflowBoardExclusiveResource>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::deserialize_present_some"
+    )]
+    pub immutable_check_candidates: Option<Vec<WorkflowBoardImmutableCheckCandidate>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparation_artifacts: Option<Vec<super::WorkflowBoardPreparationArtifact>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_method_catalog: Option<Vec<super::AcceptanceMethodCatalogEntry>>,
     /// Design lens entries.
     pub lenses: Vec<WorkflowBoardPlanLensEntry>,
     /// Compared architectural alternatives.
@@ -294,6 +399,14 @@ pub struct WorkflowBoardPlanDocument {
     pub tasks_digest: Option<String>,
     /// Last update ISO-8601 timestamp.
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBoardImmutableCheckCandidate {
+    pub check_id: String,
+    pub path: String,
+    pub digest: String,
 }
 
 /// Valid earlier target stages for `workflowBoard.returnForRevision`.

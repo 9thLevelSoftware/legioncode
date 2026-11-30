@@ -5,9 +5,10 @@ use legion_contracts::ids::{
     ProjectId, RunId, ThreadId, WorkflowBoardApprovalId, WorkflowBoardStageRunId, WorkflowCardId,
 };
 use legion_contracts::workflow_board::{
-    ProjectWorkflowBoardSnapshot, WorkflowBoardApprovalReceipt, WorkflowBoardCardStatus,
-    WorkflowBoardCardSummary, WorkflowBoardDeliveryStatus, WorkflowBoardRequestError,
-    WorkflowBoardRevisionEntry, WorkflowBoardStageRunLink,
+    ProjectWorkflowBoardSnapshot, WorkflowBoardApprovalReceipt, WorkflowBoardApprovalStatus,
+    WorkflowBoardCardStatus, WorkflowBoardCardSummary, WorkflowBoardDeliveryReceiptStatus,
+    WorkflowBoardDeliveryStatus, WorkflowBoardRequestError, WorkflowBoardRevisionEntry,
+    WorkflowBoardStageRunLink,
 };
 use legion_persistence::workflow_board_repo::types::{
     ApprovalRow, BoardSnapshot, CardDetail, CardSummary, RevisionRow, StageRunRow,
@@ -20,21 +21,49 @@ use crate::workflow_board_types::{
 
 fn hydrate_card_status(
     raw_status: &str,
+    plan_status: Option<WorkflowBoardApprovalStatus>,
+    receipt_status: Option<WorkflowBoardDeliveryReceiptStatus>,
 ) -> Result<(WorkflowBoardCardStatus, Option<WorkflowBoardDeliveryStatus>), WorkflowBoardRequestError>
 {
     if raw_status == "shipped" {
         return Ok((
             WorkflowBoardCardStatus::Completed,
-            Some(WorkflowBoardDeliveryStatus::Shipped),
+            Some(shipped_delivery_status(plan_status, receipt_status)),
         ));
     }
     Ok((parse_enum(raw_status, "status")?, None))
 }
 
+pub(crate) fn shipped_delivery_status(
+    plan_status: Option<WorkflowBoardApprovalStatus>,
+    receipt_status: Option<WorkflowBoardDeliveryReceiptStatus>,
+) -> WorkflowBoardDeliveryStatus {
+    if plan_status == Some(WorkflowBoardApprovalStatus::Stale)
+        || receipt_status.is_some_and(|status| {
+            !matches!(
+                status,
+                WorkflowBoardDeliveryReceiptStatus::Shipped
+                    | WorkflowBoardDeliveryReceiptStatus::Valid
+            )
+        })
+    {
+        WorkflowBoardDeliveryStatus::Blocked
+    } else {
+        WorkflowBoardDeliveryStatus::Shipped
+    }
+}
+
 pub(crate) fn to_card_summary(
     row: &CardSummary,
 ) -> Result<WorkflowBoardCardSummary, WorkflowBoardRequestError> {
-    let (status, delivery_status) = hydrate_card_status(&row.status)?;
+    let plan_approval_status =
+        parse_opt_enum(row.plan_approval_status.as_deref(), "plan_approval_status")?;
+    let receipt_status = parse_opt_enum(
+        row.delivery_receipt_status.as_deref(),
+        "delivery_receipt.status",
+    )?;
+    let (status, delivery_status) =
+        hydrate_card_status(&row.status, plan_approval_status, receipt_status)?;
     Ok(WorkflowBoardCardSummary {
         card_id: WorkflowCardId::new(&row.card_id).map_err(|e| internal(e.to_string()))?,
         project_id: ProjectId::new(&row.project_id).map_err(|e| internal(e.to_string()))?,
@@ -65,10 +94,7 @@ pub(crate) fn to_card_summary(
             .plan_approved_revision
             .and_then(|r| u64::try_from(r).ok())
             .filter(|r| *r >= 1),
-        plan_approval_status: parse_opt_enum(
-            row.plan_approval_status.as_deref(),
-            "plan_approval_status",
-        )?,
+        plan_approval_status,
         incomplete_journal_count: u64::try_from(row.incomplete_journal_count.max(0)).ok(),
         has_unreconciled_edits: row.external_edit_state.as_deref().map(|s| s != "clean"),
         delivery_status,
@@ -77,6 +103,10 @@ pub(crate) fn to_card_summary(
 
 pub(crate) fn to_board_snapshot(
     snap: &BoardSnapshot,
+    product_revision: u64,
+    design_revision: u64,
+    release_revision: u64,
+    objective_version: u64,
 ) -> Result<ProjectWorkflowBoardSnapshot, WorkflowBoardRequestError> {
     let cards = snap
         .cards
@@ -86,6 +116,10 @@ pub(crate) fn to_board_snapshot(
     Ok(ProjectWorkflowBoardSnapshot {
         project_id: ProjectId::new(&snap.project_id).map_err(|e| internal(e.to_string()))?,
         revision: u64::try_from(snap.revision.max(0)).unwrap_or(0),
+        product_revision: Some(product_revision),
+        design_revision: Some(design_revision),
+        release_revision: Some(release_revision),
+        objective_version: Some(objective_version),
         cards,
         generated_at: snap.generated_at.clone(),
     })
@@ -121,6 +155,10 @@ pub(crate) fn to_approval_receipt(
         wireframes_digest: row.wireframes_digest.clone(),
         approved_at: row.approved_at.clone(),
         approved_by: row.approved_by.clone(),
+        approved_session: meta
+            .get("approvedSession")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         plan_digest: row.plan_digest.clone(),
         tasks_digest: row.tasks_digest.clone(),
         checks_digest,
@@ -172,6 +210,9 @@ pub(crate) fn to_revision_entry(
     row: &RevisionRow,
 ) -> Result<WorkflowBoardRevisionEntry, WorkflowBoardRequestError> {
     Ok(WorkflowBoardRevisionEntry {
+        change_disposition: crate::workflow_board_types::stored_change_disposition(
+            &row.payload_json,
+        )?,
         revision: u64::try_from(row.revision.max(1)).unwrap_or(1),
         stage: parse_enum(&row.stage, "revision.stage")?,
         kind: row.kind.clone(),
@@ -200,7 +241,8 @@ pub(crate) fn build_card_summary(
         .map(ThreadId::new)
         .transpose()
         .map_err(|e| internal(e.to_string()))?;
-    let (status, delivery_status) = hydrate_card_status(&card.status)?;
+    let plan_approval_status = plan_approval.map(|approval| approval.status);
+    let (status, delivery_status) = hydrate_card_status(&card.status, plan_approval_status, None)?;
     Ok(WorkflowBoardCardSummary {
         card_id: WorkflowCardId::new(&card.card_id).map_err(|e| internal(e.to_string()))?,
         project_id: project_id.clone(),
@@ -217,7 +259,7 @@ pub(crate) fn build_card_summary(
         created_at: card.created_at.clone(),
         updated_at: card.updated_at.clone(),
         plan_approved_revision: plan_approval.map(|a| a.revision),
-        plan_approval_status: plan_approval.map(|a| a.status),
+        plan_approval_status,
         incomplete_journal_count: u64::try_from(detail.incomplete_journal_count.max(0)).ok(),
         has_unreconciled_edits: card.external_edit_state.as_deref().map(|s| s != "clean"),
         delivery_status,

@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@legioncode/client-runtime/environment";
 import {
   canApproveWorkflowBoardDelivery,
+  currentAcceptanceMethodSelection,
   isWorkflowBoardCardShipped,
+  supportsHumanAcceptanceObservation,
   workflowBoardAcEvidenceStatusLabel,
   workflowBoardDeliveryStatusLabel,
   workflowBoardErrorMessage,
@@ -15,6 +17,7 @@ import {
   type ProjectId,
   type ThreadId,
   type WorkflowBoardFixPointer,
+  type WorkflowBoardAcceptanceBoundary,
   type WorkflowBoardGetCardDiffResult,
   type WorkflowBoardManualAcceptanceVerdict,
   type WorkflowCardDetail,
@@ -45,9 +48,12 @@ import { isAcObservationStale } from "./workflowBoard.logic";
 import { WorkflowBoardCardDiffViewer } from "./WorkflowBoardCardDiffViewer";
 
 interface CriterionDraft {
+  readonly selectionId: string | undefined;
   readonly verdict: WorkflowBoardManualAcceptanceVerdict;
   readonly note: string;
   readonly evidenceRef: string;
+  readonly boundary: WorkflowBoardAcceptanceBoundary | null;
+  readonly applicabilityObservation: string;
 }
 
 const VERDICTS: readonly WorkflowBoardManualAcceptanceVerdict[] = [
@@ -114,6 +120,7 @@ export function WorkflowBoardShipPanel(props: {
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const shipped = isWorkflowBoardCardShipped(card);
+  const closed = shipped || card.status === "completed";
   const currentSnapshotDigest =
     card.shipReadiness?.productSnapshotDigest ?? props.cardDiff?.productSnapshotDigest ?? null;
   const blockers = card.shipReadiness?.blockers ?? [];
@@ -121,7 +128,7 @@ export function WorkflowBoardShipPanel(props: {
     (card.acObservations ?? []).map((obs) => [obs.criterionId, obs]),
   );
   const mappingsByCriterion = new Map(
-    (card.plan?.acMappings ?? card.acMappings ?? []).map((mapping) => [
+    (card.acMappings ?? card.plan?.acMappings ?? []).map((mapping) => [
       mapping.criterionId,
       mapping,
     ]),
@@ -143,11 +150,37 @@ export function WorkflowBoardShipPanel(props: {
       ? props.cardDiff.files.map((file) => file.path)
       : undefined;
 
+  const staleDraftIds = Object.keys(criterionDrafts).filter(
+    (id) =>
+      criterionDrafts[id]?.selectionId !== currentAcceptanceMethodSelection(card, id)?.selectionId,
+  );
+  if (staleDraftIds.length > 0) {
+    setCriterionDrafts(
+      Object.fromEntries(
+        Object.entries(criterionDrafts).filter(([id]) => !staleDraftIds.includes(id)),
+      ),
+    );
+    setCriterionErrors(
+      Object.fromEntries(
+        Object.entries(criterionErrors).filter(([id]) => !staleDraftIds.includes(id)),
+      ),
+    );
+  }
+  const awaitingMethod = (criterionId: string) =>
+    Boolean(
+      card.plan?.acceptanceMethodCatalog?.some((entry) => entry.criterionId === criterionId),
+    ) && !currentAcceptanceMethodSelection(card, criterionId);
+
   const draftForCriterion = (criterionId: string): CriterionDraft => {
     const existing = criterionDrafts[criterionId];
-    if (existing !== undefined) return existing;
+    if (
+      existing !== undefined &&
+      existing.selectionId === currentAcceptanceMethodSelection(card, criterionId)?.selectionId
+    )
+      return existing;
     const obs = observationsByCriterion.get(criterionId);
     return {
+      selectionId: currentAcceptanceMethodSelection(card, criterionId)?.selectionId,
       verdict:
         obs?.status === "fail"
           ? "fail"
@@ -156,6 +189,8 @@ export function WorkflowBoardShipPanel(props: {
             : "pass",
       note: obs?.observationNote ?? "",
       evidenceRef: obs?.evidenceRef ?? "",
+      boundary: null,
+      applicabilityObservation: "",
     };
   };
 
@@ -170,9 +205,45 @@ export function WorkflowBoardShipPanel(props: {
   };
 
   const handleRecordAcceptance = async (criterionId: string) => {
-    if (!canRecordAcceptance || shipped || busyAction !== null) return;
+    if (!canRecordAcceptance || shipped || busyAction !== null || awaitingMethod(criterionId))
+      return;
     const draft = draftForCriterion(criterionId);
     const trimmedNote = draft.note.trim();
+    const observation = observationsByCriterion.get(criterionId);
+    const procedure =
+      mappingsByCriterion.get(criterionId)?.acceptanceProcedure ?? observation?.acceptanceProcedure;
+    if (
+      procedure &&
+      (!observation?.procedureDigest ||
+        !currentSnapshotDigest ||
+        !draft.boundary ||
+        !supportsHumanAcceptanceObservation(procedure) ||
+        draft.boundary !== "real" ||
+        trimmedNote === "" ||
+        (draft.verdict === "not-applicable" &&
+          (!procedure.applicabilityCondition || !draft.applicabilityObservation.trim())))
+    ) {
+      setCriterionErrors((current) => ({
+        ...current,
+        [criterionId]: gt(
+          "Record a real observation of the current procedure and source. Not applicable also requires an applicability condition and observation.",
+        ),
+      }));
+      return;
+    }
+    if (
+      procedure?.expectedObservation.kind === "checkObservation" &&
+      draft.verdict === "not-applicable" &&
+      !draft.evidenceRef.trim()
+    ) {
+      setCriterionErrors((current) => ({
+        ...current,
+        [criterionId]: gt(
+          "Enter a current linked check receipt ID when marking an observation not applicable.",
+        ),
+      }));
+      return;
+    }
     if (
       (draft.verdict === "fail" || draft.verdict === "not-applicable") &&
       trimmedNote.length === 0
@@ -196,6 +267,15 @@ export function WorkflowBoardShipPanel(props: {
         expectedRevision: PositiveInt.make(card.revision),
         criterionId,
         verdict: draft.verdict,
+        ...(procedure && observation?.procedureDigest && draft.boundary
+          ? {
+              expectedProcedureDigest: observation.procedureDigest,
+              boundary: draft.boundary,
+              ...(draft.verdict === "not-applicable"
+                ? { applicabilityObservation: draft.applicabilityObservation.trim() }
+                : {}),
+            }
+          : {}),
         ...(trimmedNote.length > 0 ? { note: trimmedNote } : {}),
         ...(trimmedEvidenceRef.length > 0 ? { evidenceRef: trimmedEvidenceRef } : {}),
         ...(currentSnapshotDigest !== null
@@ -238,32 +318,39 @@ export function WorkflowBoardShipPanel(props: {
     if (result._tag === "Failure") {
       props.onActionError(
         workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-          gt("Could not approve delivery."),
+          gt("Could not accept change."),
       );
       return;
     }
     setDeliveryNote("");
-    props.onActionNotice(gt("Delivery approved. Card marked shipped without auto-commit."));
+    props.onActionNotice(gt("Change accepted."));
   };
 
   const deliveryReceipt = card.deliveryReceipt ?? card.shipReadiness?.deliveryReceipt ?? null;
 
   return (
     <div className="flex flex-col gap-5">
-      {shipped && deliveryReceipt !== null ? (
+      {closed && deliveryReceipt !== null ? (
         <section
           data-ship-delivery-receipt={deliveryReceipt.id}
           aria-labelledby="ship-receipt-heading"
-          className="flex flex-col gap-3 rounded-lg border border-success/60 bg-success/5 p-4"
+          className={cn(
+            "flex flex-col gap-3 rounded-lg border p-4",
+            shipped ? "border-success/60 bg-success/5" : "border-warning/60 bg-warning/5",
+          )}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <CheckCircle2Icon className="size-4 text-success" />
+              {shipped ? (
+                <CheckCircle2Icon className="size-4 text-success" />
+              ) : (
+                <AlertTriangleIcon className="size-4 text-warning" />
+              )}
               <h3 id="ship-receipt-heading" className="text-sm font-semibold text-foreground">
-                <T>Delivery receipt</T>
+                <T>Change acceptance receipt</T>
               </h3>
             </div>
-            <Badge variant="success" size="sm">
+            <Badge variant={shipped ? "success" : "warning"} size="sm">
               {workflowBoardDeliveryStatusLabel(deliveryReceipt.status, messages)}
             </Badge>
           </div>
@@ -276,7 +363,7 @@ export function WorkflowBoardShipPanel(props: {
             </div>
             <div>
               <span className="text-muted-foreground">
-                <T>Product snapshot</T>
+                <T>Source snapshot</T>
               </span>
               <p className="font-mono text-foreground">{deliveryReceipt.productSnapshotDigest}</p>
             </div>
@@ -315,7 +402,7 @@ export function WorkflowBoardShipPanel(props: {
           <div className="flex flex-wrap items-center gap-2">
             <RocketIcon className="size-4 text-muted-foreground" />
             <h3 id="ship-readiness-heading" className="text-sm font-semibold text-foreground">
-              <T>Delivery readiness & blockers</T>
+              <T>Acceptance readiness</T>
             </h3>
             <Badge
               variant={
@@ -345,13 +432,15 @@ export function WorkflowBoardShipPanel(props: {
         </div>
 
         {blockers.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            {shipped ? (
-              <T>This card has been approved for delivery.</T>
-            ) : (
-              <T>All checks, independent review findings, and acceptance criteria are current.</T>
-            )}
-          </p>
+          (!closed || shipped) && (
+            <p className="text-xs text-muted-foreground">
+              {shipped ? (
+                <T>This change has been accepted.</T>
+              ) : (
+                <T>All checks, independent review findings, and acceptance criteria are current.</T>
+              )}
+            </p>
+          )
         ) : (
           <ul className="flex flex-col gap-2">
             {blockers.map((blocker) => (
@@ -422,6 +511,8 @@ export function WorkflowBoardShipPanel(props: {
               const obs = observationsByCriterion.get(criterion.id) ?? null;
               const mapping = mappingsByCriterion.get(criterion.id) ?? null;
               const draft = draftForCriterion(criterion.id);
+              const procedure = mapping?.acceptanceProcedure ?? obs?.acceptanceProcedure;
+              const humanSupported = !procedure || supportsHumanAcceptanceObservation(procedure);
               const validationError = criterionErrors[criterion.id] ?? null;
               const stale = obs !== null && isAcObservationStale(obs, currentSnapshotDigest);
               const isHighlighted = props.highlightedTargetId === criterion.id;
@@ -479,6 +570,69 @@ export function WorkflowBoardShipPanel(props: {
 
                   <p className="text-foreground">{criterion.text}</p>
 
+                  {procedure ? (
+                    <div className="flex flex-col gap-1 text-muted-foreground">
+                      <p>
+                        <T>Acceptance procedure intent</T>: {procedure.procedure}
+                      </p>
+                      <p>
+                        <T>Expected observation</T>:{" "}
+                        {procedure.expectedObservation.kind === "exitCode"
+                          ? gt("Exit code zero")
+                          : procedure.expectedObservation.text}
+                      </p>
+                      <p>
+                        <T>Observation phase</T>:{" "}
+                        {procedure.phase === "preDelivery"
+                          ? gt("Before delivery")
+                          : procedure.phase === "postDelivery"
+                            ? gt("After delivery")
+                            : gt("Ongoing")}{" "}
+                        · <T>Planned observation boundary</T>: {procedure.boundary}
+                      </p>
+                      {procedure.fixtures.length ? (
+                        <p>
+                          <T>Fixture references</T>: {procedure.fixtures.join(", ")}
+                        </p>
+                      ) : null}
+                      {procedure.applicabilityCondition ? (
+                        <p>
+                          <T>Applicability condition</T>: {procedure.applicabilityCondition}
+                        </p>
+                      ) : null}
+                      {procedure.observationWindow ? (
+                        <p>
+                          <T>Observation window</T>: {procedure.observationWindow}
+                        </p>
+                      ) : null}
+                      <p>
+                        <T>Current procedure digest</T>: {obs?.procedureDigest ?? gt("Pending")}
+                      </p>
+                      {obs?.observedProcedureDigest ? (
+                        <p>
+                          <T>Observed procedure digest</T>: {obs.observedProcedureDigest}
+                        </p>
+                      ) : null}
+                      {obs?.observedBoundary ? (
+                        <p>
+                          <T>Observed boundary</T>: {obs.observedBoundary}
+                        </p>
+                      ) : null}
+                      {obs?.applicabilityObservation ? (
+                        <p>
+                          <T>Applicability observation</T>: {obs.applicabilityObservation}
+                        </p>
+                      ) : null}
+                      {!humanSupported ? (
+                        <p>
+                          <T>
+                            This intent cannot be satisfied by a human observation before delivery.
+                            Evidence remains pending until supported verification is available.
+                          </T>
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {obs?.procedure ? (
                     <p className="text-muted-foreground">
                       <T>
@@ -492,13 +646,13 @@ export function WorkflowBoardShipPanel(props: {
                       <AlertDescription>
                         {obs.staleReason ??
                           gt(
-                            "Product snapshot changed after this observation. Record updated verification.",
+                            "Source snapshot changed after this observation. Record updated verification.",
                           )}
                       </AlertDescription>
                     </Alert>
                   ) : null}
 
-                  {!shipped ? (
+                  {!closed && !awaitingMethod(criterion.id) ? (
                     <div className="mt-1 flex flex-col gap-2 border-t pt-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <Select
@@ -547,7 +701,12 @@ export function WorkflowBoardShipPanel(props: {
                           type="button"
                           size="xs"
                           variant="outline"
-                          disabled={!canRecordAcceptance || busyAction !== null}
+                          disabled={
+                            !canRecordAcceptance ||
+                            busyAction !== null ||
+                            !humanSupported ||
+                            Boolean(procedure && (!obs?.procedureDigest || !currentSnapshotDigest))
+                          }
                           onClick={() => void handleRecordAcceptance(criterion.id)}
                         >
                           {busyAction === `ac:${criterion.id}` ? (
@@ -558,6 +717,54 @@ export function WorkflowBoardShipPanel(props: {
                         </Button>
                       </div>
 
+                      {procedure ? (
+                        <>
+                          <Select
+                            value={draft.boundary ?? ""}
+                            disabled={!canRecordAcceptance || busyAction !== null}
+                            onValueChange={(boundary) => {
+                              if (boundary === "real" || boundary === "simulated")
+                                updateCriterionDraft(criterion.id, { ...draft, boundary });
+                            }}
+                          >
+                            <SelectTrigger
+                              size="sm"
+                              aria-label={gt("Observed boundary for {id}", { id: criterion.id })}
+                            >
+                              <SelectValue>
+                                {draft.boundary === "real"
+                                  ? gt("Real")
+                                  : draft.boundary === "simulated"
+                                    ? gt("Simulated")
+                                    : gt("Select observed boundary")}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectPopup>
+                              <SelectItem value="real">
+                                <T>Real</T>
+                              </SelectItem>
+                              <SelectItem value="simulated">
+                                <T>Simulated</T>
+                              </SelectItem>
+                            </SelectPopup>
+                          </Select>
+                          {draft.verdict === "not-applicable" ? (
+                            <Input
+                              aria-label={gt("Applicability observation for {id}", {
+                                id: criterion.id,
+                              })}
+                              value={draft.applicabilityObservation}
+                              disabled={!canRecordAcceptance || busyAction !== null}
+                              onValueChange={(applicabilityObservation) =>
+                                updateCriterionDraft(criterion.id, {
+                                  ...draft,
+                                  applicabilityObservation,
+                                })
+                              }
+                            />
+                          ) : null}
+                        </>
+                      ) : null}
                       <Textarea
                         rows={2}
                         aria-label={gt("Observation note for {id}", { id: criterion.id })}
@@ -565,9 +772,11 @@ export function WorkflowBoardShipPanel(props: {
                         aria-describedby={
                           validationError !== null ? `ship-ac-error-${criterion.id}` : undefined
                         }
-                        placeholder={gt(
-                          "Observation note (required for Fail or Not applicable)...",
-                        )}
+                        placeholder={
+                          procedure
+                            ? gt("Observation note (required)")
+                            : gt("Observation note (required for Fail or Not applicable)...")
+                        }
                         value={draft.note}
                         disabled={!canRecordAcceptance || busyAction !== null}
                         onChange={(event) =>
@@ -595,7 +804,7 @@ export function WorkflowBoardShipPanel(props: {
         )}
       </section>
 
-      {!shipped ? (
+      {!closed ? (
         <section
           aria-labelledby="ship-approve-heading"
           className="flex flex-col gap-3 rounded-lg border bg-card p-4"
@@ -603,13 +812,10 @@ export function WorkflowBoardShipPanel(props: {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 id="ship-approve-heading" className="text-sm font-semibold text-foreground">
-                <T>Approve delivery</T>
+                <T>Accept change</T>
               </h3>
               <p className="text-xs text-muted-foreground">
-                <T>
-                  Records an authenticated human delivery receipt against the tested snapshot
-                  without auto-committing changes.
-                </T>
+                <T>Records your acceptance of the tested source snapshot.</T>
               </p>
             </div>
             <Button
@@ -619,18 +825,14 @@ export function WorkflowBoardShipPanel(props: {
               onClick={() => void handleApproveDelivery()}
             >
               <CheckCircle2Icon />
-              {busyAction === "approve-delivery" ? (
-                <T>Approving delivery…</T>
-              ) : (
-                <T>Approve delivery</T>
-              )}
+              {busyAction === "approve-delivery" ? <T>Accepting change…</T> : <T>Accept change</T>}
             </Button>
           </div>
 
           <Textarea
             rows={2}
-            aria-label={gt("Delivery approval note")}
-            placeholder={gt("Optional delivery note...")}
+            aria-label={gt("Acceptance note")}
+            placeholder={gt("Optional acceptance note...")}
             value={deliveryNote}
             disabled={!canApprove || busyAction !== null}
             onChange={(event) => setDeliveryNote(event.target.value)}
@@ -647,7 +849,7 @@ export function WorkflowBoardShipPanel(props: {
             <GitBranchIcon className="size-4 text-muted-foreground" />
             <div>
               <h3 id="ship-git-heading" className="text-sm font-semibold text-foreground">
-                <T>Source control delivery actions</T>
+                <T>Source control actions</T>
               </h3>
               <p className="text-xs text-muted-foreground">
                 <T>

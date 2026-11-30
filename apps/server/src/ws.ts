@@ -33,6 +33,7 @@ import {
   ProviderMcpSignInError,
   TaskFolderError,
   WorkflowBoardRequestError,
+  ProductTargetRequestError,
   WorkflowRequestError,
   authScopeResponse,
   AuthAccessStreamError,
@@ -721,7 +722,7 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
 // the group, so its type cost grows with handlers × RPCs. Near 200 methods that
 // crosses TypeScript's instantiation limit and the layer's requirements degrade to
-// `any`, so the handlers are registered as two disjoint, smaller groups.
+// `any`, so the handlers are registered in smaller groups.
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
 const SPLIT_WS_RPC_PREFIXES = [
   "server",
@@ -737,10 +738,15 @@ type SplitWsRpc = Extract<
 >;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+type WorkflowBoardWsRpc = Extract<ServerWsRpc, { readonly _tag: `workflowBoard.${string}` }>;
+const isWorkflowBoardWsRpc = (rpc: ServerWsRpc): rpc is WorkflowBoardWsRpc =>
+  rpc._tag.startsWith("workflowBoard.");
+type OtherWsRpc = Exclude<ServerWsRpc, SplitWsRpc | WorkflowBoardWsRpc>;
+const isOtherWsRpc = (rpc: ServerWsRpc): rpc is OtherWsRpc =>
+  !isSplitWsRpc(rpc) && !isWorkflowBoardWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
+const WorkflowBoardWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isWorkflowBoardWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -1964,6 +1970,12 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      const decisionRevisionRequiresNative = Effect.fail(
+        new WorkflowBoardRequestError({
+          code: "internal_error",
+          message: "Workflow board is handled by the Rust server.",
+        }),
+      );
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -3650,6 +3662,13 @@ export const layerWsRpc = (
               message: "Workflow board is handled by the Rust server.",
             }),
           ),
+        [WS_METHODS.workflowBoardAssessIntakeSources]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Workflow board is handled by the Rust server.",
+            }),
+          ),
         [WS_METHODS.workflowBoardGetArtifact]: () =>
           Effect.fail(
             new WorkflowBoardRequestError({
@@ -3713,6 +3732,13 @@ export const layerWsRpc = (
               message: "Workflow board is handled by the Rust server.",
             }),
           ),
+        [WS_METHODS.workflowBoardSelectAcceptanceMethod]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Workflow board is handled by the Rust server.",
+            }),
+          ),
         [WS_METHODS.workflowBoardReturnForRevision]: () =>
           Effect.fail(
             new WorkflowBoardRequestError({
@@ -3755,6 +3781,41 @@ export const layerWsRpc = (
               message: "Workflow board is handled by the Rust server.",
             }),
           ),
+        [WS_METHODS.workflowBoardGetReviewRemediation]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Workflow board is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardQualifyReviewFinding]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Workflow board is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardAuthorizeStageDraft]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Workflow board is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetStageDraftAuthorization]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Workflow board is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardRevokeStageDraftAuthorization]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Workflow board is handled by the Rust server.",
+            }),
+          ),
         [WS_METHODS.workflowBoardRecordManualAcceptance]: () =>
           Effect.fail(
             new WorkflowBoardRequestError({
@@ -3790,12 +3851,397 @@ export const layerWsRpc = (
               message: "Workflow board is handled by the Rust server.",
             }),
           ),
+        [WS_METHODS.workflowBoardAdoptAssessedCliDraft]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI draft adoption is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardConfirmCliSpecMapping]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI Spec mapping is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardConfirmCliPlanMapping]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI Plan mapping is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardCompleteCliMethodCatalog]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI method completion is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardPreviewCliDecisionAdoption]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI decision adoption is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardAdoptCliDecisionGraph]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI decision adoption is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardSelectCliComparisonOption]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI comparison choices are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardPreviewCliComponentAssurance]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Component assurance is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardBindCliComponentAssurance]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Component assurance is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardRunCliComponentAssurance]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Component assurance is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardPreviewCliComponentAssuranceSet]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Native component assurance is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardBindCliComponentAssuranceSet]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Native component assurance is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetCliComponentAssuranceSet]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Native component assurance is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardPreviewCliVerificationOutput]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Native verification output is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetCliVerificationOutputHistory]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Native verification output is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardRunCliVerificationOutput]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Native verification output is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardPreviewCliTitleReconciliation]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI title reconciliation is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetCliTitleReconciliationHistory]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI title reconciliation is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardAcceptCliTitleReconciliation]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI title reconciliation is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetCliTitleSourceReviewHistory]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI source review is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardProposeCliTitleSourceRevision]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI source review is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardReviewCliTitleSourceRevision]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI source review is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardPreviewCliSourceReturn]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI source reopening is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetCliSourceReturnHistory]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI source reopening is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardReturnCliSourceForRevision]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI source reopening is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardPreviewCliOriginalSourceRestoration]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI source restoration is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetCliOriginalSourceRestorationHistory]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI source restoration is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardAcceptCliOriginalSourceRestoration]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "CLI source restoration is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetProductTarget]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Product targets are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetDesign]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Product design is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardInspectDesignSources]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Design source inspection is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardApplyDesignCommand]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Product design is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetRelease]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Release candidates are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetRequirementTracePage]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Requirement traceability is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardApplyReleaseCommand]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Release candidates are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardRunReleaseNativeCheck]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Native release checks are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetLocalDeliveryTarget]: () => Effect.succeed(null),
+        [WS_METHODS.workflowBoardRunLocalDelivery]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "invalid_transition",
+              message: "Local artifact delivery requires a configured native host.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardReconcileLocalDelivery]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "invalid_transition",
+              message: "Local artifact delivery requires a configured native host.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardPreviewIntegrationRef]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Integration refs are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardAdvanceIntegrationRef]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Integration refs are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardIntegrationRefRecovery]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Integration refs are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardReconcileIntegrationRef]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Integration refs are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetDecisionDelegations]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Decision delegation is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetDecisionGraph]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Decision graphs are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardSetDecisionGraph]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Decision graphs are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardRecordDecisionFollowup]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Decision follow-up is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetDecisionInvestigationProbeState]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Decision investigation probes are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardRunDecisionInvestigationProbe]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Decision investigation probes are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardPreviewDecisionRevision]: () => decisionRevisionRequiresNative,
+        [WS_METHODS.workflowBoardProposeDecisionRevision]: () => decisionRevisionRequiresNative,
+        [WS_METHODS.workflowBoardAcceptDecisionRevision]: () => decisionRevisionRequiresNative,
+        [WS_METHODS.workflowBoardWithdrawDecisionRevision]: () => decisionRevisionRequiresNative,
+        [WS_METHODS.workflowBoardDecisionRevisionHistory]: () => decisionRevisionRequiresNative,
+        [WS_METHODS.workflowBoardManageDecisionDelegation]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Decision delegation is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardListDecisions]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Workflow board is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardGetExecutionObjective]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Execution objectives are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardApplyExecutionObjectiveCommand]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Execution objectives are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardExportProductIntent]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Product targets are handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardApplyProductCommand]: () =>
+          Effect.fail(
+            new ProductTargetRequestError({
+              code: "internal_error",
+              message: "Product targets are handled by the Rust server.",
+            }),
+          ),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-      const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
-        handlers;
-      return Context.merge(
+      const workflowBoardHandlers: Pick<typeof handlers, WorkflowBoardWsRpc["_tag"]> = handlers;
+      const otherHandlers: Pick<typeof handlers, OtherWsRpc["_tag"]> = handlers;
+      return Context.mergeAll(
         yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+        yield* WorkflowBoardWsRpcGroup.toHandlers(workflowBoardHandlers),
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),

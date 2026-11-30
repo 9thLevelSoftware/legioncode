@@ -21,6 +21,18 @@ use super::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardUpdateSpecInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_some"
+    )]
+    pub preparation_obligations: Option<super::WorkflowBoardPreparationObligations>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_some"
+    )]
+    pub brownfield_context: Option<super::WorkflowBoardBrownfieldInput>,
     /// Target workflow card identifier.
     pub card_id: WorkflowCardId,
     /// Expected current card revision (`>= 1`).

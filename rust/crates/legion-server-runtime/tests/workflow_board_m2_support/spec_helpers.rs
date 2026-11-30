@@ -32,9 +32,9 @@ pub async fn run_explore_pause_resume(
         .take(3)
         .map(|d| WorkflowBoardExploreAnswerInput {
             decision_id: d.id,
-            action: Some(WorkflowBoardExploreAction::Recommend),
+            action: Some(WorkflowBoardExploreAction::Edit),
             choice: None,
-            answer: None,
+            answer: Some("Accepted for test coverage".to_owned()),
             note: None,
         })
         .collect();

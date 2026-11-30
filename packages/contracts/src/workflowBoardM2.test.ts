@@ -8,9 +8,11 @@ import { WS_METHODS } from "./rpc.ts";
 import {
   WorkflowBoardApprovePlanInput,
   WorkflowBoardApproveSpecInput,
+  WorkflowBoardBrownfieldContextInput,
   WorkflowBoardChallengeStepInput,
   WorkflowBoardCreateCardInput,
   WorkflowBoardExploreStepInput,
+  WorkflowBoardIntakeSourceAssessment,
   WorkflowBoardRequestErrorCode,
   WorkflowBoardReturnForRevisionInput,
   WorkflowBoardUpdatePlanInput,
@@ -31,6 +33,53 @@ const decodeUpdatePlan = Schema.decodeUnknownExit(WorkflowBoardUpdatePlanInput);
 const decodeApprovePlan = Schema.decodeUnknownExit(WorkflowBoardApprovePlanInput);
 const decodeReturnForRevision = Schema.decodeUnknownExit(WorkflowBoardReturnForRevisionInput);
 const decodeErrorCode = Schema.decodeUnknownExit(WorkflowBoardRequestErrorCode);
+const decodeBrownfield = Schema.decodeUnknownExit(WorkflowBoardBrownfieldContextInput, {
+  onExcessProperty: "error",
+});
+
+it("requires the bounded intake probe partition and truthful freshness status", () => {
+  const decode = Schema.decodeUnknownExit(WorkflowBoardIntakeSourceAssessment);
+  const captured = `sha256:${"a".repeat(64)}`;
+  const current = `sha256:${"b".repeat(64)}`;
+  const witness = {
+    cardId: "card-m2",
+    projectId: "proj-1",
+    revision: 4,
+    specDigest: captured,
+    observationBoundary: "currentRegisteredProjectRoot",
+    sources: [
+      { path: "README.md", capturedDigest: captured, currentDigest: current, status: "changed" },
+      { path: "AGENTS.md", capturedDigest: captured, currentDigest: captured, status: "unchanged" },
+      { path: "package.json", capturedDigest: captured, currentDigest: null, status: "missing" },
+      {
+        path: "go.mod",
+        capturedDigest: captured,
+        currentDigest: null,
+        status: "unavailable",
+        unavailableReason: "permissionDenied",
+      },
+    ],
+    uncapturedProbePaths: ["Cargo.toml", "pyproject.toml"],
+  };
+  expect(Exit.isSuccess(decode(witness))).toBe(true);
+  const bad = [
+    { ...witness, uncapturedProbePaths: ["README.md", "pyproject.toml"] },
+    { ...witness, uncapturedProbePaths: ["Cargo.toml", "../pyproject.toml"] },
+    { ...witness, uncapturedProbePaths: ["Cargo.toml"] },
+    {
+      ...witness,
+      sources: [{ ...witness.sources[0], currentDigest: captured }, ...witness.sources.slice(1)],
+    },
+    {
+      ...witness,
+      sources: [
+        ...witness.sources.slice(0, 3),
+        { ...witness.sources[3], unavailableReason: undefined },
+      ],
+    },
+  ];
+  for (const input of bad) expect(Exit.isFailure(decode(input))).toBe(true);
+});
 
 const cardDetailCodec = Schema.toCodecJson(WorkflowCardDetail);
 const decodeCardDetail = Schema.decodeSync(cardDetailCodec);
@@ -122,6 +171,176 @@ const baseDetailWire = {
 } as const;
 
 describe("workflowBoard M2 contracts and validators", () => {
+  it("retains explicit Spec applicability and rejects empty or oversized conditions", () => {
+    const base = { cardId: "card-m2", expectedRevision: 1 };
+    const criterion = { id: "AC-01", text: "Restore the signed-in session" };
+    const valid = decodeUpdateSpec({
+      ...base,
+      acceptanceCriteria: [{ ...criterion, notApplicableWhen: "No signed-in session exists" }],
+    });
+    expect(Exit.isSuccess(valid)).toBe(true);
+    if (Exit.isSuccess(valid)) {
+      expect(valid.value.acceptanceCriteria?.[0]?.notApplicableWhen).toBe(
+        "No signed-in session exists",
+      );
+    }
+    for (const notApplicableWhen of [null, "", "  ", "é".repeat(4097)]) {
+      expect(
+        Exit.isFailure(
+          decodeUpdateSpec({
+            ...base,
+            acceptanceCriteria: [{ ...criterion, notApplicableWhen }],
+          }),
+        ),
+      ).toBe(true);
+    }
+    expect(Exit.isSuccess(decodeUpdateSpec({ ...base, acceptanceCriteria: [criterion] }))).toBe(
+      true,
+    );
+  });
+
+  it("preserves exact preparation subjects across separate Spec and Plan updates", () => {
+    const base = { cardId: "card-m2", expectedRevision: 2 };
+    const context = {
+      id: "context-a",
+      version: 3,
+      stage: "context",
+      path: "design/context.md",
+      digest: `sha256:${"a".repeat(64)}`,
+      inputs: [],
+      fields: { intent: "Retain current sign-in behavior" },
+    };
+    const preparationObligations = {
+      schemaVersion: "legioncode-preparation/v1",
+      stageDecisions: [
+        { stage: "context", decision: "required", rationale: "Existing users", evidenceRefs: [] },
+      ],
+      specArtifacts: [context],
+      unresolvedDecisionIds: ["decision-session"],
+    };
+    const preparationArtifacts = [
+      {
+        ...context,
+        id: "architecture-a",
+        version: 1,
+        stage: "architecture",
+        path: "design/architecture.md",
+        inputs: [
+          {
+            path: context.path,
+            digest: context.digest,
+            producer: { artifactId: context.id, version: context.version },
+          },
+        ],
+      },
+    ];
+    expect(decodeUpdateSpec({ ...base, preparationObligations })).toMatchObject({
+      value: { preparationObligations },
+    });
+    expect(decodeUpdatePlan({ ...base, preparationArtifacts })).toMatchObject({
+      value: { preparationArtifacts },
+    });
+    expect(Exit.isFailure(decodeUpdateSpec({ ...base, preparationObligations: null }))).toBe(true);
+    expect(Exit.isFailure(decodeUpdatePlan({ ...base, preparationArtifacts: null }))).toBe(true);
+    expect(decodeUpdateSpec(base)).toMatchObject({ value: base });
+    expect(decodeUpdatePlan(base)).toMatchObject({ value: base });
+  });
+
+  it("validates brownfield provenance inputs, relationships, and bounded context", () => {
+    const empty = { observations: [], preservation: [], intendedChanges: [], uncertainties: [] };
+    const context = {
+      observations: [
+        {
+          id: "observed-reload",
+          statement: "Plans reload from disk",
+          sourcePaths: ["src/state.ts"],
+          limitations: "File inspection only",
+        },
+      ],
+      preservation: [
+        {
+          id: "preserve-reload",
+          statement: "Existing plans remain readable",
+          observationIds: ["observed-reload"],
+        },
+      ],
+      intendedChanges: [{ id: "new-ownership", statement: "Support shared ownership" }],
+      uncertainties: [
+        {
+          id: "unknown-contention",
+          question: "Can writes collide?",
+          investigation: "Inspect transaction serialization",
+          owner: "Maintainer",
+          revisitWhen: "Before selecting storage changes",
+        },
+      ],
+    };
+    expect(Exit.isSuccess(decodeBrownfield(context))).toBe(true);
+    expect(Exit.isSuccess(decodeBrownfield(empty))).toBe(true);
+    expect(Exit.isSuccess(decodeUpdateSpec({ cardId: "card-1", expectedRevision: 1 }))).toBe(true);
+    for (const invalid of [
+      null,
+      { ...empty, uncertainties: undefined },
+      { ...context, sources: [{ path: "src/state.ts", digest: "forged" }] },
+      { ...context, observations: [{ ...context.observations[0], sourcePaths: [".env"] }] },
+      { ...context, observations: [{ ...context.observations[0], sourcePaths: [] }] },
+      {
+        ...context,
+        observations: [
+          { ...context.observations[0], sourcePaths: ["src/state.ts", "src/state.ts"] },
+        ],
+      },
+      { ...context, observations: [{ ...context.observations[0], limitations: " " }] },
+      { ...context, intendedChanges: [{ id: "observed-reload", statement: "Colliding identity" }] },
+      { ...context, preservation: [{ ...context.preservation[0], observationIds: [] }] },
+      { ...context, preservation: [{ ...context.preservation[0], observationIds: ["missing"] }] },
+      {
+        ...context,
+        preservation: [
+          { ...context.preservation[0], observationIds: ["observed-reload", "observed-reload"] },
+        ],
+      },
+      { ...context, uncertainties: [{ ...context.uncertainties[0], owner: "" }] },
+      { ...context, intendedChanges: [{ id: "large-text", statement: "🙂".repeat(3000) }] },
+      {
+        ...empty,
+        observations: [
+          {
+            ...context.observations[0],
+            sourcePaths: Array.from({ length: 21 }, (_, index) => `src/${index}.ts`),
+          },
+        ],
+      },
+      {
+        ...empty,
+        intendedChanges: Array.from({ length: 101 }, (_, index) => ({
+          id: `change-${index}`,
+          statement: "Keep scope",
+        })),
+      },
+      {
+        ...empty,
+        intendedChanges: Array.from({ length: 17 }, (_, index) => ({
+          id: `change-${index}`,
+          statement: "a".repeat(8192),
+        })),
+      },
+    ]) {
+      expect(Exit.isFailure(decodeBrownfield(invalid))).toBe(true);
+    }
+    expect(
+      Exit.isSuccess(
+        decodeBrownfield({
+          ...empty,
+          intendedChanges: Array.from({ length: 100 }, (_, index) => ({
+            id: `change-${index}`,
+            statement: "Keep scope",
+          })),
+        }),
+      ),
+    ).toBe(true);
+  });
+
   it("validates createCard brief non-whitespace, credential inputPaths, and approveSpec expectedDigest", () => {
     expect(
       Exit.isSuccess(
@@ -445,7 +664,39 @@ describe("workflowBoard M2 contracts and validators", () => {
       ),
     ).toBe(true);
 
-    // Reject overlapping filesAllowed across tasks or cyclic DAG
+    const handoffTask = {
+      title: "Handoff",
+      testingMethod: "test-first",
+      filesAllowed: ["src/shared.ts"],
+    };
+    const hierarchy = [
+      { ...handoffTask, taskId: "T1", parentId: null },
+      { ...handoffTask, taskId: "T2", parentId: "T1", filesAllowed: ["src/other.ts"] },
+    ] as const;
+    const hierarchyInput = { cardId: "card-1", expectedRevision: 3 };
+    const nested = decodeUpdatePlan({ ...hierarchyInput, tasks: hierarchy });
+    expect(Exit.isSuccess(nested) && nested.value.tasks?.[1]?.parentId).toBe("T1");
+    for (const invalid of [
+      [{ ...hierarchy[1], parentId: "foreign-task" }],
+      [{ ...hierarchy[0], parentId: "T2" }, hierarchy[1]],
+      [hierarchy[0], { ...hierarchy[1], filesAllowed: ["src/shared.ts"] }],
+    ]) {
+      expect(Exit.isFailure(decodeUpdatePlan({ ...hierarchyInput, tasks: invalid }))).toBe(true);
+    }
+    expect(
+      Exit.isSuccess(
+        decodeUpdatePlan({
+          cardId: "card-1",
+          expectedRevision: 3,
+          tasks: [
+            { ...handoffTask, taskId: "T1", blocks: ["T2"] },
+            { ...handoffTask, taskId: "T2", filesAllowed: ["src/other.ts"] },
+            { ...handoffTask, taskId: "T3", dependsOn: ["T2"] },
+          ],
+        }),
+      ),
+    ).toBe(true);
+    // Reject unordered overlap.
     expect(
       Exit.isFailure(
         decodeUpdatePlan({

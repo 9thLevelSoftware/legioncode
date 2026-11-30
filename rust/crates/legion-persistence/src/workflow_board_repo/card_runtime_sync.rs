@@ -7,7 +7,7 @@ use super::blocker_status::compute_card_blocker_status;
 use super::invalidation::{
     TaskDigestFields, compute_aggregate_tasks_digest, compute_task_contract_digest,
 };
-use super::types_m2::CardPlanningDetail;
+use super::types_m2::{CardPlanningDetail, TaskContractRow};
 use super::{WorkflowBoardRepoError, WriteTx, require_non_empty};
 
 /// Backfills `workflow_board_cards.worktree_path` and `branch` when currently unset.
@@ -122,17 +122,12 @@ pub struct PlanApprovalCardPreview {
     pub tasks_digest: String,
 }
 
-/// Computes the exact `status`, `blocker_reason`, `next_action`, and `tasks_digest` that
-/// [`super::approve_plan`] will persist for `planning`.
-pub fn preview_plan_approval_card_state(
-    conn: &Connection,
-    planning: &CardPlanningDetail,
-) -> Result<PlanApprovalCardPreview, WorkflowBoardRepoError> {
-    let task_contract_digests: Vec<String> = planning
-        .tasks
+fn task_contract_digests(tasks: &[TaskContractRow]) -> Vec<String> {
+    tasks
         .iter()
         .map(|t| {
             compute_task_contract_digest(&TaskDigestFields {
+                parent_id: t.parent_id.as_deref(),
                 task_id: &t.task_id,
                 title: &t.title,
                 blocked_by_json: &t.blocked_by_json,
@@ -144,7 +139,26 @@ pub fn preview_plan_approval_card_state(
                 testing_method: &t.testing_method,
             })
         })
-        .collect();
+        .collect()
+}
+
+/// Requires both stored per-task identities and recomputed fields to match the approved aggregate.
+pub fn task_contract_state_matches_digest(tasks: &[TaskContractRow], expected: &str) -> bool {
+    let digests = task_contract_digests(tasks);
+    tasks
+        .iter()
+        .zip(&digests)
+        .all(|(task, digest)| task.contract_digest.as_deref() == Some(digest.as_str()))
+        && compute_aggregate_tasks_digest(digests.iter().map(String::as_str)) == expected
+}
+
+/// Computes the exact `status`, `blocker_reason`, `next_action`, and `tasks_digest` that
+/// [`super::approve_plan`] will persist for `planning`.
+pub fn preview_plan_approval_card_state(
+    conn: &Connection,
+    planning: &CardPlanningDetail,
+) -> Result<PlanApprovalCardPreview, WorkflowBoardRepoError> {
+    let task_contract_digests = task_contract_digests(&planning.tasks);
     let tasks_digest =
         compute_aggregate_tasks_digest(task_contract_digests.iter().map(String::as_str));
     let existing = &planning.card_detail.card;

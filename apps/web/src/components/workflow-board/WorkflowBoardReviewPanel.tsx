@@ -27,6 +27,7 @@ import { useId, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useEnvironmentQuery } from "../../state/query";
 import { workflowBoard } from "../../state/workflowBoard";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -68,6 +69,7 @@ function dispositionLabel(
 }
 
 export function WorkflowBoardReviewPanel(props: {
+  readonly nativeReviewRemediationAvailable?: boolean;
   readonly environmentId: EnvironmentId;
   readonly card: WorkflowCardDetail;
   readonly workflowsEnabled: boolean;
@@ -87,6 +89,20 @@ export function WorkflowBoardReviewPanel(props: {
   const reviewGateReasonId = useId();
   const reviewStaleTitleId = useId();
   const { card } = props;
+  const canReadRemediation = useAtomValue(
+    workflowBoard.reviewRemediationReadPermissionAtom(props.environmentId),
+  );
+  const remediation = useEnvironmentQuery(
+    props.nativeReviewRemediationAvailable && canReadRemediation
+      ? workflowBoard.reviewRemediation({
+          environmentId: props.environmentId,
+          input: { projectId: card.projectId, cardId: card.cardId },
+        })
+      : null,
+  );
+  const trackedFindingIds = new Set(
+    remediation.data?.obligations.map((obligation) => obligation.findingId) ?? [],
+  );
 
   const canStartStage = useAtomValue(workflowBoard.startStage.permissionAtom(props.environmentId));
   const canRetryStep = useAtomValue(workflowBoard.retryStep.permissionAtom(props.environmentId));
@@ -455,7 +471,11 @@ export function WorkflowBoardReviewPanel(props: {
                       </p>
                     ) : null}
 
-                    {!reviewStale && card.status !== "completed" ? (
+                    {trackedFindingIds.has(finding.id) ? (
+                      <p className="text-muted-foreground">
+                        <T>Use the native remediation record for this tracked finding.</T>
+                      </p>
+                    ) : !reviewStale && card.status !== "completed" ? (
                       <div className="mt-1 flex flex-col gap-2 border-t pt-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <Select

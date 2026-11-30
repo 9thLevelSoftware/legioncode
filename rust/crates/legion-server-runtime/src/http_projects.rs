@@ -25,6 +25,8 @@ use crate::http_projects_read::{
     apply_saved_project_settings, apply_saved_project_settings_snapshot,
 };
 use crate::outbox_state::utc_now_iso;
+use crate::workflow_board_execute_admission::root_execute_owns_project;
+use crate::workflow_board_locks::try_acquire_product_edit as try_acquire_project_dispatch;
 use legion_contracts::permissions::{EnvironmentScope, required_scopes_for_project_mutation};
 
 /// `GET /api/projects` — return all non-deleted projects after `BUG-03` credential check.
@@ -79,7 +81,12 @@ pub(crate) async fn handle_mutate_project(
 
     let project = match op {
         "project.create" | "create" => Some(apply_create(&conn, &req, &now_iso)?),
-        "project.update" | "update" => Some(apply_update(&conn, &req, &now_iso)?),
+        "project.update" | "update" => Some(apply_update(
+            &conn,
+            state.orchestrator.as_ref(),
+            &req,
+            &now_iso,
+        )?),
         "project.archive" | "archive" => {
             let target = resolve_target(&req)?;
             Some(HttpProject::from(archive_project(&*conn, &target)?))
@@ -163,6 +170,7 @@ fn apply_create(
 
 fn apply_update(
     conn: &Connection,
+    orchestrator: Option<&Arc<legion_orchestrator::Orchestrator>>,
     req: &ProjectMutateRequest,
     now_iso: &str,
 ) -> Result<HttpProject, ServerRuntimeError> {
@@ -170,6 +178,30 @@ fn apply_update(
     let existing = find_project_by_id_or_workspace(conn, &target)?
         .ok_or_else(|| ServerRuntimeError::NotFound(target.clone()))?;
     let project_id = existing.id;
+    let workspace_root = req.workspace_root.as_deref().map(str::trim);
+    if workspace_root == Some("") {
+        return Err(ServerRuntimeError::BadRequest(
+            "workspaceRoot cannot be empty".to_owned(),
+        ));
+    }
+    let root_changes = workspace_root.is_some_and(|root| root != existing.workspace_root);
+    let _dispatch_admission = if root_changes {
+        let conflict = || {
+            ServerRuntimeError::Conflict(
+            "A Root Execute writer is starting, queued, or active. Settle or reconcile it before changing the project root.".to_owned(),
+        )
+        };
+        let permit = orchestrator
+            .map(|orchestrator| try_acquire_project_dispatch(orchestrator, &project_id))
+            .transpose()
+            .map_err(|()| conflict())?;
+        if root_execute_owns_project(conn, &project_id)? {
+            return Err(conflict());
+        }
+        permit
+    } else {
+        None
+    };
 
     if let Some(ref new_title) = req.title {
         let _ = rename_project(conn, &project_id, new_title)?;
@@ -181,16 +213,10 @@ fn apply_update(
             let _ = unarchive_project(conn, &project_id, req.title.as_deref())?;
         }
     }
-    if let Some(ref ws) = req.workspace_root {
-        let trimmed = ws.trim();
-        if trimmed.is_empty() {
-            return Err(ServerRuntimeError::BadRequest(
-                "workspaceRoot cannot be empty".to_owned(),
-            ));
-        }
+    if let Some(root) = workspace_root.filter(|_| root_changes) {
         conn.execute(
             "UPDATE projection_projects SET workspace_root = ?1, updated_at = ?2 WHERE project_id = ?3",
-            params![trimmed, now_iso, project_id],
+            params![root, now_iso, project_id],
         )?;
     }
     if let Some(ref scripts) = req.scripts {

@@ -1,6 +1,7 @@
 import {
   WorkflowBoardNonGitArtifactKey,
   WorkflowBoardTaskContractsArray,
+  type WorkflowBoardPlannedCheck,
   type WorkflowBoardTaskContract,
   type WorkflowBoardTaskTestingMethod,
 } from "@legioncode/contracts";
@@ -12,6 +13,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { WorkflowBoardOrderedCheckEditor } from "./WorkflowBoardOrderedCheckEditor";
 import {
   formatArgvTokens,
   isSafeWorkflowBoardArgv,
@@ -32,6 +34,12 @@ function splitCommaOrLine(raw: string): string[] {
 export function WorkflowBoardTaskDagEditor(props: {
   readonly tasks: ReadonlyArray<WorkflowBoardTaskContract>;
   readonly disabled: boolean;
+  readonly requiredTaskOutputsAvailable?: boolean;
+  readonly taskHierarchyAvailable?: boolean;
+  readonly testingIntentAvailable?: boolean;
+  readonly testingOrderEvidenceAvailable?: boolean;
+  readonly plannedChecks?: readonly WorkflowBoardPlannedCheck[];
+  readonly changedTaskOutputsAvailable?: boolean;
   readonly onChange: (next: ReadonlyArray<WorkflowBoardTaskContract>) => void;
 }) {
   const gt = useGT();
@@ -82,7 +90,7 @@ export function WorkflowBoardTaskDagEditor(props: {
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-xs font-semibold uppercase text-muted-foreground">
-          <T>Task DAG and exclusive file ownership</T>
+          <T>Task dependencies and file ownership</T>
         </h4>
         <Button
           type="button"
@@ -107,7 +115,7 @@ export function WorkflowBoardTaskDagEditor(props: {
 
       {props.tasks.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          <T>Add at least one task with exclusive file ownership before approving the plan.</T>
+          <T>Add at least one task with allowed files.</T>
         </p>
       ) : (
         <div className="flex flex-col gap-3">
@@ -165,6 +173,24 @@ export function WorkflowBoardTaskDagEditor(props: {
                   </div>
                 </div>
 
+                {props.taskHierarchyAvailable || task.parentId != null ? (
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="text-muted-foreground">
+                      <T>Parent task ID</T>
+                    </span>
+                    <Input
+                      size="sm"
+                      font="mono"
+                      aria-label={gt("Task {number} parent task", { number: index + 1 })}
+                      value={task.parentId ?? ""}
+                      disabled={props.disabled || !props.taskHierarchyAvailable}
+                      onValueChange={(value) =>
+                        updateTask(index, { ...task, parentId: value.trim() || null })
+                      }
+                    />
+                  </label>
+                ) : null}
+
                 <div className="grid gap-2 sm:grid-cols-3">
                   <Input
                     size="sm"
@@ -219,6 +245,57 @@ export function WorkflowBoardTaskDagEditor(props: {
                   </Select>
                 </div>
 
+                {props.testingIntentAvailable ? (
+                  <div className="grid gap-2">
+                    <p className="text-xs text-muted-foreground">
+                      <T>Declared testing intent</T>
+                    </p>
+                    {(["behavior", "testInterface"] as const).map((key) => (
+                      <label key={key} className="flex flex-col gap-1 text-xs">
+                        {key === "behavior" ? <T>Behavior to test</T> : <T>Test interface</T>}
+                        <Textarea
+                          rows={2}
+                          disabled={props.disabled}
+                          value={task.testingIntent?.[key] ?? ""}
+                          onChange={(event) => {
+                            const { [key]: _removed, ...rest } = task.testingIntent ?? {};
+                            updateTask(index, {
+                              ...task,
+                              testingIntent: event.target.value
+                                ? { ...rest, [key]: event.target.value }
+                                : rest,
+                            });
+                          }}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                ) : null}
+                {props.testingOrderEvidenceAvailable ? (
+                  <WorkflowBoardOrderedCheckEditor
+                    task={task}
+                    checks={props.plannedChecks ?? []}
+                    disabled={props.disabled}
+                    onChange={(orderEvidence) =>
+                      updateTask(index, {
+                        ...task,
+                        testingIntent: { ...task.testingIntent, orderEvidence },
+                      })
+                    }
+                  />
+                ) : null}
+                <label className="flex flex-col gap-1 text-xs">
+                  <T>Testing limitations</T>
+                  <Textarea
+                    rows={2}
+                    disabled={props.disabled}
+                    value={task.testingLimitations ?? ""}
+                    onChange={(event) =>
+                      updateTask(index, { ...task, testingLimitations: event.target.value })
+                    }
+                  />
+                </label>
+
                 <div className="grid gap-2 sm:grid-cols-2">
                   <div className="flex flex-col gap-1">
                     <span className="text-xs text-muted-foreground">
@@ -260,6 +337,81 @@ export function WorkflowBoardTaskDagEditor(props: {
                     />
                   </div>
                 </div>
+
+                {props.requiredTaskOutputsAvailable === true ? (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs text-muted-foreground">
+                      {gt(
+                        "Task {number} required output files (one worktree-relative path per line)",
+                        {
+                          number: index + 1,
+                        },
+                      )}
+                    </span>
+                    <Textarea
+                      rows={2}
+                      value={(task.expectedArtifacts ?? []).join("\n")}
+                      disabled={props.disabled}
+                      onChange={(event) =>
+                        updateTask(index, {
+                          ...task,
+                          expectedArtifacts: parseSpecListLines(event.target.value),
+                        })
+                      }
+                    />
+                  </label>
+                ) : null}
+
+                {props.changedTaskOutputsAvailable ? (
+                  <fieldset className="grid gap-2">
+                    <legend className="text-xs font-medium">
+                      <T>New or changed outputs</T>
+                    </legend>
+                    <p className="text-xs text-muted-foreground">
+                      <T>
+                        Use paths from this task’s allowed files. Prepare the checkout before
+                        starting tasks with these outputs.
+                      </T>
+                    </p>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {(["present", "nonempty"] as const).map((content) => {
+                        const outputs = task.requiredOutputs ?? [];
+                        const listed = outputs.filter((output) => output.content === content);
+                        const label =
+                          content === "present"
+                            ? gt("Task {number} changed output files", { number: index + 1 })
+                            : gt("Task {number} changed nonempty output files", {
+                                number: index + 1,
+                              });
+                        return (
+                          <label key={content} className="flex flex-col gap-1 text-xs">
+                            <span className="text-muted-foreground">{label}</span>
+                            <Textarea
+                              rows={2}
+                              value={listed.map(({ path }) => path).join("\n")}
+                              disabled={props.disabled}
+                              onChange={(event) =>
+                                updateTask(index, {
+                                  ...task,
+                                  requiredOutputs: [
+                                    ...outputs.filter((output) => output.content !== content),
+                                    ...parseSpecListLines(event.currentTarget.value).map(
+                                      (path) => ({
+                                        path,
+                                        change: "newOrChanged" as const,
+                                        content,
+                                      }),
+                                    ),
+                                  ],
+                                })
+                              }
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+                ) : null}
 
                 <div className="flex flex-col gap-1">
                   <span className="text-xs text-muted-foreground">

@@ -15,7 +15,7 @@ use legion_providers::drivers::ProviderLaunchSpec;
 use legion_providers::non_acp::NonAcpTurnUpdate;
 use legion_providers::non_acp::codex_app_server::CodexAppServerCodec;
 use serde_json::Value;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::acp_protocol_io::{
@@ -24,8 +24,8 @@ use crate::acp_protocol_io::{
 use crate::error::ServerRuntimeError;
 use crate::non_acp_subprocess::NonAcpSubprocessInput;
 use crate::non_acp_subprocess_proto::{
-    ChildLineWriter, LineIoEvent, NonAcpSubprocessKind, parse_line_for_kind, send_codex_turn_start,
-    send_permission_auto_reply, spawn_line_reader,
+    ChildLineWriter, LineIoEvent, LineReceiver, NonAcpSubprocessKind, parse_line_for_kind,
+    send_codex_turn_start, send_permission_auto_reply, spawn_line_reader,
 };
 use crate::non_acp_turn_sink::{NonAcpStreamSummary, apply_non_acp_update};
 use crate::turn_events::{TurnEmitContext, commit_runtime_events};
@@ -34,7 +34,7 @@ pub(crate) struct SpawnedNonAcpChild {
     pub supervisor: Arc<StdMutex<JobProcessSupervisor>>,
     pub token: ProcessToken,
     pub writer: ChildLineWriter,
-    pub rx: mpsc::UnboundedReceiver<LineIoEvent>,
+    pub rx: LineReceiver,
     pub stderr_capture: Option<Arc<StdMutex<String>>>,
 }
 
@@ -81,7 +81,8 @@ pub(crate) fn spawn_supervised_non_acp(
 }
 
 pub(crate) struct SubprocessLoopCtx<'a> {
-    pub rx: &'a mut mpsc::UnboundedReceiver<LineIoEvent>,
+    pub managed_mcp: Option<&'a crate::managed_spec_mcp::ManagedSpecMcpLease>,
+    pub rx: &'a mut LineReceiver,
     pub sub: &'a mut Option<EventSubscriber>,
     pub writer: &'a ChildLineWriter,
     pub codex_codec: &'a mut CodexAppServerCodec,
@@ -118,6 +119,10 @@ pub(crate) async fn drive_non_acp_lines(
         };
         match next {
             Some(LineIoEvent::Line(line)) => {
+                let line = match loop_ctx.managed_mcp {
+                    Some(lease) => lease.redact(&line),
+                    None => line,
+                };
                 if process_non_acp_line(loop_ctx, &line, &mut codex_turn_sent)? {
                     return Ok(());
                 }

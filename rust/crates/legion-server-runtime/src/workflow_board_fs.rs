@@ -2,6 +2,7 @@
 //! Workspace path confinement, safe card/artifact key validation, and deliverable I/O for `.legion/workflows/<card-id>/`.
 
 use std::fs;
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
 use legion_contracts::workflow_board::{
@@ -329,12 +330,18 @@ pub(crate) fn read_confined_input_file(
             "Input path `{safe_rel}` is not a regular file"
         )));
     }
-    let bytes = fs::read(&canonical_file).map_err(|e| {
-        WorkflowBoardRequestError::new(
-            WorkflowBoardRequestErrorCode::InternalError,
-            format!("Failed to read input file `{safe_rel}`: {e}"),
-        )
-    })?;
+    let mut bytes = Vec::new();
+    fs::File::open(&canonical_file)
+        .and_then(|file| {
+            file.take((MAX_BRIEF_FILE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|e| {
+            WorkflowBoardRequestError::new(
+                WorkflowBoardRequestErrorCode::InternalError,
+                format!("Failed to read input file `{safe_rel}`: {e}"),
+            )
+        })?;
     if bytes.len() > MAX_BRIEF_FILE_BYTES {
         return Err(invalid_input_err(format!(
             "Input file `{safe_rel}` exceeds {MAX_BRIEF_FILE_BYTES} bytes"

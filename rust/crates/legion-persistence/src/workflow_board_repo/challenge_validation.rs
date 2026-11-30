@@ -192,7 +192,11 @@ pub(crate) fn resolve_challenge_transition(
             }
             verify_human_answers_preserved(prior_concerns_json, incoming_concerns)?;
             next_synth_count = 1;
-            "synthesized"
+            if has_unresolved {
+                "in_progress"
+            } else {
+                "synthesized"
+            }
         }
         "manualFallback" => {
             if input.acknowledgement_token != Some("I acknowledge") {

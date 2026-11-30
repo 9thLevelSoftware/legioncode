@@ -72,7 +72,7 @@ fn insert_amendment_and_stale(
             input.summary,
             input.source_task_id,
             unexpected_json,
-            input.proposed_changes_json,
+            super::change_disposition::amendment_payload(input)?,
             proposed_by,
             now,
         ],
@@ -133,6 +133,8 @@ pub fn propose_amendment(
             "cannot propose `plan` amendment while card is in `spec` stage".to_owned(),
         ));
     }
+    super::cli_source_return::require_explicit_route(conn, card_id, target_stage)?;
+    super::change_disposition::validate_amendment(conn, input)?;
     ensure_no_unreconciled_actions(conn, card_id)?;
 
     let next_revision = insert_amendment_and_stale(
@@ -180,12 +182,15 @@ pub fn propose_amendment(
     reset_in_progress_tasks_to_todo(conn, card_id, now)?;
     reset_amended_blocked_tasks_to_todo(conn, card_id, input.source_task_id, now)?;
 
-    let payload_json = json!({
+    let mut payload = json!({
         "amendmentId": input.amendment_id.trim(),
         "targetStage": target_stage,
         "reason": reason,
-    })
-    .to_string();
+    });
+    if let Some(disposition) = input.change_disposition {
+        payload["changeDisposition"] = json!(disposition);
+    }
+    let payload_json = payload.to_string();
     insert_revision_ledger_with_actor(
         conn,
         &RevisionWrite {

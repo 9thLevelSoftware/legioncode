@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 //! Full M3 execution detail hydration (`CardExecutionDetail` -> `WorkflowCardDetail`).
 
+#[path = "workflow_board_workspace_gap.rs"]
+mod workspace_gap;
+
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -57,6 +60,9 @@ pub(crate) fn get_card_detail_impl(
         ));
     }
     let ws_root = resolve_card_workspace_root(&conn, card)?;
+    if workspace_gap::is_missing(&ws_root) {
+        return workspace_gap::hydrate(&conn, &initial);
+    }
     let invalidated = if card.product_snapshot_digest.is_some()
         || matches!(card.stage.as_str(), "execute" | "review" | "ship")
     {
@@ -67,7 +73,14 @@ pub(crate) fn get_card_detail_impl(
     if invalidated {
         notify_project(&card.project_id);
     }
-    load_hydrated_card_detail(&conn, &ws_root, card_id)
+    let mut detail = load_hydrated_card_detail(&conn, &ws_root, card_id)?;
+    detail.cli_adoption_review =
+        crate::workflow_board_cli_adoption_review::read(&conn, &ws_root, &detail)?;
+    detail.stage_usage = Some(crate::workflow_board_usage::read(
+        &conn,
+        &detail.stage_runs,
+    )?);
+    Ok(detail)
 }
 
 /// Loads and hydrates full M1 + M2 + M3 [`WorkflowCardDetail`] from SQLite + workspace keys.
@@ -76,11 +89,17 @@ pub(crate) fn load_hydrated_card_detail(
     ws_root: &Path,
     card_id: &str,
 ) -> Result<WorkflowCardDetail, WorkflowBoardRequestError> {
+    crate::workflow_board_immutable_route::reconcile(conn, card_id, ws_root, &utc_now_iso())?;
     let exec = get_card_execution_detail(conn, card_id).map_err(map_repo_err)?;
     let pending_journal =
         list_incomplete_journal_entries(conn, Some(card_id)).map_err(map_repo_err)?;
     let keys = enumerate_artifact_keys(ws_root, card_id);
-    to_card_detail_from_execution(&exec, &pending_journal, keys)
+    let mut detail = to_card_detail_from_execution(&exec, &pending_journal, keys)?;
+    let selected =
+        legion_persistence::workflow_board_repo::method_catalog::selections(conn, card_id)
+            .map_err(map_repo_err)?;
+    detail.acceptance_method_selections = (!selected.is_empty()).then_some(selected);
+    Ok(detail)
 }
 
 /// Hydrates full M1 + M2 + M3 fields onto [`WorkflowCardDetail`].
@@ -95,6 +114,7 @@ pub(crate) fn to_card_detail_from_execution(
     detail.task_executions = hydrate_task_executions(exec)?;
     detail.file_contract_reports = hydrate_file_contract_reports(exec)?;
     detail.check_receipts = hydrate_check_receipts(exec, detail.plan.as_ref())?;
+    detail.assurance_profiles = Some(crate::workflow_board_assurance::latest_profiles(exec));
     detail.review_report = hydrate_review_report(exec)?;
     detail.ac_observations = hydrate_ac_observations(exec)?;
     detail.delivery_receipt = exec
@@ -105,8 +125,9 @@ pub(crate) fn to_card_detail_from_execution(
     detail.ship_readiness = Some(hydrate_ship_readiness(
         exec,
         detail.delivery_receipt.clone(),
+        detail.summary.plan_approval_status,
     )?);
-    if card.stage == "ship" && detail.summary.delivery_status.is_none() {
+    if card.stage == "ship" || card.status == "shipped" {
         detail.summary.delivery_status = detail.ship_readiness.as_ref().map(|r| r.status);
     }
     detail.recovery_state = Some(hydrate_recovery_state(exec, pending_journal)?);
@@ -284,6 +305,7 @@ fn hydrate_check_receipts(
             .unwrap_or((None, None));
         let p_row = planned_by_id.get(r.check_id.as_str()).copied();
         out.push(WorkflowBoardPlannedCheckReceipt {
+            immutable_input: r.immutable_input.clone(),
             id: Some(r.id.clone()),
             check_id: r.check_id.clone(),
             criterion_id: r
@@ -326,6 +348,7 @@ fn hydrate_check_receipts(
             .copied()
             .unwrap_or((None, None));
         out.push(WorkflowBoardPlannedCheckReceipt {
+            immutable_input: None,
             id: p.last_receipt_id.clone(),
             check_id: p.check_id.clone(),
             criterion_id: crit.map(str::to_owned),

@@ -10,6 +10,10 @@ use super::validators::{
     deserialize_trimmed_non_empty, deserialize_trimmed_non_empty_vec,
 };
 
+/// Constraint a CLI import adds when the source declares no `mustNotChange` entries.
+pub const CLI_IMPORT_DEFAULT_CONSTRAINT: &str =
+    "Preserve CLI import provenance and do not auto-commit";
+
 fn deserialize_argv_command_vec<'de, D>(deserializer: D) -> Result<Vec<Vec<String>>, D::Error>
 where
     D: Deserializer<'de>,
@@ -493,7 +497,7 @@ pub struct WorkflowBoardCliSourceInputManifest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardCliImportProvenance {
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistance_history: Option<super::WorkflowBoardCliAssistanceHistory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adoption: Option<super::WorkflowBoardCliAdoptionDraft>,

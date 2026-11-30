@@ -1,0 +1,175 @@
+schemaVersion: legion-cli-workflow-preparation/v1
+assessment:
+  schemaVersion: legion-cli-workflow-assessment/v1
+  policyVersion: 2
+  specId: spec-integrity
+  inputFingerprint: 91f5b5dd981ff3abc03d7908889309f6a3c6bb44db4305d9645b35b64a865302
+  stageDecisions:
+    - stage: context
+      decision: required
+      rationale: Required for this governed change
+      evidenceRefs:
+        - .legion-cli/specs/spec-integrity/SPEC.md#problem
+    - stage: requirements
+      decision: required
+      rationale: Required for this governed change
+      evidenceRefs:
+        - .legion-cli/specs/spec-integrity/SPEC.md#acceptance
+    - stage: user-experience
+      decision: required
+      rationale: Required for this governed change
+      evidenceRefs:
+        - .legion-cli/specs/spec-integrity/preparation/requirements.md#outcomes
+    - stage: functional-design
+      decision: required
+      rationale: Required for this governed change
+      evidenceRefs:
+        - .legion-cli/specs/spec-integrity/preparation/requirements.md#outcomes
+    - stage: architecture
+      decision: required
+      rationale: Required for this governed change
+      evidenceRefs:
+        - .legion-cli/specs/spec-integrity/preparation/requirements.md#outcomes
+    - stage: nfr-design
+      decision: required
+      rationale: Required for this governed change
+      evidenceRefs:
+        - .legion-cli/specs/spec-integrity/preparation/requirements.md#outcomes
+    - stage: infrastructure-design
+      decision: required
+      rationale: Required for this governed change
+      evidenceRefs:
+        - .legion-cli/specs/spec-integrity/preparation/requirements.md#outcomes
+    - stage: delivery-handoff
+      decision: required
+      rationale: Required for this governed change
+      evidenceRefs:
+        - .legion-cli/specs/spec-integrity/preparation/requirements.md#outcomes
+  unresolvedDecisions: []
+specArtifacts:
+  - stage: context
+    path: .legion-cli/specs/spec-integrity/preparation/context.md
+    digest: ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4
+    inputs: []
+    fields:
+      goal: Retain behavior
+      affectedPaths: src
+      constraints: Local only
+      assumptions: Single process
+  - stage: requirements
+    path: .legion-cli/specs/spec-integrity/preparation/requirements.md
+    digest: 10762e1094dbeeaba59c58cec8a91b71b99f2063f7f1f20e5c0e3e635f42b2df
+    inputs:
+      - path: .legion-cli/specs/spec-integrity/preparation/context.md
+        digest: ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4
+    fields:
+      outcomes: Retain output
+      invariants: Existing output retained
+      acceptanceIds: AC-01
+      qualityAttributes: Bounded resource use
+planArtifacts:
+  - stage: user-experience
+    path: .legion-cli/plans/spec-integrity/user-experience.md
+    digest: 5f19700bfc48e4736116c984e3a4e43fdf120c463c310f455e8d51962680611b
+    inputs:
+      - path: .legion-cli/specs/spec-integrity/preparation/context.md
+        digest: ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4
+      - path: .legion-cli/specs/spec-integrity/preparation/requirements.md
+        digest: 10762e1094dbeeaba59c58cec8a91b71b99f2063f7f1f20e5c0e3e635f42b2df
+    fields:
+      decision: user-experience decision for exact local scope
+      interfaces: user-experience interfaces for exact local scope
+      failureCompatibility: user-experience failureCompatibility for exact local scope
+      verification: user-experience verification for exact local scope
+  - stage: functional-design
+    path: .legion-cli/plans/spec-integrity/functional-design.md
+    digest: 66b1e9778136e313b677312ab7dd5db4b256f272205d34fe624c4d1c1093336a
+    inputs:
+      - path: .legion-cli/specs/spec-integrity/preparation/context.md
+        digest: ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4
+      - path: .legion-cli/specs/spec-integrity/preparation/requirements.md
+        digest: 10762e1094dbeeaba59c58cec8a91b71b99f2063f7f1f20e5c0e3e635f42b2df
+    fields:
+      decision: functional-design decision for exact local scope
+      interfaces: functional-design interfaces for exact local scope
+      failureCompatibility: functional-design failureCompatibility for exact local scope
+      verification: functional-design verification for exact local scope
+  - stage: architecture
+    path: .legion-cli/plans/spec-integrity/architecture.md
+    digest: 4ca303a3bf7ddf7be8652031ff027f351973a205cddafbffa580750f61bc93ce
+    inputs:
+      - path: .legion-cli/specs/spec-integrity/preparation/context.md
+        digest: ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4
+      - path: .legion-cli/specs/spec-integrity/preparation/requirements.md
+        digest: 10762e1094dbeeaba59c58cec8a91b71b99f2063f7f1f20e5c0e3e635f42b2df
+    fields:
+      decision: architecture decision for exact local scope
+      interfaces: architecture interfaces for exact local scope
+      failureCompatibility: architecture failureCompatibility for exact local scope
+      verification: architecture verification for exact local scope
+  - stage: nfr-design
+    path: .legion-cli/plans/spec-integrity/nfr-design.md
+    digest: f239b823c05f972a5eacee527584f5bbbae7df4f35669e4afff404e101aa9537
+    inputs:
+      - path: .legion-cli/specs/spec-integrity/preparation/context.md
+        digest: ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4
+      - path: .legion-cli/specs/spec-integrity/preparation/requirements.md
+        digest: 10762e1094dbeeaba59c58cec8a91b71b99f2063f7f1f20e5c0e3e635f42b2df
+    fields:
+      decision: nfr-design decision for exact local scope
+      interfaces: nfr-design interfaces for exact local scope
+      failureCompatibility: nfr-design failureCompatibility for exact local scope
+      verification: nfr-design verification for exact local scope
+  - stage: infrastructure-design
+    path: .legion-cli/plans/spec-integrity/infrastructure-design.md
+    digest: 399f0f81b4e516512cd53fe5766084e4c1f6c1224afd180ac34ae4ad250d2728
+    inputs:
+      - path: .legion-cli/specs/spec-integrity/preparation/context.md
+        digest: ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4
+      - path: .legion-cli/specs/spec-integrity/preparation/requirements.md
+        digest: 10762e1094dbeeaba59c58cec8a91b71b99f2063f7f1f20e5c0e3e635f42b2df
+    fields:
+      decision: infrastructure-design decision for exact local scope
+      interfaces: infrastructure-design interfaces for exact local scope
+      failureCompatibility: infrastructure-design failureCompatibility for exact local scope
+      verification: infrastructure-design verification for exact local scope
+  - stage: delivery-handoff
+    path: .legion-cli/plans/spec-integrity/delivery-handoff.md
+    digest: 02cf390fbf74400543ba374d35a8f4bda5dbd7723a715f25a6fc34685f352df6
+    inputs:
+      - path: .legion-cli/specs/spec-integrity/preparation/context.md
+        digest: ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4
+      - path: .legion-cli/specs/spec-integrity/preparation/requirements.md
+        digest: 10762e1094dbeeaba59c58cec8a91b71b99f2063f7f1f20e5c0e3e635f42b2df
+    fields:
+      installation: delivery-handoff installation for exact local scope
+      recovery: delivery-handoff recovery for exact local scope
+      externalChecks: delivery-handoff externalChecks for exact local scope
+      operator: delivery-handoff operator for exact local scope
+acceptanceMappings:
+  - criterionId: AC-01
+    taskIds:
+      - task
+    methods:
+      - id: check
+        kind: task_check
+        taskId: task
+        command: git diff --exit-code
+        expectedObservation: exit code 0
+strategy:
+  kind: outcomes
+  rationale: Preserve exact behavior
+  granularity: balanced
+  outcomes:
+    - id: outcome
+      statement: Preserve input identity
+      acceptanceIds:
+        - AC-01
+      taskIds:
+        - task
+testingMethods:
+  - taskId: task
+    method: existing-checks
+    behavior: Preserve input identity
+    testInterface: git diff --exit-code
+    limitations: []

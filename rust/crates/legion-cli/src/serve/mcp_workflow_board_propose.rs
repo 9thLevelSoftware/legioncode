@@ -532,6 +532,8 @@ fn extract_ac_bullets_from_markdown(md: &str) -> Vec<WorkflowBoardAcceptanceCrit
         let text = text_part.trim();
         if id.starts_with("AC-") && !text.is_empty() {
             out.push(WorkflowBoardAcceptanceCriterion {
+                kind: None,
+                priority: None,
                 not_applicable_when: None,
                 id: id.to_owned(),
                 text: text.to_owned(),

@@ -73,6 +73,11 @@ mod eight_stage;
 mod fingerprint_gate;
 
 #[tokio::test]
+async fn cli_written_eight_stage_source_reaches_native_plan_approval() -> TestResult {
+    Box::pin(eight_stage::prove_cli_written_source()).await
+}
+
+#[tokio::test]
 async fn new_adoption_recomputes_reference_input_fingerprint() -> TestResult {
     Box::pin(fingerprint_gate::prove_new_adoption_gate()).await
 }

@@ -442,7 +442,10 @@ fn input_equivalent(
     Ok(())
 }
 fn criterion(value: &Value, criteria: &[Criterion]) -> Result<String> {
-    keys(value, &["id", "statement", "notApplicableWhen"])?;
+    keys(
+        value,
+        &["id", "statement", "notApplicableWhen", "kind", "priority"],
+    )?;
     let id = value["id"]
         .as_str()
         .ok_or_else(|| blocked("Source criterion ID is unavailable"))?;
@@ -451,6 +454,9 @@ fn criterion(value: &Value, criteria: &[Criterion]) -> Result<String> {
         .find(|c| c.id == id)
         .ok_or_else(|| blocked("Source criterion is foreign"))?;
     let condition = value.get("notApplicableWhen").filter(|v| !v.is_null());
+    let exact = |field: &str, native: Option<Value>| {
+        value.get(field).filter(|v| !v.is_null()) == native.as_ref()
+    };
     if value["statement"] != current.text
         || condition
             != current
@@ -458,8 +464,12 @@ fn criterion(value: &Value, criteria: &[Criterion]) -> Result<String> {
                 .as_ref()
                 .map(|s| Value::String(s.clone()))
                 .as_ref()
+        || !exact("kind", current.kind.map(|kind| json!(kind)))
+        || !exact("priority", current.priority.map(|priority| json!(priority)))
     {
-        return Err(blocked("Criterion content or applicability differs"));
+        return Err(blocked(
+            "Criterion content, kind, priority or applicability differs",
+        ));
     }
     Ok(id.into())
 }
@@ -516,7 +526,23 @@ fn extension(
         "selectedSpec/decisions" => value == &json!([]),
         "selectedSpec/title" => value == title,
         "selectedSpec/problem" => value == brief,
-        "selectedSpec/mustNotChange" => value == &spec["constraints"],
+        "selectedSpec/mustNotChange" => {
+            value == &spec["constraints"]
+                || (value == &json!([])
+                    && spec["constraints"]
+                        == json!([legion_contracts::workflow_board::CLI_IMPORT_DEFAULT_CONSTRAINT]))
+        }
+        // Carried verbatim in the immutable source manifest and shown as imported source context.
+        "selectedSpec/status"
+        | "selectedSpec/mustBeTrue"
+        | "selectedSpec/outOfScope"
+        | "selectedSpec/personas"
+        | "selectedSpec/happyPath"
+        | "selectedSpec/failureCases"
+        | "selectedSpec/stories"
+        | "selectedSpec/wireframesIndex"
+        | "selectedSpec/frozenAt"
+        | "selectedSpec/frozenBy" => row.payload.is_some(),
         _ => false,
     };
     if !equivalent {
@@ -535,6 +561,8 @@ mod tests {
     fn exact_criterion_equivalence_refuses_extra_semantics_and_changed_applicability() -> Result<()>
     {
         let criteria = vec![Criterion {
+            kind: None,
+            priority: None,
             id: "AC-1".into(),
             text: "Persists".into(),
             not_applicable_when: Some("Feature disabled".into()),
@@ -553,9 +581,28 @@ mod tests {
         changed = exact.clone();
         changed["statement"] = json!("Changed");
         assert!(criterion(&changed, &criteria).is_err());
-        changed = exact;
+        changed = exact.clone();
         changed["id"] = json!("foreign");
         assert!(criterion(&changed, &criteria).is_err());
+        let typed = vec![Criterion {
+            kind: Some(
+                legion_contracts::workflow_board::WorkflowBoardAcceptanceCriterionKind::Behavior,
+            ),
+            priority: Some(legion_contracts::workflow_board::WorkflowBoardAcceptancePriority::P0),
+            ..criteria[0].clone()
+        }];
+        let mut declared = exact;
+        declared["kind"] = json!("behavior");
+        declared["priority"] = json!("P0");
+        assert_eq!(criterion(&declared, &typed)?, "AC-1");
+        let mut absent = declared.clone();
+        if let Some(object) = absent.as_object_mut() {
+            object.remove("kind");
+        }
+        assert!(criterion(&absent, &typed).is_err());
+        let mut reprioritized = declared;
+        reprioritized["priority"] = json!("P1");
+        assert!(criterion(&reprioritized, &typed).is_err());
         Ok(())
     }
     #[test]

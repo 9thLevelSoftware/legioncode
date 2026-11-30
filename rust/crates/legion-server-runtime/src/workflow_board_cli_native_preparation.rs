@@ -362,6 +362,8 @@ mod tests {
         let mapped = propose(
             &review,
             &[WorkflowBoardAcceptanceCriterion {
+                kind: None,
+                priority: None,
                 id: "AC-1".into(),
                 text: "Retain output".into(),
                 not_applicable_when: None,
@@ -397,6 +399,8 @@ mod tests {
             let mapped = propose(
                 &review,
                 &[WorkflowBoardAcceptanceCriterion {
+                    kind: None,
+                    priority: None,
                     id: "AC-1".into(),
                     text: "Retain output".into(),
                     not_applicable_when: None,
@@ -441,6 +445,8 @@ mod tests {
         let mapped = propose(
             &review,
             &[WorkflowBoardAcceptanceCriterion {
+                kind: None,
+                priority: None,
                 id: "AC-1".into(),
                 text: "Retain output".into(),
                 not_applicable_when: None,
@@ -472,6 +478,8 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let (review, captured) = fixture()?;
         let criteria = [WorkflowBoardAcceptanceCriterion {
+            kind: None,
+            priority: None,
             id: "AC-1".into(),
             text: "Retain output".into(),
             not_applicable_when: None,

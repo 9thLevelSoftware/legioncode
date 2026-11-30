@@ -116,6 +116,8 @@ fn builtins_register_execute_and_review_and_briefs_render_contracts() {
             description: Some("Run tests".to_owned()),
         }],
         acceptance_criteria: vec![WorkflowBoardAcceptanceCriterion {
+            kind: None,
+            priority: None,
             not_applicable_when: None,
             id: "AC-01".to_owned(),
             text: "Must compile".to_owned(),
@@ -144,6 +146,8 @@ fn builtins_register_execute_and_review_and_briefs_render_contracts() {
         product_snapshot_digest: "sha256:snap1".to_owned(),
         spec_summary: "Widget feature spec".to_owned(),
         acceptance_criteria: vec![WorkflowBoardAcceptanceCriterion {
+            kind: None,
+            priority: None,
             not_applicable_when: None,
             id: "AC-01".to_owned(),
             text: "Must compile".to_owned(),

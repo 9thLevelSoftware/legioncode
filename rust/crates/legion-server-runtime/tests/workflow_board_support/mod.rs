@@ -170,6 +170,8 @@ pub async fn create_and_approve_card(
             intake_goal: None,
             input_paths: None,
             acceptance_criteria: Some(vec![WorkflowBoardAcceptanceCriterion {
+                kind: None,
+                priority: None,
                 not_applicable_when: None,
                 id: "AC-01".to_owned(),
                 text: "Persists across restart".to_owned(),
@@ -374,6 +376,8 @@ pub async fn verify_journal_recovery_and_external_edit(
             intake_goal: None,
             input_paths: None,
             acceptance_criteria: Some(vec![WorkflowBoardAcceptanceCriterion {
+                kind: None,
+                priority: None,
                 not_applicable_when: None,
                 id: "AC-01".to_owned(),
                 text: "Journal rollback preserves the spec".to_owned(),

@@ -63,6 +63,8 @@ fn spec_with_acceptance(card_id: WorkflowCardId, revision: u64) -> WorkflowBoard
         intake_goal: None,
         input_paths: None,
         acceptance_criteria: Some(vec![WorkflowBoardAcceptanceCriterion {
+            kind: None,
+            priority: None,
             not_applicable_when: None,
             id: "AC-01".to_owned(),
             text: "Verify card behavior follows the approved spec".to_owned(),

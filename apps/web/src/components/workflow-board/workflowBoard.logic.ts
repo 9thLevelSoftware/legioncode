@@ -35,6 +35,7 @@ import {
   type WorkflowBoardReturnTargetStage,
   WorkflowBoardSafeInputPath,
   WorkflowBoardStage,
+  type WorkflowBoardAcceptanceCriterion,
   type WorkflowBoardTaskContract,
   WorkflowBoardTaskContractsArray,
   type WorkflowBoardTaskExecutionState,
@@ -567,6 +568,96 @@ export function parseAcceptanceCriteriaLines(
     }
     return { id: `AC-${index + 1}`, text: line };
   });
+}
+
+/** Re-attaches source kind and priority by criterion ID; the editor text carries only ID and text. */
+export function carryCriterionSourceFields<T extends { readonly id: string }>(
+  criteria: ReadonlyArray<T>,
+  existing: ReadonlyArray<Pick<WorkflowBoardAcceptanceCriterion, "id" | "kind" | "priority">>,
+): ReadonlyArray<T & Pick<WorkflowBoardAcceptanceCriterion, "kind" | "priority">> {
+  const byId = new Map(existing.map((criterion) => [criterion.id, criterion]));
+  return criteria.map((criterion) => {
+    const source = byId.get(criterion.id);
+    return {
+      ...criterion,
+      ...(source?.kind === undefined ? {} : { kind: source.kind }),
+      ...(source?.priority === undefined ? {} : { priority: source.priority }),
+    };
+  });
+}
+
+const CARRIED_SPEC_FIELDS = [
+  "status",
+  "mustBeTrue",
+  "outOfScope",
+  "personas",
+  "happyPath",
+  "failureCases",
+  "stories",
+  "wireframesIndex",
+  "frozenAt",
+  "frozenBy",
+] as const;
+const CARRIED_TASK_FIELDS = [
+  "status",
+  "type",
+  "priority",
+  "assignee",
+  "notes",
+  "adapter",
+  "profile",
+] as const;
+
+type CarriedObligationRow = {
+  readonly key: string;
+  readonly kind: string;
+  readonly payload?: unknown;
+};
+type CarriedObligations = { readonly obligations: ReadonlyArray<CarriedObligationRow> };
+
+function asRecord(value: unknown): Readonly<Record<string, unknown>> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : null;
+}
+
+/** Source fields kept verbatim in the adoption manifest with no native counterpart. */
+export function carriedCliSourceFields(
+  adoption:
+    | {
+        readonly specObligations?: CarriedObligations | undefined;
+        readonly planObligations?: CarriedObligations | undefined;
+      }
+    | undefined,
+): ReadonlyArray<{ readonly key: string; readonly value: string }> {
+  const fields: Array<{ readonly key: string; readonly value: string }> = [];
+  for (const row of adoption?.specObligations?.obligations ?? []) {
+    const name = row.key.startsWith("selectedSpec/") ? row.key.slice("selectedSpec/".length) : "";
+    if (
+      (CARRIED_SPEC_FIELDS as ReadonlyArray<string>).includes(name) &&
+      row.payload !== undefined
+    ) {
+      fields.push({ key: name, value: JSON.stringify(row.payload) });
+    }
+  }
+  for (const row of adoption?.planObligations?.obligations ?? []) {
+    const payload = asRecord(row.payload);
+    if (row.kind === "task" && payload) {
+      const id = typeof payload["id"] === "string" ? payload["id"] : row.key;
+      for (const name of CARRIED_TASK_FIELDS) {
+        if (payload[name] !== undefined) {
+          fields.push({ key: `${id}.${name}`, value: JSON.stringify(payload[name]) });
+        }
+      }
+    }
+    if (row.kind === "task_contract" && row.key.endsWith("/contract/maxFilesTouched")) {
+      if (payload?.["present"] === true) {
+        const task = row.key.slice(row.key.indexOf(":") + 1, row.key.indexOf("/contract/"));
+        fields.push({ key: `${task}.maxFilesTouched`, value: JSON.stringify(payload["value"]) });
+      }
+    }
+  }
+  return fields;
 }
 
 export function formatAcceptanceCriteriaLines(

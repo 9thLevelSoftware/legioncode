@@ -49,6 +49,7 @@ import {
   formatAcceptanceCriteriaLines,
   isSafeWorkflowBoardInputPath,
   normalizeWorkspaceStrategy,
+  carryCriterionSourceFields,
   parseAcceptanceCriteriaLines,
   parseSpecListLines,
   resolveDefaultBoardLaunchConfig,
@@ -155,13 +156,19 @@ export function WorkflowBoardSpecEditor(props: {
   };
 
   const parsedInputPaths = parseSpecListLines(activeDraft.inputPathsText);
-  const acceptanceCriteria = parseAcceptanceCriteriaLines(
-    activeDraft.acceptanceText,
-    card.spec.acceptanceCriteria.map(({ id }) => id),
+  const acceptanceCriteria = carryCriterionSourceFields(
+    parseAcceptanceCriteriaLines(
+      activeDraft.acceptanceText,
+      card.spec.acceptanceCriteria.map(({ id }) => id),
+    ),
+    card.spec.acceptanceCriteria,
   ).map((criterion) => {
     const condition = activeDraft.acceptanceConditions.get(criterion.id)?.trim();
     return condition ? { ...criterion, notApplicableWhen: condition } : criterion;
   });
+  const sourceTypedCriteria = acceptanceCriteria.filter(
+    (criterion) => criterion.kind !== undefined || criterion.priority !== undefined,
+  );
   const invalidApplicability = acceptanceCriteria.some(
     (criterion) => "notApplicableWhen" in criterion && !isAcceptanceCriterion(criterion),
   );
@@ -601,6 +608,20 @@ export function WorkflowBoardSpecEditor(props: {
             onChange={(event) => updateDraftField({ acceptanceText: event.target.value })}
             disabled={savingSpec || !canUpdateSpec}
           />
+          {sourceTypedCriteria.length > 0 ? (
+            <ul
+              data-criterion-source-fields="true"
+              className="flex flex-col gap-0.5 font-mono text-2xs text-muted-foreground"
+            >
+              {sourceTypedCriteria
+                .toSorted((a, b) => (a.priority ?? "P9").localeCompare(b.priority ?? "P9"))
+                .map((criterion) => (
+                  <li key={criterion.id}>
+                    {[criterion.id, criterion.priority, criterion.kind].filter(Boolean).join(" · ")}
+                  </li>
+                ))}
+            </ul>
+          ) : null}
         </div>
 
         <div className="flex flex-col gap-1.5">

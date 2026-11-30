@@ -54,6 +54,7 @@ import {
   resolveCrossColumnTransition,
   resolveDefaultBoardLaunchConfig,
   resolveFixPointerNavigation,
+  carriedCliSourceFields,
   validReturnTargetStages,
   type WorkflowBoardCrossColumnTransition,
 } from "./workflowBoard.logic";
@@ -777,6 +778,7 @@ export function WorkflowBoardCardWorkspace(props: {
                 {card.cliImport.sourceInputManifest ? (
                   <WorkflowBoardCliSourceFiles manifest={card.cliImport.sourceInputManifest} />
                 ) : null}
+                <CarriedCliSourceFields adoption={card.cliImport.adoption} />
                 {card.cliImport.assistanceHistory ? (
                   <WorkflowBoardCliAssistance history={card.cliImport.assistanceHistory} />
                 ) : null}
@@ -1335,6 +1337,25 @@ export function WorkflowBoardCardWorkspace(props: {
           />
         </aside>
       ) : null}
+    </div>
+  );
+}
+
+function CarriedCliSourceFields(props: {
+  readonly adoption: Parameters<typeof carriedCliSourceFields>[0];
+}) {
+  const fields = carriedCliSourceFields(props.adoption);
+  if (fields.length === 0) return null;
+  return (
+    <div data-cli-carried-source-fields="true" className="flex flex-col gap-1.5">
+      <span className="font-medium text-foreground">
+        <T>Carried CLI source fields (no native counterpart)</T>
+      </span>
+      <ul className="flex flex-col gap-0.5 font-mono text-2xs text-muted-foreground">
+        {fields.map(({ key, value }) => (
+          <li key={key}>{`${key}: ${value}`}</li>
+        ))}
+      </ul>
     </div>
   );
 }

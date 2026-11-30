@@ -177,6 +177,8 @@ export const WorkflowBoardAcceptanceCriterion = Schema.Struct({
       }),
     ),
   ),
+  kind: Schema.optional(Schema.Literals(["behavior", "test", "rubric"])),
+  priority: Schema.optional(Schema.Literals(["P0", "P1", "P2"])),
 });
 export type WorkflowBoardAcceptanceCriterion = typeof WorkflowBoardAcceptanceCriterion.Type;
 

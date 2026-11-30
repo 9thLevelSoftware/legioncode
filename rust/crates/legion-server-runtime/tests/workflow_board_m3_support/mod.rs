@@ -131,6 +131,8 @@ pub async fn setup_approved_m3_card(
     let criteria: Vec<WorkflowBoardAcceptanceCriterion> = ac_mappings
         .iter()
         .map(|m| WorkflowBoardAcceptanceCriterion {
+            kind: None,
+            priority: None,
             not_applicable_when: None,
             id: m.criterion_id.clone(),
             text: format!("Criterion {}", m.criterion_id),

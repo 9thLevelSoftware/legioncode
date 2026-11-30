@@ -11,13 +11,22 @@ use legion_contracts::workflow_board::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 fn keys(value: &Value, allowed: &[&str]) -> Result<()> {
-    if !value
-        .as_object()
-        .is_some_and(|o| o.keys().all(|k| allowed.contains(&k.as_str())))
-    {
+    let Some(object) = value.as_object() else {
         return Err(blocked(
             "Unsupported source fields cannot be declared equivalent",
         ));
+    };
+    let unsupported: Vec<&str> = object
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !allowed.contains(key))
+        .take(8)
+        .collect();
+    if !unsupported.is_empty() {
+        return Err(blocked(&format!(
+            "Unsupported source fields cannot be declared equivalent: {}",
+            unsupported.join(", ")
+        )));
     }
     Ok(())
 }
@@ -511,9 +520,10 @@ fn extension(
         _ => false,
     };
     if !equivalent {
-        return Err(blocked(
-            "Source extension has no exact supported native equivalent",
-        ));
+        return Err(blocked(&format!(
+            "Source extension {} has no exact supported native equivalent",
+            row.key
+        )));
     }
     Ok(())
 }

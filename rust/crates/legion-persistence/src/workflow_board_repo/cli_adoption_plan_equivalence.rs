@@ -19,11 +19,20 @@ mod risk_strategy;
 mod tasks;
 
 pub(super) fn keys(value: &Value, allowed: &[&str]) -> Result<()> {
-    if !value
-        .as_object()
-        .is_some_and(|object| object.keys().all(|key| allowed.contains(&key.as_str())))
-    {
+    let Some(object) = value.as_object() else {
         return Err(blocked("Unsupported Plan source fields remain unmapped"));
+    };
+    let unsupported: Vec<&str> = object
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !allowed.contains(key))
+        .take(8)
+        .collect();
+    if !unsupported.is_empty() {
+        return Err(blocked(&format!(
+            "Unsupported Plan source fields remain unmapped: {}",
+            unsupported.join(", ")
+        )));
     }
     Ok(())
 }

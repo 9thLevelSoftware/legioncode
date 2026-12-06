@@ -88,6 +88,12 @@ pub struct WorkflowBoardResolveFindingResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardRecordManualAcceptanceInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applicability_observation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_procedure_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<super::WorkflowBoardAcceptanceBoundary>,
     /// Target workflow card identifier.
     pub card_id: WorkflowCardId,
     /// Expected current card revision (`>= 1`).
@@ -115,6 +121,15 @@ impl<'de> Deserialize<'de> for WorkflowBoardRecordManualAcceptanceInput {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Raw {
+            #[serde(
+                default,
+                deserialize_with = "super::acceptance::deserialize_applicability_observation"
+            )]
+            applicability_observation: Option<String>,
+            #[serde(default, deserialize_with = "deserialize_present_trimmed_non_empty")]
+            expected_procedure_digest: Option<String>,
+            #[serde(default)]
+            boundary: Option<super::WorkflowBoardAcceptanceBoundary>,
             card_id: WorkflowCardId,
             #[serde(deserialize_with = "deserialize_positive_revision")]
             expected_revision: u64,
@@ -133,6 +148,9 @@ impl<'de> Deserialize<'de> for WorkflowBoardRecordManualAcceptanceInput {
         let raw = Raw::deserialize(deserializer)?;
         validate_manual_acceptance(raw.verdict, raw.note.as_deref()).map_err(de::Error::custom)?;
         Ok(Self {
+            applicability_observation: raw.applicability_observation,
+            expected_procedure_digest: raw.expected_procedure_digest,
+            boundary: raw.boundary,
             card_id: raw.card_id,
             expected_revision: raw.expected_revision,
             criterion_id: raw.criterion_id,

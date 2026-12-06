@@ -117,6 +117,7 @@ fn compute_effective_tasks_digest(
                 .iter()
                 .map(|t| {
                     compute_task_contract_digest(&TaskDigestFields {
+                        parent_id: t.parent_id.as_deref(),
                         task_id: &t.task_id,
                         title: &t.title,
                         blocked_by_json: &t.blocked_by_json,
@@ -335,8 +336,21 @@ pub fn update_plan(
         &before.planned_checks,
     )?;
 
-    let (design_digest, _) =
-        upsert_plan_design(conn, card_id, before.plan_design.as_ref(), input, now)?;
+    let source_omits_granularity =
+        super::cli_adoption_plan_mapping::adoption_omits_granularity(conn, card_id)?;
+    if source_omits_granularity && input.granularity.is_some() {
+        return Err(WorkflowBoardRepoError::InvalidInput(
+            "Task granularity is unset in the adopted source".into(),
+        ));
+    }
+    let (design_digest, _) = upsert_plan_design(
+        conn,
+        card_id,
+        before.plan_design.as_ref(),
+        input,
+        source_omits_granularity,
+        now,
+    )?;
     persist_plan_sections_and_bump_card(
         conn,
         &existing,
@@ -348,6 +362,7 @@ pub fn update_plan(
     )?;
 
     let detail = load_card_planning_detail_inner(conn, card_id)?;
+    super::method_catalog::validate(&detail)?;
     tx.commit()?;
     Ok(detail)
 }

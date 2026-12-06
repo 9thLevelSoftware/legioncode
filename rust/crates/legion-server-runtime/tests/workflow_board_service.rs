@@ -54,6 +54,8 @@ fn make_create_input(
 
 fn spec_with_acceptance(card_id: WorkflowCardId, revision: u64) -> WorkflowBoardUpdateSpecInput {
     WorkflowBoardUpdateSpecInput {
+        preparation_obligations: None,
+        brownfield_context: None,
         card_id,
         expected_revision: revision,
         title: None,
@@ -61,6 +63,9 @@ fn spec_with_acceptance(card_id: WorkflowCardId, revision: u64) -> WorkflowBoard
         intake_goal: None,
         input_paths: None,
         acceptance_criteria: Some(vec![WorkflowBoardAcceptanceCriterion {
+            kind: None,
+            priority: None,
+            not_applicable_when: None,
             id: "AC-01".to_owned(),
             text: "Verify card behavior follows the approved spec".to_owned(),
         }]),
@@ -318,6 +323,8 @@ async fn noop_update_spec_after_external_edit_marks_approval_stale() -> TestResu
 
     let updated = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid.clone(),
             expected_revision: approved.revision,
             title: None,
@@ -338,6 +345,25 @@ async fn noop_update_spec_after_external_edit_marks_approval_stale() -> TestResu
         updated.card.spec_approval.as_ref().map(|a| a.status),
         Some(WorkflowBoardApprovalStatus::Stale)
     );
+    let mut proposed = spec_with_acceptance(updated.card_id.clone(), updated.revision);
+    proposed.brief = Some("Proposed revision through LegionCode".to_owned());
+    let error = board
+        .update_spec(&proposed)
+        .await
+        .expect_err("an edited projection must be reconciled before changing the spec");
+    assert_eq!(
+        error.code,
+        WorkflowBoardRequestErrorCode::ExternalEditDetected
+    );
+    assert_eq!(
+        fs::read_to_string(spec_path)?,
+        "# Externally modified spec\n"
+    );
+    let after_conflict = board.get_card_detail(&WorkflowBoardGetCardInput {
+        card_id: updated.card_id,
+        project_id: None,
+    })?;
+    assert_eq!(after_conflict.summary.revision, updated.revision);
     Ok(())
 }
 

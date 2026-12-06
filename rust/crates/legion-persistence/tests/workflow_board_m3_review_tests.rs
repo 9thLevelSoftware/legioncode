@@ -276,6 +276,9 @@ fn verify_snapshot_read_time_and_shipped_check_guards(
     let manual = record_manual_acceptance(
         conn,
         &RecordManualAcceptanceInput {
+            expected_procedure_digest: None,
+            boundary: None,
+            applicability_observation: None,
             card_id: "card-ship-snap",
             revision_id: "r-ss-ac",
             expected_revision: unblocked_revision,

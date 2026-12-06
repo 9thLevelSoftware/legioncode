@@ -32,11 +32,24 @@ pub(crate) fn enforce_or_acknowledge_cli_policies(
         return Ok(None);
     };
     let policies: Vec<WorkflowBoardCliImportUnsupportedPolicy> =
-        serde_json::from_str(&cli.unsupported_policies_json).unwrap_or_default();
+        serde_json::from_str(&cli.unsupported_policies_json).map_err(|_| {
+            WorkflowBoardRequestError::new(
+                WorkflowBoardRequestErrorCode::InvalidStageTransition,
+                "Imported execution policy metadata is unreadable; review it before dispatch",
+            )
+        })?;
+    crate::workflow_board_assurance::require_supported_policies(&policies)?;
+    let assurance_bound =
+        legion_persistence::workflow_board_repo::component_assurance_evidence::has_bound_source(
+            conn, card_id,
+        )
+        .map_err(map_repo_err)?;
     let unacked_blocking: Vec<String> = policies
         .iter()
         .filter(|p| {
-            p.blocks_execution && p.status != WorkflowBoardCliImportPolicyStatus::Acknowledged
+            p.blocks_execution
+                && p.status != WorkflowBoardCliImportPolicyStatus::Acknowledged
+                && !(assurance_bound && p.category == "assurance" && p.key == "workflow.assurance")
         })
         .map(|p| p.key.clone())
         .collect();

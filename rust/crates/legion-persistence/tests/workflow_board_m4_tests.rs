@@ -1,7 +1,7 @@
 //! Integration tests for Migration 114 (`WorkflowBoardCliImport`), idempotent `.legion-cli`
 //! upserts, ownership preservation, policy acknowledgement, and historical Ship blockers.
 
-use legion_persistence::sqlite::{BUILD_MIGRATION_HEAD, SqliteStore};
+use legion_persistence::sqlite::SqliteStore;
 use legion_persistence::workflow_board_repo::{
     ApplyCliImportInput, CliImportAcEvidenceSeed, CliImportApprovalSeed, CliImportCheckReceiptSeed,
     CliImportDecisionSeed, CliImportPlannedCheckSeed, CliImportTaskSeed, UpdateSpecInput,
@@ -87,6 +87,8 @@ const SAMPLE_CHECKS: [CliImportPlannedCheckSeed<'static>; 1] = [CliImportPlanned
 }];
 
 const SAMPLE_RECEIPTS: [CliImportCheckReceiptSeed<'static>; 1] = [CliImportCheckReceiptSeed {
+    spec_digest: None,
+    plan_digest: None,
     id: "chk-1",
     check_id: "chk-tsk-0002",
     criterion_id: Some("AC-P0-01"),
@@ -180,9 +182,14 @@ fn run_import<'a>(
 
 #[test]
 fn cli_import_idempotency_ownership_policy_ack_and_ship_blockers() -> TestResult {
-    assert_eq!(BUILD_MIGRATION_HEAD, 115);
     let store = SqliteStore::open_in_memory()?;
     let conn = store.connection();
+    let migration: String = conn.query_row(
+        "SELECT name FROM effect_sql_migrations WHERE migration_id = 114",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(migration, "WorkflowBoardCliImport");
 
     let first = run_import(conn, "rev-1", "sha256:src-1", "T3 Code")?;
     assert!(first.created);

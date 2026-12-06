@@ -6,16 +6,20 @@ use std::fs;
 use std::path::Path;
 
 use legion_contracts::orchestration::PatchValue;
-use legion_contracts::workflow_board::{WorkflowBoardRequestError, WorkflowBoardUpdatePlanInput};
+use legion_contracts::workflow_board::{
+    WorkflowBoardPlanDocument, WorkflowBoardRequestError, WorkflowBoardUpdatePlanInput,
+};
 use legion_persistence::workflow_board_repo::types_m2::{
     AcMappingInput, AlternativeInput, AlternativeSelectionUpdate, CardPlanningDetail, LensInput,
-    PlannedCheckInput, TaskContractInput, TaskContractRow, UpdatePlanInput,
+    PlannedCheckInput, TaskContractInput, UpdatePlanInput,
 };
 use legion_persistence::workflow_board_repo::update_plan;
 use uuid::Uuid;
 
 use crate::workflow_board_fs::is_symlink_or_reparse_point;
-use crate::workflow_board_journal::{JournaledWriteSpec, execute_journaled_writes};
+use crate::workflow_board_journal::{
+    JournaledWriteSpec, execute_journaled_writes, read_confined_digest_if_file,
+};
 use crate::workflow_board_types::{enum_as_str, internal, map_repo_err};
 
 type LensRowTuple = (String, Option<bool>, Option<String>, Option<String>);
@@ -28,6 +32,7 @@ type TaskSliceTuple<'a> = (
 );
 
 struct OwnedTask {
+    parent_id: Option<String>,
     task_id: String,
     title: String,
     deps: Vec<String>,
@@ -49,6 +54,8 @@ struct OwnedCheck {
 }
 
 struct OwnedAcMapping {
+    acceptance_procedure:
+        Option<legion_contracts::workflow_board::WorkflowBoardAcceptanceProcedure>,
     criterion_id: String,
     method: String,
     check_ids: Vec<String>,
@@ -65,7 +72,10 @@ struct OwnedPlanInputs {
     ac_mappings: Option<Vec<OwnedAcMapping>>,
 }
 
-fn prepare_owned_plan_inputs(input: &WorkflowBoardUpdatePlanInput) -> OwnedPlanInputs {
+fn prepare_owned_plan_inputs(
+    input: &WorkflowBoardUpdatePlanInput,
+    merged: &WorkflowBoardPlanDocument,
+) -> OwnedPlanInputs {
     let lenses = input.lenses.as_ref().map(|ls| {
         ls.iter()
             .map(|l| {
@@ -94,6 +104,7 @@ fn prepare_owned_plan_inputs(input: &WorkflowBoardUpdatePlanInput) -> OwnedPlanI
                     }
                 }
                 OwnedTask {
+                    parent_id: t.parent_id.clone(),
                     task_id: t.task_id.clone(),
                     title: t.title.clone(),
                     deps,
@@ -113,7 +124,7 @@ fn prepare_owned_plan_inputs(input: &WorkflowBoardUpdatePlanInput) -> OwnedPlanI
         cs.iter()
             .map(|c| OwnedCheck {
                 check_id: c.id.clone(),
-                owner_task_id: c.criterion_id.clone(),
+                owner_task_id: planned_check_owner(c, merged),
                 argv: c.argv.clone(),
                 label: c.description.clone(),
             })
@@ -122,6 +133,7 @@ fn prepare_owned_plan_inputs(input: &WorkflowBoardUpdatePlanInput) -> OwnedPlanI
     let ac_mappings = input.ac_mappings.as_ref().map(|ms| {
         ms.iter()
             .map(|m| OwnedAcMapping {
+                acceptance_procedure: m.acceptance_procedure.clone(),
                 criterion_id: m.criterion_id.clone(),
                 method: enum_as_str(&m.method).unwrap_or_default(),
                 check_ids: m.check_ids.clone().unwrap_or_default(),
@@ -155,8 +167,11 @@ pub(crate) fn persist_plan_with_journal(
     plan_digest: &str,
     design_digest: &str,
     now_iso: &str,
+    draft_guard: Option<crate::workflow_board_stage_draft::DraftGuard<'_>>,
 ) -> Result<CardPlanningDetail, WorkflowBoardRequestError> {
-    let owned = prepare_owned_plan_inputs(input);
+    let merged: WorkflowBoardPlanDocument =
+        serde_json::from_str(plan_json).map_err(|error| internal(error.to_string()))?;
+    let owned = prepare_owned_plan_inputs(input, &merged);
     let strategy_str = input.strategy.and_then(|s| enum_as_str(&s));
     let strategy_meta_json = input
         .strategy_metadata
@@ -173,22 +188,24 @@ pub(crate) fn persist_plan_with_journal(
 
     let rev_id = format!("rev-{}", Uuid::new_v4().simple());
     execute_journaled_writes(conn, card_id, card_dir, writes, now_iso, |tx| {
-        run_update_plan_tx(
-            tx,
-            card_id,
-            &rev_id,
-            expected_rev_i64,
-            input,
-            &owned,
-            sel_alt,
-            strategy_str.as_deref(),
-            strategy_meta_json.as_deref(),
-            granularity_str.as_deref(),
-            plan_json,
-            plan_digest,
-            design_digest,
-            now_iso,
-        )
+        crate::workflow_board_stage_draft::guarded_plan_commit(tx, card_id, draft_guard, |tx| {
+            run_update_plan_tx(
+                tx,
+                card_id,
+                &rev_id,
+                expected_rev_i64,
+                input,
+                &owned,
+                sel_alt,
+                strategy_str.as_deref(),
+                strategy_meta_json.as_deref(),
+                granularity_str.as_deref(),
+                plan_json,
+                plan_digest,
+                design_digest,
+                now_iso,
+            )
+        })
     })
 }
 
@@ -269,6 +286,7 @@ fn run_update_plan_tx(
             ms.iter()
                 .zip(sls.iter())
                 .map(|(m, cids)| AcMappingInput {
+                    acceptance_procedure: m.acceptance_procedure.as_ref(),
                     criterion_id: &m.criterion_id,
                     method: &m.method,
                     check_ids: cids.as_slice(),
@@ -316,6 +334,7 @@ fn build_task_contract_refs<'a>(
         ts.iter()
             .zip(sls.iter())
             .map(|(t, (deps, blks, allowed, forb, exp))| TaskContractInput {
+                parent_id: t.parent_id.as_deref(),
                 task_id: &t.task_id,
                 title: &t.title,
                 depends_on: deps.as_slice(),
@@ -332,7 +351,11 @@ fn build_task_contract_refs<'a>(
     })
 }
 
-pub(crate) fn cleanup_obsolete_task_files(card_dir: &Path, active_tasks: &[TaskContractRow]) {
+pub(crate) fn cleanup_obsolete_task_files(
+    conn: &rusqlite::Connection,
+    card_dir: &Path,
+    planning: &CardPlanningDetail,
+) {
     let tasks_dir = card_dir.join("tasks");
     let Ok(dir_meta) = fs::symlink_metadata(&tasks_dir) else {
         return;
@@ -349,7 +372,8 @@ pub(crate) fn cleanup_obsolete_task_files(card_dir: &Path, active_tasks: &[TaskC
     if canon_tasks.strip_prefix(&canon_card).is_err() {
         return;
     }
-    let keep: HashSet<String> = active_tasks
+    let keep: HashSet<String> = planning
+        .tasks
         .iter()
         .map(|t| format!("{}.md", t.task_id))
         .collect();
@@ -367,7 +391,50 @@ pub(crate) fn cleanup_obsolete_task_files(card_dir: &Path, active_tasks: &[TaskC
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
         if name_str.ends_with(".md") && !keep.contains(name_str.as_ref()) {
-            let _ = fs::remove_file(&path);
+            let generated_digest =
+                legion_persistence::workflow_board_repo::latest_journal_projection_digest(
+                    conn,
+                    &planning.card_detail.card.card_id,
+                    &card_dir.join("tasks").join(name).to_string_lossy(),
+                )
+                .ok()
+                .flatten();
+            if let Some(digest) = generated_digest
+                && read_confined_digest_if_file(&canon_card, &path)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    == Some(&digest)
+            {
+                let _ = fs::remove_file(&path);
+            }
         }
+    }
+}
+
+fn planned_check_owner(
+    check: &legion_contracts::workflow_board::WorkflowBoardPlannedCheck,
+    merged: &WorkflowBoardPlanDocument,
+) -> Option<String> {
+    if check.owner_task_id.is_some() {
+        return check.owner_task_id.clone();
+    }
+    let integrated = merged
+        .acceptance_method_catalog
+        .iter()
+        .flatten()
+        .flat_map(|entry| &entry.methods)
+        .any(|method| {
+            method.kind == legion_contracts::workflow_board::AcceptanceMethodKind::IntegrationCheck
+                && method
+                    .mapping
+                    .as_ref()
+                    .and_then(|mapping| mapping.check_ids.as_ref())
+                    .is_some_and(|ids| ids.contains(&check.id))
+        });
+    if integrated {
+        None
+    } else {
+        check.criterion_id.clone()
     }
 }

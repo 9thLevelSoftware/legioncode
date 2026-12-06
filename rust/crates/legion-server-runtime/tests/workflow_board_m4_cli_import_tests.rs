@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 //! Integration tests for M4 `.legion-cli/` preview, active lock refusal, idempotent import, policy gates, and historical Ship blocks.
 
+#[path = "workflow_board_m4_support/mod.rs"]
+mod cli_fixture_support;
+
 #[path = "workflow_board_m2_support/mod.rs"]
 mod support;
 
@@ -12,8 +15,7 @@ use legion_contracts::ids::ProjectId;
 use legion_contracts::workflow_board::{
     WorkflowBoardApplyCliImportInput, WorkflowBoardApproveDeliveryInput,
     WorkflowBoardCliImportHistoricalStatus, WorkflowBoardCliImportLockStatus,
-    WorkflowBoardCliImportOwner, WorkflowBoardCliImportPolicyStatus,
-    WorkflowBoardCliImportSourceSystem, WorkflowBoardGetCardInput,
+    WorkflowBoardCliImportOwner, WorkflowBoardCliImportSourceSystem, WorkflowBoardGetCardInput,
     WorkflowBoardPreviewCliImportInput, WorkflowBoardRequestErrorCode,
     WorkflowBoardShipBlockerKind, WorkflowBoardStage, WorkflowBoardStageRunStage,
     WorkflowBoardStartStageInput, WorkflowBoardTaskStatus, WorkflowBoardUpdateSpecInput,
@@ -55,6 +57,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), Box<dyn std::error::
 fn copy_fixture_cli(repo_path: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let dst = repo_path.join(".legion-cli");
     copy_dir_recursive(&repo_legion_cli_dir(), &dst)?;
+    cli_fixture_support::prepare_native_supported_cli_task_fixture(&dst)?;
     Ok(dst)
 }
 
@@ -69,6 +72,7 @@ fn preview_cli_import_reads_real_fixture_and_enforces_lock_and_error_rules() -> 
         .preview_cli_import(&WorkflowBoardPreviewCliImportInput {
             project_id: project_id.clone(),
             cli_dir: None,
+            spec_id: None,
         })
         .expect_err("missing .legion-cli must fail");
     assert_eq!(
@@ -92,8 +96,12 @@ fn preview_cli_import_reads_real_fixture_and_enforces_lock_and_error_rules() -> 
     let preview = board.preview_cli_import(&WorkflowBoardPreviewCliImportInput {
         project_id: project_id.clone(),
         cli_dir: None,
+        spec_id: None,
     })?;
     assert_preview_fields(&preview);
+    let stale_payload = fs::read(cli_dir.join("index/engine.lock"))?;
+    assert_cli_import_lock_refusal(&board, &project_id, "engine.lock already exists");
+    assert_eq!(fs::read(cli_dir.join("index/engine.lock"))?, stale_payload);
 
     let card_count: i64 = {
         let conn = orch.sink().db().lock().expect("db lock");
@@ -115,6 +123,7 @@ fn preview_cli_import_reads_real_fixture_and_enforces_lock_and_error_rules() -> 
         .preview_cli_import(&WorkflowBoardPreviewCliImportInput {
             project_id,
             cli_dir: None,
+            spec_id: None,
         })
         .expect_err("malformed execution.yaml must fail");
     assert_eq!(
@@ -129,7 +138,13 @@ fn assert_preview_fields(
 ) {
     assert_eq!(preview.spec_id, "spec-t3-code");
     assert!(!preview.already_imported);
-    assert!(preview.can_apply);
+    assert!(!preview.can_apply);
+    assert!(
+        preview
+            .refusal_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("stale CLI engine lock"))
+    );
     assert_eq!(preview.active_locks.len(), 0);
     assert_eq!(preview.stale_locks.len(), 1);
     assert_eq!(
@@ -203,6 +218,7 @@ fn assert_active_lock_refusals(
     let blocked_preview = board.preview_cli_import(&WorkflowBoardPreviewCliImportInput {
         project_id: project_id.clone(),
         cli_dir: None,
+        spec_id: None,
     })?;
     assert!(!blocked_preview.can_apply);
     assert_eq!(blocked_preview.active_locks.len(), 1);
@@ -215,6 +231,8 @@ fn assert_active_lock_refusals(
         .apply_cli_import(&WorkflowBoardApplyCliImportInput {
             project_id: project_id.clone(),
             cli_dir: None,
+            spec_id: None,
+            expected_source_digest: None,
             acknowledge_unsupported_policies: None,
             acknowledged_policies: None,
             model_selection: Some(replay_model()),
@@ -244,6 +262,7 @@ fn assert_active_lock_refusals(
     let spawn_preview = board.preview_cli_import(&WorkflowBoardPreviewCliImportInput {
         project_id: project_id.clone(),
         cli_dir: None,
+        spec_id: None,
     })?;
     assert!(!spawn_preview.can_apply);
     assert!(
@@ -252,6 +271,8 @@ fn assert_active_lock_refusals(
             .iter()
             .any(|l| l.relative_path.contains("live-spawn"))
     );
+    assert_cli_import_lock_refusal(board, project_id, "live-spawn");
+    assert!(!cli_dir.join("index/engine.lock").exists());
     fs::remove_dir_all(cli_dir.join("cache/live-spawn"))?;
 
     fs::create_dir_all(cli_dir.join("cache/runs/run-1"))?;
@@ -262,6 +283,7 @@ fn assert_active_lock_refusals(
     let resume_preview = board.preview_cli_import(&WorkflowBoardPreviewCliImportInput {
         project_id: project_id.clone(),
         cli_dir: None,
+        spec_id: None,
     })?;
     assert!(!resume_preview.can_apply);
     assert!(
@@ -270,8 +292,36 @@ fn assert_active_lock_refusals(
             .iter()
             .any(|l| l.relative_path.contains("resume.json"))
     );
+    assert_cli_import_lock_refusal(board, project_id, "resume.json");
+    assert!(!cli_dir.join("index/engine.lock").exists());
     fs::remove_dir_all(cli_dir.join("cache"))?;
     Ok(())
+}
+
+fn assert_cli_import_lock_refusal(
+    board: &legion_server_runtime::ProjectWorkflowBoardService,
+    project_id: &ProjectId,
+    message: &str,
+) {
+    let refused = board
+        .apply_cli_import(&WorkflowBoardApplyCliImportInput {
+            project_id: project_id.clone(),
+            cli_dir: None,
+            spec_id: None,
+            expected_source_digest: None,
+            acknowledge_unsupported_policies: None,
+            acknowledged_policies: None,
+            model_selection: Some(replay_model()),
+            runtime_mode: None,
+            interaction_mode: None,
+            workspace_strategy: None,
+        })
+        .expect_err("CLI lock must block ownership");
+    assert_eq!(
+        refused.code,
+        WorkflowBoardRequestErrorCode::ContractConflict
+    );
+    assert!(refused.message.contains(message), "{refused:?}");
 }
 
 #[tokio::test]
@@ -287,6 +337,8 @@ async fn apply_cli_import_is_idempotent_writes_deliverables_and_enforces_execute
     let applied = board.apply_cli_import(&WorkflowBoardApplyCliImportInput {
         project_id: project_id.clone(),
         cli_dir: None,
+        spec_id: None,
+        expected_source_digest: None,
         acknowledge_unsupported_policies: None,
         acknowledged_policies: None,
         model_selection: Some(replay_model()),
@@ -349,6 +401,8 @@ async fn apply_cli_import_is_idempotent_writes_deliverables_and_enforces_execute
     let re_applied = board.apply_cli_import(&WorkflowBoardApplyCliImportInput {
         project_id: project_id.clone(),
         cli_dir: None,
+        spec_id: None,
+        expected_source_digest: None,
         acknowledge_unsupported_policies: None,
         acknowledged_policies: None,
         model_selection: Some(replay_model()),
@@ -360,16 +414,100 @@ async fn apply_cli_import_is_idempotent_writes_deliverables_and_enforces_execute
     assert_eq!(re_applied.card_id, applied.card_id);
     assert_eq!(re_applied.revision, 1);
 
-    let ack_rev = assert_execute_and_ship_gates(&board, &applied.card_id, &detail).await?;
+    let revision = assert_execute_and_ship_gates(&board, &applied.card_id, &detail).await?;
     assert_native_edit_preservation(
         &orch,
         &board,
         &project_id,
         &cli_dir,
         &applied.card_id,
-        ack_rev,
+        revision,
     )
     .await
+}
+
+#[test]
+fn cli_spec_applicability_survives_native_import_and_validates_source_shape() -> TestResult {
+    let (_tmp, _orch, board, repo) = setup_m2_board()?;
+    let cli = copy_fixture_cli(Path::new(&repo))?;
+    let spec = cli.join("specs/spec-t3-code/SPEC.md");
+    let text = fs::read_to_string(&spec)?;
+    let condition = "The project intentionally uses a different provider.";
+    let declared = text.replacen(
+        "    priority: P0",
+        &format!("    priority: P0\n    notApplicableWhen: {condition}"),
+        1,
+    );
+    assert_ne!(declared, text);
+    fs::write(&spec, &declared)?;
+    let project = ProjectId::new("proj-board-1")?;
+    let applied = board.apply_cli_import(&serde_json::from_value(serde_json::json!({
+        "projectId": project,
+        "specId": "spec-t3-code"
+    }))?)?;
+    let detail = board.get_card_detail(&WorkflowBoardGetCardInput {
+        card_id: applied.card_id.clone(),
+        project_id: Some(project.clone()),
+    })?;
+    let captured = serde_json::to_value(&detail.cli_import)?;
+    let manifest = &captured["sourceInputManifest"];
+    assert_eq!(manifest["captureVersion"], 1);
+    assert_eq!(manifest["sourceDigest"], captured["sourceDigest"]);
+    let files = manifest["files"].as_array().ok_or("captured input files")?;
+    assert_eq!(manifest["fileCount"], files.len());
+    assert_eq!(manifest["omittedFileCount"], 0);
+    let spec_file = files
+        .iter()
+        .find(|file| file["path"] == ".legion-cli/specs/spec-t3-code/SPEC.md")
+        .ok_or("source spec identity")?;
+    assert_eq!(
+        spec_file["digest"],
+        legion_workflows::sha256_prefixed(declared.as_bytes())
+    );
+    assert!(
+        files
+            .iter()
+            .all(|file| file["path"] != ".legion-cli/.import-spec-manifest")
+    );
+    assert_eq!(
+        detail.spec.acceptance_criteria[0]
+            .not_applicable_when
+            .as_deref(),
+        Some(condition)
+    );
+    assert!(
+        detail.spec.acceptance_criteria[1]
+            .not_applicable_when
+            .is_none()
+    );
+    let rendered = Path::new(&repo)
+        .join(".legion/workflows")
+        .join(applied.card_id.as_str())
+        .join("spec.md");
+    assert!(fs::read_to_string(rendered)?.contains(condition));
+
+    fs::write(&spec, declared.replace(condition, "[unrepresentable]"))?;
+    let refused = board
+        .preview_cli_import(&WorkflowBoardPreviewCliImportInput {
+            project_id: project.clone(),
+            cli_dir: None,
+            spec_id: Some("spec-t3-code".into()),
+        })
+        .expect_err("malformed applicability cannot be silently omitted");
+    assert_eq!(refused.code, WorkflowBoardRequestErrorCode::InvalidInput);
+    assert!(refused.message.contains("specs/spec-t3-code/SPEC.md"));
+    assert!(refused.message.contains("acceptance[0].notApplicableWhen"));
+    assert_eq!(
+        board
+            .get_card_detail(&WorkflowBoardGetCardInput {
+                card_id: applied.card_id,
+                project_id: Some(project),
+            })?
+            .summary
+            .revision,
+        applied.revision
+    );
+    Ok(())
 }
 
 async fn assert_execute_and_ship_gates(
@@ -401,7 +539,7 @@ async fn assert_execute_and_ship_gates(
 
     assert_ship_blocked(board, card_id, detail).await?;
 
-    let tsk2_err = board
+    let acknowledged_launch = board
         .start_stage(&WorkflowBoardStartStageInput {
             card_id: card_id.clone(),
             expected_revision: 1,
@@ -420,28 +558,23 @@ async fn assert_execute_and_ship_gates(
             ]),
         })
         .await
-        .expect_err("Execute must surface blocked TSK-0002 explicitly");
+        .expect_err("Execute requires the adopted hardened boundary even with acknowledgement");
     assert_eq!(
-        tsk2_err.code,
-        WorkflowBoardRequestErrorCode::ContractConflict
+        acknowledged_launch.code,
+        WorkflowBoardRequestErrorCode::InvalidStageTransition
     );
-    assert!(tsk2_err.message.contains("TSK-0002"));
+    assert!(
+        acknowledged_launch
+            .message
+            .contains("requires a verified hardened execution boundary")
+    );
 
     let after_ack = board.get_card_detail(&WorkflowBoardGetCardInput {
         card_id: card_id.clone(),
         project_id: None,
     })?;
-    assert_eq!(after_ack.summary.revision, 2);
-    assert!(
-        after_ack
-            .cli_import
-            .as_ref()
-            .expect("cli_import")
-            .unsupported_policies
-            .iter()
-            .filter(|p| p.blocks_execution)
-            .all(|p| p.status == WorkflowBoardCliImportPolicyStatus::Acknowledged)
-    );
+    assert_eq!(after_ack.summary.revision, detail.summary.revision);
+    assert_eq!(after_ack.cli_import, detail.cli_import);
     Ok(after_ack.summary.revision)
 }
 
@@ -498,12 +631,14 @@ async fn assert_native_edit_preservation(
     project_id: &ProjectId,
     cli_dir: &Path,
     card_id: &legion_contracts::ids::WorkflowCardId,
-    ack_rev: u64,
+    expected_revision: u64,
 ) -> TestResult {
     let updated = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: card_id.clone(),
-            expected_revision: ack_rev,
+            expected_revision,
             title: Some("Native Edited Title".to_owned()),
             brief: Some("Native brief preserved".to_owned()),
             intake_goal: None,
@@ -519,9 +654,33 @@ async fn assert_native_edit_preservation(
         cli_dir.join("assumptions/ASM-0019.md"),
         "---\nid: ASM-0019\n---\nNew note\n",
     )?;
+    let preview = serde_json::to_value(board.preview_cli_import(
+        &WorkflowBoardPreviewCliImportInput {
+            project_id: project_id.clone(),
+            cli_dir: None,
+            spec_id: None,
+        },
+    )?)?;
+    assert_eq!(
+        preview["sourceInputManifest"]["sourceDigest"],
+        preview["sourceDigest"]
+    );
+    let comparison = &preview["reconciliation"]["sourceFileComparison"];
+    assert_eq!(comparison["complete"], true);
+    assert_eq!(comparison["omittedChangeCount"], 0);
+    assert_eq!(
+        comparison["changes"],
+        serde_json::json!([{
+            "path": ".legion-cli/assumptions/ASM-0019.md",
+            "importedDigest": null,
+            "currentDigest": legion_workflows::sha256_prefixed(b"---\nid: ASM-0019\n---\nNew note\n")
+        }])
+    );
     let sync_after_edit = board.apply_cli_import(&WorkflowBoardApplyCliImportInput {
         project_id: project_id.clone(),
         cli_dir: None,
+        spec_id: None,
+        expected_source_digest: None,
         acknowledge_unsupported_policies: None,
         acknowledged_policies: None,
         model_selection: None,

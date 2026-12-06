@@ -148,7 +148,7 @@ pub fn commit_journal(
 
     conn.execute(
         "UPDATE workflow_board_write_journal
-         SET status = 'committed', updated_at = ?2, completed_at = ?2
+         SET status = 'committed', last_error = NULL, updated_at = ?2, completed_at = ?2
          WHERE id = ?1",
         params![id, now],
     )
@@ -160,6 +160,25 @@ pub fn commit_journal(
     let row = load_journal_row(conn, id)?;
     tx.commit()?;
     Ok(row)
+}
+
+/// Retains a committed projection's staging intent when an external edit prevents publishing it.
+pub fn note_journal_conflict(
+    conn: &Connection,
+    journal_id: &str,
+    message: &str,
+    now_iso: &str,
+) -> Result<(), WorkflowBoardRepoError> {
+    conn.execute(
+        "UPDATE workflow_board_write_journal SET last_error = ?2, updated_at = ?3
+         WHERE id = ?1 AND status IN ('staged', 'file_written') AND last_error IS NOT ?2",
+        params![journal_id, message, now_iso],
+    )
+    .map_err(|source| WorkflowBoardRepoError::Sqlite {
+        operation: "note_journal_conflict",
+        source,
+    })?;
+    Ok(())
 }
 
 /// Rolls back a non-committed journal entry with an optional diagnostic error message.
@@ -194,6 +213,29 @@ pub fn rollback_journal(
     let row = load_journal_row(conn, id)?;
     tx.commit()?;
     Ok(row)
+}
+
+/// Gets the most recent committed projection for a specific card and target.
+pub fn latest_journal_projection_digest(
+    conn: &Connection,
+    card_id: &str,
+    target_path: &str,
+) -> Result<Option<String>, WorkflowBoardRepoError> {
+    conn.prepare_cached(
+        "SELECT expected_digest FROM workflow_board_write_journal
+         WHERE card_id = ?1 AND target_path = ?2 AND status = 'committed' AND operation = 'write'
+         ORDER BY revision DESC, rowid DESC LIMIT 1",
+    )
+    .and_then(|mut statement| {
+        statement
+            .query_row(params![card_id, target_path], |row| row.get(0))
+            .optional()
+    })
+    .map(Option::flatten)
+    .map_err(|source| WorkflowBoardRepoError::Sqlite {
+        operation: "latest_journal_projection_digest",
+        source,
+    })
 }
 
 /// Lists all incomplete journal entries (`status NOT IN ('committed', 'rolled_back')`).

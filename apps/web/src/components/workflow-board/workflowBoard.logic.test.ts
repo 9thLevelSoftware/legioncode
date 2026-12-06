@@ -20,8 +20,6 @@ import { describe, expect, it } from "vite-plus/test";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import {
   buildAmendedTaskContractsWithUnexpectedFiles,
-  buildCompactControlContractAlternatives,
-  buildCompactControlContractLenses,
   buildWorkspaceStrategy,
   canApproveWorkflowBoardPlan,
   canApproveWorkflowBoardSpec,
@@ -31,10 +29,13 @@ import {
   collectDownstreamInvalidationStates,
   collectPlanApprovalBlockers,
   findInProgressTask,
+  carriedCliSourceFields,
+  carryCriterionSourceFields,
   formatAcceptanceCriteriaLines,
   formatArgvTokens,
   isAcObservationStale,
   isCheckReceiptStale,
+  isManualChallengeFallbackValid,
   isPlanOnlyEditPreservingSpecApproval,
   isPlanStrategyValid,
   isProjectGroupWorkflowBoardEnabled,
@@ -43,7 +44,6 @@ import {
   isSafeWorkflowBoardInputPath,
   isTaskDagReady,
   isWorkflowBoardWorkspaceStrategyValid,
-  mergeConstraintsAndNonGoals,
   needsCardReconciliation,
   normalizeAcEvidenceMappings,
   normalizeWorkspaceStrategy,
@@ -55,7 +55,6 @@ import {
   resolveDefaultBoardLaunchConfig,
   resolveFixPointerNavigation,
   resolveWorkflowBoardProjectTarget,
-  splitConstraintsAndNonGoals,
   taskDependencyIds,
   unacknowledgedBlockingCliPolicies,
   validReturnTargetStages,
@@ -149,6 +148,11 @@ function makeGroup(): SidebarProjectSnapshot {
 
 describe("workflowBoard.logic", () => {
   it("parses route search params safely", () => {
+    expect(parseWorkflowBoardSearch({ design: "true" })).toEqual({ design: true });
+    expect(parseWorkflowBoardSearch({ decisions: "true", decision: " DEC-42 " })).toEqual({
+      decisions: true,
+      decision: "DEC-42",
+    });
     expect(
       parseWorkflowBoardSearch({
         env: " local ",
@@ -375,9 +379,50 @@ describe("workflowBoard.logic", () => {
       { id: "AC-2", text: "Second item" },
     ]);
     expect(formatAcceptanceCriteriaLines(criteria)).toBe("AC-10: First\nAC-2: Second item");
+    expect(
+      carryCriterionSourceFields(criteria, [{ id: "AC-10", kind: "behavior", priority: "P0" }]),
+    ).toEqual([
+      { id: "AC-10", text: "First", kind: "behavior", priority: "P0" },
+      { id: "AC-2", text: "Second item" },
+    ]);
+    expect(
+      carriedCliSourceFields({
+        specObligations: {
+          obligations: [
+            { kind: "source_extension", key: "selectedSpec/personas", payload: ["Operator"] },
+            { kind: "source_extension", key: "selectedSpec/title", payload: "Title" },
+          ],
+        },
+        planObligations: {
+          obligations: [
+            {
+              kind: "task",
+              key: "tasks/0:task",
+              payload: { id: "task", title: "Task", type: "feature", priority: "P1" },
+            },
+            {
+              kind: "task_contract",
+              key: "tasks/0:task/contract/maxFilesTouched",
+              payload: { present: true, value: 20 },
+            },
+          ],
+        },
+      }),
+    ).toEqual([
+      { key: "personas", value: '["Operator"]' },
+      { key: "task.type", value: '"feature"' },
+      { key: "task.priority", value: '"P1"' },
+      { key: "task.maxFilesTouched", value: "20" },
+    ]);
+    expect(
+      parseAcceptanceCriteriaLines("local: support: Keep the existing criterion.", [
+        "local",
+        "local: support",
+      ]),
+    ).toEqual([{ id: "local: support", text: "Keep the existing criterion." }]);
   });
 
-  it("validates M2 intake paths, compact Control Contract defaults, Plan gates, and cross-column transitions", () => {
+  it("validates M2 intake paths, exploration/challenge readiness, Plan gates, and cross-column transitions", () => {
     expect(isSafeWorkflowBoardInputPath("docs/brief.md")).toBe(true);
     expect(isSafeWorkflowBoardInputPath("../secret.md")).toBe(false);
     expect(isSafeWorkflowBoardInputPath(".git/config")).toBe(false);
@@ -397,41 +442,62 @@ describe("workflowBoard.logic", () => {
     expect(isSafeWorkflowBoardArgv(["bash", "-c", "vp test run"])).toBe(false);
     expect(isSafeWorkflowBoardArgv(["vp", "test", "&&", "echo"])).toBe(false);
 
-    const merged = mergeConstraintsAndNonGoals(
-      "Zero auto-commits\nDeterministic checks",
-      "No heavy SDD wizards\nNon-goal: No auto-merge",
-    );
-    expect(merged).toEqual([
-      "Zero auto-commits",
-      "Deterministic checks",
-      "Non-goal: No heavy SDD wizards",
-      "Non-goal: No auto-merge",
-    ]);
-    expect(splitConstraintsAndNonGoals(merged)).toEqual({
-      constraints: ["Zero auto-commits", "Deterministic checks"],
-      nonGoals: ["No heavy SDD wizards", "No auto-merge"],
-    });
+    expect(
+      isManualChallengeFallbackValid({
+        acknowledgementToken: "I acknowledge",
+        answers: ["a1", "a2", "a3"],
+        unresolvedConcernCount: 0,
+      }),
+    ).toBe(true);
+    expect(
+      isManualChallengeFallbackValid({
+        acknowledgementToken: "ack",
+        answers: ["a1", "a2", "a3"],
+        unresolvedConcernCount: 0,
+      }),
+    ).toBe(false);
+    expect(
+      isManualChallengeFallbackValid({
+        acknowledgementToken: "I acknowledge",
+        answers: ["a1", " ", "a3"],
+        unresolvedConcernCount: 0,
+      }),
+    ).toBe(false);
+    expect(
+      isManualChallengeFallbackValid({
+        acknowledgementToken: "I acknowledge",
+        answers: ["a1", "a2", "a3"],
+        unresolvedConcernCount: 1,
+      }),
+    ).toBe(false);
 
-    const synthesizedLenses = buildCompactControlContractLenses([
-      { lens: "ux", applicable: false, reason: "Backend only" },
-      { lens: "quality", applicable: null, summary: null, reason: null },
-    ]);
-    expect(synthesizedLenses).toHaveLength(6);
-    expect(synthesizedLenses.find((entry) => entry.lens === "ux")).toEqual({
-      lens: "ux",
-      applicable: false,
-      reason: "Backend only",
-    });
-    expect(synthesizedLenses.every((entry) => entry.applicable !== null)).toBe(true);
-
-    const synthesizedAlts = buildCompactControlContractAlternatives({
-      alternatives: [],
-      selectedAlternativeId: null,
-      selectionRationale: "",
-    });
-    expect(synthesizedAlts.alternatives).toHaveLength(2);
-    expect(synthesizedAlts.selectedAlternativeId).toBe("compact-direct");
-    expect(synthesizedAlts.selectionRationale.length).toBeGreaterThan(0);
+    expect(
+      canApproveWorkflowBoardSpec({
+        detail: {
+          spec: {
+            title: "Spec",
+            brief: "Brief",
+            sourceType: "idea",
+            assistanceMode: "balanced",
+            acceptanceCriteria: [],
+            constraints: [],
+            sourceRefs: [],
+            wireframesIndex: null,
+            specDigest: "sha256:abc",
+            updatedAt: IsoDateTime.make("2026-11-24T00:00:00.000Z"),
+          },
+          specApproval: null,
+          exploration: {
+            roundIndex: NonNegativeInt.make(1),
+            pendingRoundPrompt: false,
+            paused: false,
+            unresolvedIds: ["DEC-1"],
+            decisions: [],
+          },
+        },
+        canOperate: true,
+      }),
+    ).toBe(false);
 
     expect(
       isPlanStrategyValid({
@@ -784,9 +850,15 @@ describe("workflowBoard.logic", () => {
       }),
     ).toEqual({ ok: false, reason: "unsafe_non_git_path" });
 
+    const sequentialAmendment = buildAmendedTaskContractsWithUnexpectedFiles({
+      tasks,
+      sourceTaskId: "TSK-01",
+      unexpectedFiles: ["src/two.ts"],
+    });
+    expect(sequentialAmendment).toMatchObject({ ok: true });
     expect(
       buildAmendedTaskContractsWithUnexpectedFiles({
-        tasks,
+        tasks: [{ ...tasks[0]!, blocks: [] }, { ...tasks[1]!, dependsOn: [] }, tasks[2]!],
         sourceTaskId: "TSK-01",
         unexpectedFiles: ["src/two.ts"],
       }),

@@ -1,14 +1,17 @@
 #![forbid(unsafe_code)]
 //! M2 Plan authoring (`updatePlan`) and content-bound approval (`approvePlan`) service handlers.
 
+use crate::protected_inputs::refresh_plan_verification_manifest;
+use crate::workflow_board_cli_source_guard::require_plan_ready;
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
 use legion_contracts::orchestration::PatchValue;
 use legion_contracts::workflow_board::{
     WorkflowBoardApprovePlanInput, WorkflowBoardApprovePlanResult, WorkflowBoardPlanDocument,
-    WorkflowBoardRequestError, WorkflowBoardRequestErrorCode, WorkflowBoardUpdatePlanInput,
-    WorkflowBoardUpdatePlanResult,
+    WorkflowBoardRequestError, WorkflowBoardRequestErrorCode, WorkflowBoardTaskContract,
+    WorkflowBoardUpdatePlanInput, WorkflowBoardUpdatePlanResult, WorkflowCardDetail,
 };
 use legion_orchestrator::Orchestrator;
 use legion_persistence::workflow_board_repo::types_m2::ApprovePlanInput;
@@ -45,12 +48,27 @@ pub(crate) async fn update_plan_impl(
     input: &WorkflowBoardUpdatePlanInput,
     notify_project: impl Fn(&str),
 ) -> Result<WorkflowBoardUpdatePlanResult, WorkflowBoardRequestError> {
+    update_plan_guarded_impl(orchestrator, input, None, notify_project).await
+}
+pub(crate) async fn update_plan_guarded_impl(
+    orchestrator: &Arc<Orchestrator>,
+    input: &WorkflowBoardUpdatePlanInput,
+    draft_guard: Option<crate::workflow_board_stage_draft::DraftGuard<'_>>,
+    notify_project: impl Fn(&str),
+) -> Result<WorkflowBoardUpdatePlanResult, WorkflowBoardRequestError> {
     let card_id = validate_safe_card_id(input.card_id.as_str())?;
     let _card_guard = acquire_card_lock(orchestrator, card_id).await;
     let now_iso = utc_now_iso();
     let expected_rev_i64 = parse_expected_rev(input.expected_revision)?;
 
     let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
+    if let Some(guard) = draft_guard {
+        guard.require_stage(
+            &conn,
+            card_id,
+            legion_contracts::workflow_board::WorkflowBoardStageDraftStage::Plan,
+        )?;
+    }
     let invalidated = reconcile_card_external_edits(&conn, card_id, &now_iso)?;
     let planning = get_card_planning_detail(&conn, card_id).map_err(map_repo_err)?;
     if invalidated {
@@ -66,7 +84,39 @@ pub(crate) async fn update_plan_impl(
     let card_dir = ensure_confined_card_dir(&ws_root, card_id)?;
     let existing_keys = enumerate_artifact_keys(&ws_root, card_id);
     let existing_detail = to_card_detail_from_planning(&planning, existing_keys)?;
-    let merged_doc = build_merged_plan_doc(existing_detail.plan.as_ref(), input, &now_iso);
+    let source_omits_granularity = existing_detail
+        .cli_import
+        .as_ref()
+        .and_then(|source| source.adoption.as_ref())
+        .is_some_and(
+            legion_persistence::workflow_board_repo::cli_adoption_plan_mapping::source_omits_granularity,
+        );
+    let (authored_input, mut merged_doc) = authored_plan_update(&existing_detail, input, &now_iso);
+    if source_omits_granularity {
+        if input.granularity.is_some() {
+            return Err(crate::workflow_board_types::wb_err(
+                WorkflowBoardRequestErrorCode::InvalidInput,
+                "Task granularity is unset in the adopted source",
+            ));
+        }
+        merged_doc.granularity = None;
+    }
+    validate_check_task_bindings(&merged_doc)?;
+    crate::workflow_board_immutable_route::validate_plan(&merged_doc)?;
+    crate::workflow_board_risk_probe::validate(&merged_doc)?;
+    crate::workflow_board_retirement::validate(&merged_doc)?;
+    if let Some(artifacts) = &merged_doc.preparation_artifacts {
+        crate::workflow_board_preparation::validate_artifacts(artifacts)?;
+    }
+    if let (Some(previous), Some(next)) = (
+        existing_detail
+            .plan
+            .as_ref()
+            .and_then(|p| p.preparation_artifacts.as_ref()),
+        merged_doc.preparation_artifacts.as_ref(),
+    ) {
+        crate::workflow_board_preparation::validate_versions(previous, next)?;
+    }
 
     let (plan_json, plan_digest, design_digest, writes) =
         build_plan_writes(card_id, &planning.card_detail.card, &merged_doc, &now_iso)?;
@@ -77,18 +127,17 @@ pub(crate) async fn update_plan_impl(
         &card_dir,
         &writes,
         expected_rev_i64,
-        input,
+        &authored_input,
         &plan_json,
         &plan_digest,
         &design_digest,
         &now_iso,
+        draft_guard,
     )?;
     let updated = clear_deliverable_stale_if_clean_and_reload(&conn, card_id, updated, &now_iso)?;
 
-    cleanup_obsolete_task_files(&card_dir, &updated.tasks);
-    crate::protected_inputs::refresh_plan_verification_manifest(
-        &ws_root, &card_dir, &updated, &now_iso,
-    );
+    cleanup_obsolete_task_files(&conn, &card_dir, &updated);
+    refresh_plan_verification_manifest(&ws_root, &card_dir, &updated, &now_iso);
     notify_project(&updated.card_detail.card.project_id);
     let keys = enumerate_artifact_keys(&ws_root, card_id);
     let detail = to_card_detail_from_planning(&updated, keys)?;
@@ -111,10 +160,72 @@ pub(crate) async fn update_plan_impl(
     })
 }
 
+fn authored_plan_update<'a>(
+    existing: &WorkflowCardDetail,
+    input: &'a WorkflowBoardUpdatePlanInput,
+    now: &str,
+) -> (
+    Cow<'a, WorkflowBoardUpdatePlanInput>,
+    WorkflowBoardPlanDocument,
+) {
+    let adopted = existing
+        .cli_import
+        .as_ref()
+        .is_some_and(|source| source.adoption.is_some());
+    let mut input = Cow::Borrowed(input);
+    if adopted
+        && input
+            .tasks
+            .iter()
+            .flatten()
+            .any(|task| task.status.is_some())
+    {
+        for task in input.to_mut().tasks.iter_mut().flatten() {
+            task.status = None;
+        }
+    }
+    let mut plan = build_merged_plan_doc(existing.plan.as_ref(), &input, now);
+    if adopted {
+        // Mapped source contracts contain authored facts. Native task progress is relational.
+        for task in &mut plan.tasks {
+            task.status = None;
+        }
+    }
+    (input, plan)
+}
+
+fn validate_check_task_bindings(
+    plan: &WorkflowBoardPlanDocument,
+) -> Result<(), WorkflowBoardRequestError> {
+    for check in &plan.checks {
+        let Some(owner) = check.owner_task_id.as_ref() else {
+            continue;
+        };
+        let exact = plan
+            .tasks
+            .iter()
+            .find(|task| &task.task_id == owner)
+            .and_then(|task| task.verification_commands.as_ref())
+            .is_some_and(|commands| commands.contains(&check.argv));
+        if !exact {
+            return Err(WorkflowBoardRequestError::new(
+                WorkflowBoardRequestErrorCode::InvalidInput,
+                format!(
+                    "Planned Check `{}` must match a verification command of task `{owner}`",
+                    check.id
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn approve_plan_impl(
     orchestrator: &Arc<Orchestrator>,
     input: &WorkflowBoardApprovePlanInput,
     approved_by: &str,
+    session: Option<&str>,
+    component_asset_catalog: Option<&std::path::Path>,
     notify_project: impl Fn(&str),
 ) -> Result<WorkflowBoardApprovePlanResult, WorkflowBoardRequestError> {
     let card_id = validate_safe_card_id(input.card_id.as_str())?;
@@ -123,6 +234,7 @@ pub(crate) async fn approve_plan_impl(
     let expected_rev_i64 = parse_expected_rev(input.expected_revision)?;
 
     let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
+    crate::workflow_board_approvals::require_approval_session(&conn, approved_by, session)?;
     let invalidated = reconcile_card_external_edits(&conn, card_id, &now_iso)?;
     let planning = get_card_planning_detail(&conn, card_id).map_err(map_repo_err)?;
     let current = &planning.card_detail;
@@ -135,6 +247,8 @@ pub(crate) async fn approve_plan_impl(
     let ws_root = resolve_card_workspace_root(&conn, &current.card)?;
     let card_dir = ensure_confined_card_dir(&ws_root, card_id)?;
     verify_plan_artifacts_on_disk(&card_dir, card_id, &planning)?;
+
+    require_plan_ready(&conn, &ws_root, &current.card)?;
 
     let preview = preview_plan_approval_card_state(&conn, &planning).map_err(map_repo_err)?;
     let fields = parse_stored_spec_fields(&current.card.spec_json);
@@ -157,6 +271,14 @@ pub(crate) async fn approve_plan_impl(
     let rev_id = format!("rev-{}", Uuid::new_v4().simple());
     let app_id = format!("apr-{}", Uuid::new_v4().simple());
     let updated = execute_journaled_writes(&conn, card_id, &card_dir, &writes, &now_iso, |tx| {
+        crate::workflow_board_approvals::require_approval_session(tx, approved_by, session)?;
+        crate::workflow_board_cli_component_assurance::require_current_asset(
+            tx,
+            component_asset_catalog,
+            card_id,
+        )?;
+
+        require_plan_ready(tx, &ws_root, &current.card)?;
         approve_plan(
             tx,
             &ApprovePlanInput {
@@ -170,7 +292,9 @@ pub(crate) async fn approve_plan_impl(
             },
             &now_iso,
         )
-        .map_err(map_repo_err)
+        .map_err(map_repo_err)?;
+        crate::workflow_board_approvals::record_approval_session(tx, &app_id, session)?;
+        get_card_planning_detail(tx, card_id).map_err(map_repo_err)
     })?;
     let updated = clear_deliverable_stale_if_clean_and_reload(&conn, card_id, updated, &now_iso)?;
 
@@ -183,10 +307,8 @@ pub(crate) async fn approve_plan_impl(
         .transpose()?
         .ok_or_else(|| internal("Newly recorded plan approval receipt missing"))?;
 
-    cleanup_obsolete_task_files(&card_dir, &updated.tasks);
-    crate::protected_inputs::refresh_plan_verification_manifest(
-        &ws_root, &card_dir, &updated, &now_iso,
-    );
+    cleanup_obsolete_task_files(&conn, &card_dir, &updated);
+    refresh_plan_verification_manifest(&ws_root, &card_dir, &updated, &now_iso);
     notify_project(&updated.card_detail.card.project_id);
     let keys = enumerate_artifact_keys(&ws_root, card_id);
     let detail = to_card_detail_from_planning(&updated, keys)?;
@@ -204,6 +326,11 @@ pub(crate) fn build_merged_plan_doc(
     now_iso: &str,
 ) -> WorkflowBoardPlanDocument {
     let mut doc = prior.cloned().unwrap_or_else(|| WorkflowBoardPlanDocument {
+        required_preventive_controls: None,
+        exclusive_resources: None,
+        immutable_check_candidates: None,
+        preparation_artifacts: None,
+        acceptance_method_catalog: None,
         lenses: Vec::new(),
         alternatives: Vec::new(),
         alternatives_revision_count: 0,
@@ -253,13 +380,31 @@ pub(crate) fn build_merged_plan_doc(
         doc.strategy_rationale = Some(srat.clone());
     }
     if let Some(ref smeta) = input.strategy_metadata {
-        doc.strategy_metadata = Some(smeta.clone());
+        doc.strategy_metadata = Some(crate::workflow_board_risk_probe::merge(
+            doc.strategy_metadata.as_ref(),
+            smeta,
+        ));
     }
     if input.granularity.is_some() {
         doc.granularity = input.granularity;
     }
     if let Some(ref tasks) = input.tasks {
-        doc.tasks.clone_from(tasks);
+        doc.tasks = tasks
+            .iter()
+            .cloned()
+            .map(|mut task| {
+                if let Some(prior) = doc.tasks.iter().find(|prior| prior.task_id == task.task_id) {
+                    if task.required_outputs.is_none() {
+                        task.required_outputs.clone_from(&prior.required_outputs);
+                    }
+                    if task.testing_intent.is_none() {
+                        task.testing_intent.clone_from(&prior.testing_intent);
+                    }
+                }
+                merge_order_evidence(&mut task, &doc.tasks);
+                task
+            })
+            .collect();
     }
     if let Some(ref checks) = input.checks {
         doc.checks.clone_from(checks);
@@ -267,8 +412,50 @@ pub(crate) fn build_merged_plan_doc(
     if let Some(ref mappings) = input.ac_mappings {
         doc.ac_mappings.clone_from(mappings);
     }
+    merge_optional_plan_contracts(&mut doc, input);
     now_iso.clone_into(&mut doc.updated_at);
     doc
+}
+
+fn merge_optional_plan_contracts(
+    doc: &mut WorkflowBoardPlanDocument,
+    input: &WorkflowBoardUpdatePlanInput,
+) {
+    if let Some(controls) = &input.required_preventive_controls {
+        doc.required_preventive_controls = Some(controls.clone());
+    }
+    if let Some(candidates) = &input.immutable_check_candidates {
+        doc.immutable_check_candidates = Some(candidates.clone());
+    }
+    if let Some(catalog) = &input.acceptance_method_catalog {
+        doc.acceptance_method_catalog = Some(catalog.clone());
+    }
+    if let Some(resources) = &input.exclusive_resources {
+        doc.exclusive_resources = Some(resources.clone());
+    }
+    if let Some(artifacts) = &input.preparation_artifacts {
+        doc.preparation_artifacts = Some(artifacts.clone());
+    }
+}
+
+fn merge_order_evidence(
+    task: &mut WorkflowBoardTaskContract,
+    prior_tasks: &[WorkflowBoardTaskContract],
+) {
+    let Some(intent) = &mut task.testing_intent else {
+        return;
+    };
+    if intent.order_evidence.is_absent()
+        && let Some(previous) = prior_tasks
+            .iter()
+            .find(|prior| prior.task_id == task.task_id)
+            .and_then(|prior| prior.testing_intent.as_ref())
+    {
+        intent.order_evidence.clone_from(&previous.order_evidence);
+    }
+    if matches!(intent.order_evidence, PatchValue::Null) {
+        intent.order_evidence = PatchValue::Absent;
+    }
 }
 
 pub(crate) fn build_plan_writes(
@@ -277,6 +464,23 @@ pub(crate) fn build_plan_writes(
     merged_doc: &WorkflowBoardPlanDocument,
     now_iso: &str,
 ) -> Result<(String, String, String, Vec<JournaledWriteSpec>), WorkflowBoardRequestError> {
+    if let Some(controls) = &merged_doc.required_preventive_controls {
+        legion_contracts::workflow_board::validate_required_preventive_controls(
+            controls,
+            Some(&merged_doc.checks),
+        )
+        .map_err(crate::workflow_board_preparation::invalid)?;
+    }
+    if let Some(resources) = &merged_doc.exclusive_resources {
+        legion_contracts::workflow_board::validate_workflow_board_resources(
+            resources,
+            Some(&merged_doc.tasks),
+        )
+        .map_err(crate::workflow_board_preparation::invalid)?;
+    }
+    for task in &merged_doc.tasks {
+        crate::workflow_board_required_outputs::validate_task_outputs(task)?;
+    }
     let design_md = render_design_markdown(card_id, &current_card.title, merged_doc);
     let design_digest = sha256_prefixed(design_md.as_bytes());
     let plan_md = render_plan_markdown(card_id, &current_card.title, merged_doc);
@@ -331,7 +535,7 @@ pub(crate) fn build_plan_writes(
     Ok((plan_json, plan_digest, design_digest, writes))
 }
 
-fn verify_plan_artifacts_on_disk(
+pub(crate) fn verify_plan_artifacts_on_disk(
     card_dir: &Path,
     card_id: &str,
     planning: &legion_persistence::workflow_board_repo::types_m2::CardPlanningDetail,
@@ -394,4 +598,86 @@ fn validate_approve_plan_preconditions(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod required_output_tests {
+    use super::*;
+
+    #[test]
+    fn task_updates_preserve_omitted_contract_fields_and_allow_explicit_clear()
+    -> Result<(), serde_json::Error> {
+        let testing_intent = serde_json::json!({
+            "behavior":"Preserve the last saved view after restart.",
+            "testInterface":"Open the saved-session fixture through the app.",
+            "orderEvidence":{"checkId":"CHK-order","testPaths":["src/test.ts"],"implementationPaths":["src/result.txt"]}
+        });
+        let task = serde_json::json!({"taskId":"TSK-1","title":"Produce output","filesAllowed":["src/result.txt","src/test.ts"],"testingMethod":"test-first",
+            "testingIntent":testing_intent,
+            "requiredOutputs":[{"path":"src/result.txt","change":"newOrChanged","content":"nonempty"}]});
+        let input: WorkflowBoardUpdatePlanInput = serde_json::from_value(
+            serde_json::json!({"cardId":"card-output","expectedRevision":1,"tasks":[task]}),
+        )?;
+        let prior = build_merged_plan_doc(None, &input, "2026-01-01T00:00:00Z");
+        assert_eq!(
+            serde_json::to_value(&prior.tasks[0])?["testingIntent"],
+            testing_intent
+        );
+        let mut updated = serde_json::to_value(&input)?;
+        let fields = updated["tasks"][0].as_object_mut().expect("task object");
+        fields.remove("requiredOutputs");
+        fields.remove("testingIntent");
+        let omitted = serde_json::from_value(updated.clone())?;
+        let preserved = build_merged_plan_doc(Some(&prior), &omitted, "2026-01-02T00:00:00Z");
+        assert_eq!(
+            preserved.tasks[0].required_outputs,
+            prior.tasks[0].required_outputs
+        );
+        assert_eq!(
+            serde_json::to_value(&preserved.tasks[0])?["testingIntent"],
+            testing_intent
+        );
+        updated["tasks"][0]["requiredOutputs"] = serde_json::json!([]);
+        updated["tasks"][0]["testingIntent"] = serde_json::json!({});
+        let clear = serde_json::from_value(updated.clone())?;
+        let cleared = build_merged_plan_doc(Some(&prior), &clear, "2026-01-03T00:00:00Z");
+        assert_eq!(
+            cleared.tasks[0].required_outputs.as_deref(),
+            Some([].as_slice())
+        );
+        assert_eq!(
+            serde_json::to_value(&cleared.tasks[0])?["testingIntent"],
+            serde_json::json!({"orderEvidence":testing_intent["orderEvidence"]})
+        );
+        assert!(
+            crate::workflow_board_render_plan::render_plan_markdown(
+                "card-output",
+                "Output",
+                &cleared
+            )
+            .contains("CHK-order")
+        );
+        assert!(
+            crate::workflow_board_render_plan::render_task_contract_markdown(
+                "card-output",
+                &cleared.tasks[0]
+            )
+            .contains("CHK-order")
+        );
+        updated["tasks"][0]["testingIntent"] = serde_json::json!({"behavior":"Updated behavior"});
+        let narrative = serde_json::from_value(updated.clone())?;
+        let narrative = build_merged_plan_doc(Some(&prior), &narrative, "2026-01-04T00:00:00Z");
+        assert_eq!(
+            serde_json::to_value(&narrative.tasks[0])?["testingIntent"]["orderEvidence"],
+            testing_intent["orderEvidence"]
+        );
+        updated["tasks"][0]["testingIntent"] = serde_json::json!({"orderEvidence":null});
+        let clear_order = serde_json::from_value(updated)?;
+        let clear_order = build_merged_plan_doc(Some(&prior), &clear_order, "2026-01-05T00:00:00Z");
+        assert_eq!(
+            serde_json::to_value(&clear_order.tasks[0])?["testingIntent"],
+            serde_json::json!({})
+        );
+        Ok(())
+    }
 }

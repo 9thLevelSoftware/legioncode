@@ -14,3 +14,4 @@ mod f18_ship_gate;
 mod f19_git_delivery;
 mod f20_sqlite_write_journal;
 mod f21_stage_jobs;
+mod objective_restart;

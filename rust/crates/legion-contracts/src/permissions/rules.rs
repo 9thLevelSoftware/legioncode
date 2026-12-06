@@ -8,7 +8,7 @@ use super::{EnvironmentScope, GuardEvalError, WsMethod};
 
 #[expect(
     clippy::too_many_lines,
-    reason = "exhaustive static permission table mirroring CLIENT_GUARDED_RPC_SCOPES"
+    reason = "Keeps the exhaustive static RPC scope table auditable in one map"
 )]
 pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope> {
     match method {
@@ -16,6 +16,7 @@ pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope
         | WsMethod::ProviderMcpSignInStart
         | WsMethod::ProviderMcpSignInComplete => Some(EnvironmentScope::ProvidersManage),
         WsMethod::PreviewClose => Some(EnvironmentScope::PreviewOperate),
+        WsMethod::WorkflowBoardInspectDesignSources => Some(EnvironmentScope::FilesystemRead),
         WsMethod::PreviewStopLocalServer
         | WsMethod::WorkflowsSaveDefinition
         | WsMethod::WorkflowsDeleteDefinition => Some(EnvironmentScope::TerminalOperate),
@@ -32,8 +33,37 @@ pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope
         WsMethod::ServerReclaimDatabaseSpace => Some(EnvironmentScope::EnvironmentMaintain),
         WsMethod::ServerRefreshProviders
         | WsMethod::WorkflowBoardSubscribe
+        | WsMethod::WorkflowBoardGetProductTarget
+        | WsMethod::WorkflowBoardGetRelease
+        | WsMethod::WorkflowBoardGetLocalDeliveryTarget
+        | WsMethod::WorkflowBoardPreviewIntegrationRef
+        | WsMethod::WorkflowBoardIntegrationRefRecovery
+        | WsMethod::WorkflowBoardGetRequirementTracePage
+        | WsMethod::WorkflowBoardGetExecutionObjective
+        | WsMethod::WorkflowBoardGetDesign
+        | WsMethod::WorkflowBoardListDecisions
+        | WsMethod::WorkflowBoardGetDecisionGraph
+        | WsMethod::WorkflowBoardPreviewCliDecisionAdoption
+        | WsMethod::WorkflowBoardPreviewCliComponentAssurance
+        | WsMethod::WorkflowBoardPreviewCliComponentAssuranceSet
+        | WsMethod::WorkflowBoardGetCliComponentAssuranceSet
+        | WsMethod::WorkflowBoardPreviewCliVerificationOutput
+        | WsMethod::WorkflowBoardGetCliVerificationOutputHistory
+        | WsMethod::WorkflowBoardPreviewCliTitleReconciliation
+        | WsMethod::WorkflowBoardGetCliTitleReconciliationHistory
+        | WsMethod::WorkflowBoardGetCliTitleSourceReviewHistory
+        | WsMethod::WorkflowBoardPreviewCliSourceReturn
+        | WsMethod::WorkflowBoardGetCliSourceReturnHistory
+        | WsMethod::WorkflowBoardPreviewCliOriginalSourceRestoration
+        | WsMethod::WorkflowBoardGetCliOriginalSourceRestorationHistory
+        | WsMethod::WorkflowBoardExportProductIntent
         | WsMethod::WorkflowBoardGetCard
+        | WsMethod::WorkflowBoardGetDecisionInvestigationProbeState
+        | WsMethod::WorkflowBoardPreviewDecisionRevision
+        | WsMethod::WorkflowBoardDecisionRevisionHistory
+        | WsMethod::WorkflowBoardAssessIntakeSources
         | WsMethod::WorkflowBoardGetArtifact
+        | WsMethod::WorkflowBoardGetReviewRemediation
         | WsMethod::WorkflowBoardGetCardDiff
         | WsMethod::WorkbenchGetContextPack
         | WsMethod::WorkbenchGetHarnessHealth
@@ -68,6 +98,8 @@ pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope
         | WsMethod::VcsRemoveWorktree
         | WsMethod::VcsCreateRef
         | WsMethod::VcsSwitchRef
+        | WsMethod::WorkflowBoardAdvanceIntegrationRef
+        | WsMethod::WorkflowBoardReconcileIntegrationRef
         | WsMethod::VcsInit
         | WsMethod::WorkspaceAddTaskFolderRepository => Some(EnvironmentScope::SourceControlWrite),
         WsMethod::PullRequestsGenerateReviewGuide
@@ -86,21 +118,56 @@ pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope
         | WsMethod::WorkflowBoardCreateCard
         | WsMethod::WorkflowBoardUpdateSpec
         | WsMethod::WorkflowBoardApproveSpec
+        | WsMethod::WorkflowBoardApplyProductCommand
+        | WsMethod::WorkflowBoardManageDecisionDelegation
+        | WsMethod::WorkflowBoardRunDecisionInvestigationProbe
+        | WsMethod::WorkflowBoardProposeDecisionRevision
+        | WsMethod::WorkflowBoardAcceptDecisionRevision
+        | WsMethod::WorkflowBoardWithdrawDecisionRevision
+        | WsMethod::WorkflowBoardRecordDecisionFollowup
+        | WsMethod::WorkflowBoardSetDecisionGraph
+        | WsMethod::WorkflowBoardGetDecisionDelegations
+        | WsMethod::WorkflowBoardApplyReleaseCommand
+        | WsMethod::WorkflowBoardRunReleaseNativeCheck
+        | WsMethod::WorkflowBoardApplyExecutionObjectiveCommand
+        | WsMethod::WorkflowBoardApplyDesignCommand
         | WsMethod::WorkflowBoardStartStage
         | WsMethod::WorkflowBoardExploreStep
         | WsMethod::WorkflowBoardChallengeStep
         | WsMethod::WorkflowBoardUpdatePlan
         | WsMethod::WorkflowBoardApprovePlan
+        | WsMethod::WorkflowBoardSelectAcceptanceMethod
         | WsMethod::WorkflowBoardReturnForRevision
         | WsMethod::WorkflowBoardPauseCard
         | WsMethod::WorkflowBoardResumeCard
         | WsMethod::WorkflowBoardRetryStep
         | WsMethod::WorkflowBoardProposeAmendment
         | WsMethod::WorkflowBoardResolveFinding
+        | WsMethod::WorkflowBoardQualifyReviewFinding
+        | WsMethod::WorkflowBoardAuthorizeStageDraft
+        | WsMethod::WorkflowBoardGetStageDraftAuthorization
+        | WsMethod::WorkflowBoardRevokeStageDraftAuthorization
         | WsMethod::WorkflowBoardRecordManualAcceptance
         | WsMethod::WorkflowBoardApproveDelivery
         | WsMethod::WorkflowBoardPreviewCliImport
         | WsMethod::WorkflowBoardApplyCliImport
+        | WsMethod::WorkflowBoardAdoptAssessedCliDraft
+        | WsMethod::WorkflowBoardSelectCliComparisonOption
+        | WsMethod::WorkflowBoardAdoptCliDecisionGraph
+        | WsMethod::WorkflowBoardConfirmCliSpecMapping
+        | WsMethod::WorkflowBoardConfirmCliPlanMapping
+        | WsMethod::WorkflowBoardBindCliComponentAssurance
+        | WsMethod::WorkflowBoardBindCliComponentAssuranceSet
+        | WsMethod::WorkflowBoardRunCliComponentAssurance
+        | WsMethod::WorkflowBoardRunCliVerificationOutput
+        | WsMethod::WorkflowBoardRunLocalDelivery
+        | WsMethod::WorkflowBoardReconcileLocalDelivery
+        | WsMethod::WorkflowBoardAcceptCliTitleReconciliation
+        | WsMethod::WorkflowBoardProposeCliTitleSourceRevision
+        | WsMethod::WorkflowBoardReviewCliTitleSourceRevision
+        | WsMethod::WorkflowBoardReturnCliSourceForRevision
+        | WsMethod::WorkflowBoardAcceptCliOriginalSourceRestoration
+        | WsMethod::WorkflowBoardCompleteCliMethodCatalog
         | WsMethod::WorkbenchRefreshContextPack
         | WsMethod::WorkbenchSetAutonomyMode
         | WsMethod::WorkbenchUpdateHarnessPolicy

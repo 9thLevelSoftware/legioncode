@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::Value;
 
 use super::WorkflowBoardRepoError;
+use super::challenge_validation::parse_prior_concerns;
 use super::plan_validation::{ALL_SIX_LENSES, validate_strategy};
 use super::types_m2::{CardPlanningDetail, PlanDesignRow};
 
@@ -30,56 +31,14 @@ pub(crate) fn extract_spec_ac_ids(spec_json: &str) -> Vec<String> {
         })
 }
 
-fn card_has_imported_or_persisted_acs(
-    conn: &Connection,
-    card_id: &str,
-) -> Result<bool, WorkflowBoardRepoError> {
-    let ac_rows: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM workflow_board_ac_evidence WHERE card_id = ?1",
-            params![card_id],
-            |r| r.get(0),
-        )
-        .map_err(|source| WorkflowBoardRepoError::Sqlite {
-            operation: "count_persisted_ac_evidence",
-            source,
-        })?;
-    if ac_rows > 0 {
-        return Ok(true);
-    }
-    let provenance_json: Option<String> = conn
-        .query_row(
-            "SELECT import_provenance_json FROM workflow_board_cards WHERE card_id = ?1",
-            params![card_id],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|source| WorkflowBoardRepoError::Sqlite {
-            operation: "read_card_import_provenance_acs",
-            source,
-        })?
-        .flatten();
-    let has_prov_acs = provenance_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .and_then(|val| val.get("acceptanceCriterionIds")?.as_array().cloned())
-        .is_some_and(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .any(|s| !s.trim().is_empty())
-        });
-    Ok(has_prov_acs)
-}
-
 /// Validates the current Spec before recording an approval.
 pub fn validate_spec_approval_m2_readiness(
     conn: &Connection,
     card_id: &str,
     spec_json: &str,
 ) -> Result<(), WorkflowBoardRepoError> {
-    if extract_spec_ac_ids(spec_json).is_empty()
-        && !card_has_imported_or_persisted_acs(conn, card_id)?
-    {
+    super::cli_adoption_spec_mapping::require_current(conn, card_id)?;
+    if extract_spec_ac_ids(spec_json).is_empty() {
         return Err(WorkflowBoardRepoError::PreconditionFailed(
             "spec approval requires at least one acceptance criterion".to_owned(),
         ));
@@ -95,30 +54,40 @@ pub fn validate_spec_approval_m2_readiness(
             operation: "count_unresolved_decisions",
             source,
         })?;
-    if unresolved_decisions > 0 {
+    let governed = super::decision_graph::require_spec_ready(conn, card_id)?;
+    if unresolved_decisions > 0 && !governed {
         return Err(WorkflowBoardRepoError::PreconditionFailed(
             "spec approval blocked while exploration decisions remain unresolved".to_owned(),
         ));
     }
-    let latest_challenge_status: Option<String> = conn
+    let latest_challenge: Option<(String, String)> = conn
         .query_row(
-            "SELECT status FROM workflow_board_challenges
+            "SELECT status, concerns_json FROM workflow_board_challenges
              WHERE card_id = ?1
              ORDER BY round DESC
              LIMIT 1",
             params![card_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(|source| WorkflowBoardRepoError::Sqlite {
-            operation: "load_latest_challenge_status",
+            operation: "load_latest_challenge_readiness",
             source,
         })?;
-    if let Some(status @ ("pending" | "in_progress" | "stale")) = latest_challenge_status.as_deref()
-    {
-        return Err(WorkflowBoardRepoError::PreconditionFailed(format!(
-            "Spec approval blocked while challenge status is `{status}`"
-        )));
+    if let Some((status, concerns)) = latest_challenge {
+        if matches!(status.as_str(), "pending" | "in_progress" | "stale") {
+            return Err(WorkflowBoardRepoError::PreconditionFailed(format!(
+                "Spec approval blocked while challenge status is `{status}`"
+            )));
+        }
+        if parse_prior_concerns(&concerns)?
+            .iter()
+            .any(|concern| concern.disposition == "unresolved")
+        {
+            return Err(WorkflowBoardRepoError::PreconditionFailed(
+                "Spec approval blocked while challenge concerns remain unresolved".to_owned(),
+            ));
+        }
     }
     Ok(())
 }
@@ -216,6 +185,42 @@ fn validate_persisted_design_readiness(
     Ok(())
 }
 
+fn validate_outcome_readiness(
+    design: &PlanDesignRow,
+    current: &CardPlanningDetail,
+    criteria: &[String],
+) -> Result<(), WorkflowBoardRepoError> {
+    if design.strategy != "outcomes" {
+        return Ok(());
+    }
+    let metadata: Value =
+        serde_json::from_str(&design.strategy_metadata_json).map_err(|source| {
+            WorkflowBoardRepoError::Json {
+                operation: "parse_outcome_metadata",
+                source,
+            }
+        })?;
+    let Some(groups) = metadata.get("outcomes") else {
+        return Ok(());
+    };
+    let outcomes = serde_json::from_value::<
+        Vec<legion_contracts::workflow_board::WorkflowBoardPlanOutcome>,
+    >(groups.clone())
+    .map_err(|error| {
+        WorkflowBoardRepoError::PreconditionFailed(format!("invalid outcome groups: {error}"))
+    })?;
+    legion_contracts::workflow_board::validate_plan_outcome_coverage(
+        &outcomes,
+        &criteria.iter().map(String::as_str).collect::<Vec<_>>(),
+        &current
+            .tasks
+            .iter()
+            .map(|task| task.task_id.as_str())
+            .collect::<Vec<_>>(),
+    )
+    .map_err(WorkflowBoardRepoError::PreconditionFailed)
+}
+
 pub(crate) fn validate_plan_approval_readiness(
     current: &CardPlanningDetail,
     spec_ac_ids: &[String],
@@ -231,6 +236,7 @@ pub(crate) fn validate_plan_approval_readiness(
         )
     })?;
     validate_persisted_design_readiness(design)?;
+    validate_outcome_readiness(design, current, spec_ac_ids)?;
     if current.tasks.is_empty() {
         return Err(WorkflowBoardRepoError::PreconditionFailed(
             "plan approval requires at least one task contract".to_owned(),
@@ -242,6 +248,7 @@ pub(crate) fn validate_plan_approval_readiness(
         .map(|c| c.check_id.trim())
         .collect();
     let mut mapped_ac_ids: HashSet<String> = HashSet::new();
+    mapped_ac_ids.extend(super::method_catalog::validate(current)?);
     for ac in &current.ac_evidence {
         mapped_ac_ids.insert(ac.criterion_id.clone());
         if ac.method.trim() == "automated" {

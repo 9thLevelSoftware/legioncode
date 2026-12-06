@@ -52,6 +52,7 @@ fn setup_two_independent_tasks_card(
     let rev = setup_approved_execute_card(conn, card_id)?;
     let tasks = [
         TaskContractInput {
+            parent_id: None,
             task_id: "TSK-1",
             title: "Independent Task 1",
             depends_on: &[],
@@ -65,6 +66,7 @@ fn setup_two_independent_tasks_card(
             status: None,
         },
         TaskContractInput {
+            parent_id: None,
             task_id: "TSK-2",
             title: "Independent Task 2",
             depends_on: &[],
@@ -144,6 +146,7 @@ fn verify_spec_stage_amendment_rejected(conn: &rusqlite::Connection, t: &str) ->
         propose_amendment(
             conn,
             &ProposeAmendmentInput {
+                change_disposition: None,
                 card_id: "card-117",
                 revision_id: "r-117-fail",
                 amendment_id: "am-117",
@@ -180,6 +183,7 @@ fn verify_in_progress_amendment_resets_task(conn: &rusqlite::Connection, t: &str
     let amended = propose_amendment(
         conn,
         &ProposeAmendmentInput {
+            change_disposition: None,
             card_id: "card-111",
             revision_id: "r-111-am",
             amendment_id: "am-111",

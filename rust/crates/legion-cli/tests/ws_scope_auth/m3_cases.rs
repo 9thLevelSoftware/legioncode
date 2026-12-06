@@ -104,21 +104,25 @@ async fn assert_m3_read_and_client_only_denials(
         );
     }
 
-    let RpcExit::Failure { cause } = call_unary(
-        &mut ws_read,
-        "m3-diff-read",
+    let unscoped = issue_token(server, "client:no-workflow-read", &["source-control:read"])?;
+    let mut ws_unscoped = connect_ws(server, &unscoped).await?;
+    for method in [
         "workflowBoard.getCardDiff",
-        json!({ "cardId": "card-missing" }),
-    )
-    .await?
-    else {
-        panic!("expected card_not_found for getCardDiff");
-    };
-    let Some(RpcCauseReason::Fail { error }) = cause.first() else {
-        panic!("expected Fail cause, got {cause:?}");
-    };
-    assert_eq!(error["_tag"], "WorkflowBoardRequestError");
-    assert_eq!(error["code"], "card_not_found");
+        "workflowBoard.assessIntakeSources",
+    ] {
+        let input = json!({ "cardId": "card-missing" });
+        let exit = call_unary(&mut ws_unscoped, "m3-read-scope", method, input.clone()).await?;
+        assert_auth_denied(exit, "orchestration:read", "orchestration:read");
+        let RpcExit::Failure { cause } = call_unary(&mut ws_read, "m3-read", method, input).await?
+        else {
+            panic!("expected card_not_found for {method}");
+        };
+        let Some(RpcCauseReason::Fail { error }) = cause.first() else {
+            panic!("expected Fail cause, got {cause:?}");
+        };
+        assert_eq!(error["_tag"], "WorkflowBoardRequestError");
+        assert_eq!(error["code"], "card_not_found");
+    }
     Ok(())
 }
 

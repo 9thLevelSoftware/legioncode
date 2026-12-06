@@ -2,15 +2,18 @@
 //! Write-journaled deliverable persistence (`stage_write` -> `.tmp` -> DB commit -> rename -> `commit_journal`).
 
 use std::fs;
+use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use legion_contracts::workflow_board::{WorkflowBoardRequestError, WorkflowBoardRequestErrorCode};
 use legion_persistence::workflow_board_repo::types::StageWriteInput;
 use legion_persistence::workflow_board_repo::{
-    commit_journal, mark_file_written, rollback_journal, stage_write,
+    commit_journal, latest_journal_projection_digest, mark_file_written, note_journal_conflict,
+    rollback_journal, stage_write,
 };
 use legion_workflows::sha256_prefixed;
 use rusqlite::Connection;
+use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use crate::workflow_board_fs::{is_symlink_or_reparse_point, validate_artifact_key_strict};
@@ -30,6 +33,8 @@ pub(crate) struct StagedEntry {
     pub card_dir: PathBuf,
     pub target_path: PathBuf,
     pub staging_path: PathBuf,
+    pub previous_digest: Option<String>,
+    pub expected_digest: String,
 }
 
 fn journal_key_err(msg: impl Into<String>) -> WorkflowBoardRequestError {
@@ -147,12 +152,37 @@ pub(crate) fn ensure_confined_deliverable_target(
     Ok(leaf)
 }
 
-fn read_digest_if_file(path: &Path) -> Option<String> {
-    let meta = fs::symlink_metadata(path).ok()?;
+fn read_digest_if_file(path: &Path) -> Result<Option<String>, WorkflowBoardRequestError> {
+    let read_error = |error: io::Error| {
+        WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::InternalError,
+            format!(
+                "Could not read workflow artifact `{}`: {error}",
+                path.display()
+            ),
+        )
+    };
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(read_error(error)),
+    };
     if is_symlink_or_reparse_point(&meta) || !meta.is_file() {
-        return None;
+        return Err(journal_key_err(
+            "Workflow artifact must be a regular unlinked file",
+        ));
     }
-    fs::read(path).ok().map(|b| sha256_prefixed(&b))
+    let mut file = fs::File::open(path).map_err(read_error)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0; 16 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(read_error)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(Some(format!("sha256:{}", hex::encode(hasher.finalize()))))
 }
 
 pub(crate) fn read_confined_digest_if_file(
@@ -160,7 +190,7 @@ pub(crate) fn read_confined_digest_if_file(
     target_path: &Path,
 ) -> Result<Option<String>, WorkflowBoardRequestError> {
     let safe_path = ensure_confined_deliverable_target(card_dir, target_path, false)?;
-    Ok(read_digest_if_file(&safe_path))
+    read_digest_if_file(&safe_path)
 }
 
 pub(crate) fn read_confined_utf8_if_file(
@@ -194,25 +224,85 @@ fn is_confined_unlinked_card_dir(card_dir: &Path) -> bool {
     true
 }
 
-pub(crate) fn remove_confined_staging_file(card_dir: &Path, staging_path: &Path) {
-    if !is_confined_unlinked_card_dir(card_dir) {
-        return;
+fn is_owned_staging_file(journal_id: &str, staging_path: &Path) -> bool {
+    staging_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            journal_id.starts_with("wj-") && name.ends_with(&format!(".{journal_id}.tmp"))
+        })
+}
+
+pub(crate) fn remove_confined_staging_file(
+    card_dir: &Path,
+    journal_id: &str,
+    staging_path: &Path,
+) -> bool {
+    if !is_owned_staging_file(journal_id, staging_path) || !is_confined_unlinked_card_dir(card_dir)
+    {
+        return false;
     }
     let Ok(safe_st) = ensure_confined_deliverable_target(card_dir, staging_path, false) else {
-        return;
+        return false;
     };
     if fs::symlink_metadata(&safe_st)
         .is_ok_and(|meta| !is_symlink_or_reparse_point(&meta) && meta.is_file())
     {
-        let _ = fs::remove_file(&safe_st);
+        return fs::remove_file(&safe_st).is_ok();
     }
+    false
 }
 
 fn cleanup_staged_failure(conn: &Connection, staged: &[StagedEntry], reason: &str, now_iso: &str) {
     for entry in staged {
-        remove_confined_staging_file(&entry.card_dir, &entry.staging_path);
+        remove_confined_staging_file(&entry.card_dir, &entry.journal_id, &entry.staging_path);
         let _ = rollback_journal(conn, &entry.journal_id, Some(reason), now_iso);
     }
+}
+
+fn previous_projection_digest(
+    conn: &Connection,
+    card_id: &str,
+    card_dir: &Path,
+    target: &Path,
+    spec: &JournaledWriteSpec,
+) -> Result<Option<String>, WorkflowBoardRequestError> {
+    let actual = read_confined_digest_if_file(card_dir, target)?;
+    // Runtime card metadata is also refreshed outside the journal, so its journal can lag the disk.
+    if spec.key != "card.json"
+        && let Some(actual_digest) = actual.as_deref()
+        && actual_digest != spec.expected_digest
+        && latest_journal_projection_digest(conn, card_id, &target.to_string_lossy())
+            .map_err(map_repo_err)?
+            .is_some_and(|committed| committed != actual_digest)
+    {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::ExternalEditDetected,
+            format!(
+                "Workflow artifact `{}` has changed from its recorded content. Review it before saving.",
+                spec.key
+            ),
+        ));
+    }
+    Ok(actual)
+}
+
+fn write_staging_contents(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = fs::File::create_new(path)?;
+    let result = file.write_all(bytes).and_then(|()| file.sync_all());
+    #[cfg(unix)]
+    let result = result.and_then(|()| sync_projection_parent(path));
+    drop(file);
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
+#[cfg(unix)]
+fn sync_projection_parent(path: &Path) -> io::Result<()> {
+    path.parent()
+        .map_or(Ok(()), |parent| fs::File::open(parent)?.sync_all())
 }
 
 pub(crate) fn stage_and_write_temp_files(
@@ -224,9 +314,23 @@ pub(crate) fn stage_and_write_temp_files(
 ) -> Result<Vec<StagedEntry>, WorkflowBoardRequestError> {
     let mut staged = Vec::with_capacity(writes.len());
     for spec in writes {
-        let raw_target = target_path_for_key(card_dir, &spec.key)?;
-        let prev_digest = match read_confined_digest_if_file(card_dir, &raw_target) {
-            Ok(dg) => dg,
+        if sha256_prefixed(&spec.bytes) != spec.expected_digest {
+            let err = WorkflowBoardRequestError::new(
+                WorkflowBoardRequestErrorCode::ExternalEditDetected,
+                format!(
+                    "Workflow artifact `{}` has changed from its recorded content. Review it before saving.",
+                    spec.key
+                ),
+            );
+            cleanup_staged_failure(conn, &staged, &err.message, now_iso);
+            return Err(err);
+        }
+        let target_and_previous = target_path_for_key(card_dir, &spec.key).and_then(|target| {
+            let digest = previous_projection_digest(conn, card_id, card_dir, &target, spec)?;
+            Ok((target, digest))
+        });
+        let (raw_target, prev_digest) = match target_and_previous {
+            Ok(previous) => previous,
             Err(err) => {
                 cleanup_staged_failure(conn, &staged, &err.message, now_iso);
                 return Err(err);
@@ -263,8 +367,7 @@ pub(crate) fn stage_and_write_temp_files(
                 return Err(err);
             }
         };
-        if let Err(err) = fs::write(&safe_staging, &spec.bytes) {
-            remove_confined_staging_file(card_dir, &safe_staging);
+        if let Err(err) = write_staging_contents(&safe_staging, &spec.bytes) {
             let _ = rollback_journal(conn, &journal_id, Some(&err.to_string()), now_iso);
             cleanup_staged_failure(conn, &staged, &err.to_string(), now_iso);
             return Err(WorkflowBoardRequestError::new(
@@ -280,6 +383,8 @@ pub(crate) fn stage_and_write_temp_files(
             card_dir: card_dir.to_path_buf(),
             target_path: raw_target,
             staging_path,
+            previous_digest: prev_digest,
+            expected_digest: spec.expected_digest.clone(),
         });
     }
     Ok(staged)
@@ -291,34 +396,67 @@ pub(crate) fn finalize_staged_files(
     now_iso: &str,
 ) -> Result<(), WorkflowBoardRequestError> {
     for entry in staged {
-        if !is_confined_unlinked_card_dir(&entry.card_dir) {
-            return Err(journal_key_err(
-                "Card directory must not traverse a symlink or directory junction",
-            ));
+        if let Err(error) = publish_staged_file(entry) {
+            note_journal_conflict(conn, &entry.journal_id, &error.message, now_iso)
+                .map_err(map_repo_err)?;
+            return Err(error);
         }
-        let safe_target =
-            ensure_confined_deliverable_target(&entry.card_dir, &entry.target_path, true)?;
-        if let Ok(meta) = fs::symlink_metadata(&entry.staging_path)
-            && is_symlink_or_reparse_point(&meta)
-        {
-            return Err(journal_key_err(
-                "Staging deliverable file must not be a symlink or directory junction",
-            ));
-        }
-        fs::rename(&entry.staging_path, &safe_target).map_err(|e| {
-            WorkflowBoardRequestError::new(
-                WorkflowBoardRequestErrorCode::InternalError,
-                format!(
-                    "Failed to rename staged deliverable `{}` -> `{}`: {e}",
-                    entry.staging_path.display(),
-                    safe_target.display()
-                ),
-            )
-        })?;
         mark_file_written(conn, &entry.journal_id, now_iso).map_err(map_repo_err)?;
         commit_journal(conn, &entry.journal_id, now_iso).map_err(map_repo_err)?;
     }
     Ok(())
+}
+
+pub(crate) fn publish_staged_file(entry: &StagedEntry) -> Result<bool, WorkflowBoardRequestError> {
+    if !is_confined_unlinked_card_dir(&entry.card_dir) {
+        return Err(journal_key_err(
+            "Card directory must not traverse a symlink or directory junction",
+        ));
+    }
+    let target_digest = read_confined_digest_if_file(&entry.card_dir, &entry.target_path)?;
+    let publish_error = |error| {
+        WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::InternalError,
+            format!("Could not publish staged workflow artifact: {error}"),
+        )
+    };
+    if target_digest.as_deref() == Some(entry.expected_digest.as_str()) {
+        #[cfg(unix)]
+        sync_projection_parent(&entry.target_path).map_err(publish_error)?;
+        return Ok(remove_confined_staging_file(
+            &entry.card_dir,
+            &entry.journal_id,
+            &entry.staging_path,
+        ));
+    }
+    if target_digest != entry.previous_digest {
+        let key = entry
+            .target_path
+            .strip_prefix(&entry.card_dir)
+            .unwrap_or(&entry.target_path);
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::ExternalEditDetected,
+            format!(
+                "Workflow artifact `{}` changed since staging. Preserve the external edit and restore the previously recorded file state before retrying recovery.",
+                key.display()
+            ),
+        ));
+    }
+    if !is_owned_staging_file(&entry.journal_id, &entry.staging_path)
+        || read_confined_digest_if_file(&entry.card_dir, &entry.staging_path)?.as_deref()
+            != Some(&entry.expected_digest)
+    {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::ExternalEditDetected,
+            "Staged workflow artifact is missing or has changed. Review the pending projection before retrying recovery.",
+        ));
+    }
+    let safe_target =
+        ensure_confined_deliverable_target(&entry.card_dir, &entry.target_path, true)?;
+    fs::rename(&entry.staging_path, &safe_target).map_err(publish_error)?;
+    #[cfg(unix)]
+    sync_projection_parent(&safe_target).map_err(publish_error)?;
+    Ok(false)
 }
 
 /// Executes staged deliverable writes coordinated with an atomic SQLite commit closure.
@@ -345,33 +483,6 @@ where
     Ok(outcome)
 }
 
-pub(crate) fn sweep_tmp_files(dir: &Path, depth: usize) -> usize {
-    if depth > 4 {
-        return 0;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut removed = 0;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if is_symlink_or_reparse_point(&meta) {
-            continue;
-        }
-        if meta.is_dir() {
-            removed += sweep_tmp_files(&path, depth + 1);
-        } else if meta.is_file() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if (name_str.ends_with(".tmp") || name_str.starts_with(".tmp-"))
-                && fs::remove_file(&path).is_ok()
-            {
-                removed += 1;
-            }
-        }
-    }
-    removed
-}
+#[cfg(all(test, windows))]
+#[path = "workflow_board_journal_recovery_tests.rs"]
+mod recovery_tests;

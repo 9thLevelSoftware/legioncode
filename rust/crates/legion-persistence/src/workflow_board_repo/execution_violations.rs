@@ -14,45 +14,65 @@ use super::types_m2::TaskContractRow;
 use super::types_m3::{CardExecutionDetail, CompleteTaskInput, ResolveContractViolationInput};
 use super::{WorkflowBoardRepoError, WriteTx, require_non_empty};
 
-pub(crate) fn validate_task_dag_ready(
+/// Requires every transitive predecessor to be completed or skipped before a task can start.
+pub fn validate_task_dag_ready(
     tasks: &[TaskContractRow],
     target_task_id: &str,
 ) -> Result<(), WorkflowBoardRepoError> {
     let by_id: HashMap<&str, &TaskContractRow> =
         tasks.iter().map(|t| (t.task_id.as_str(), t)).collect();
-    let Some(target) = by_id.get(target_task_id).copied() else {
+    if !by_id.contains_key(target_task_id) {
         return Err(WorkflowBoardRepoError::PreconditionFailed(format!(
             "task `{target_task_id}` does not exist on card"
         )));
-    };
-    let mut deps: HashSet<String> = serde_json::from_str::<Vec<String>>(&target.blocked_by_json)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|s| s.trim().to_owned())
-        .collect();
-    for other in tasks {
-        if other.task_id == target_task_id {
-            continue;
-        }
-        let blocks: Vec<String> = serde_json::from_str(&other.blocks_json).unwrap_or_default();
-        if blocks.iter().any(|b| b.trim() == target_task_id) {
-            deps.insert(other.task_id.clone());
+    }
+    let mut blockers: HashMap<String, Vec<String>> = HashMap::new();
+    for task in tasks {
+        for blocked in task_edges(&task.blocks_json)? {
+            blockers
+                .entry(blocked)
+                .or_default()
+                .push(task.task_id.clone());
         }
     }
-    for dep_id in deps {
-        let Some(dep) = by_id.get(dep_id.as_str()).copied() else {
+    let mut pending = vec![target_task_id.to_owned()];
+    let mut visited = HashSet::new();
+    while let Some(task_id) = pending.pop() {
+        if !visited.insert(task_id.clone()) {
+            continue;
+        }
+        let Some(task) = by_id.get(task_id.as_str()).copied() else {
             return Err(WorkflowBoardRepoError::PreconditionFailed(format!(
-                "task `{target_task_id}` depends on unknown task `{dep_id}`"
+                "task `{target_task_id}` depends on unknown task `{task_id}`"
             )));
         };
-        if !matches!(dep.status.as_str(), "completed" | "skipped") {
+        if task_id != target_task_id && !matches!(task.status.as_str(), "completed" | "skipped") {
             return Err(WorkflowBoardRepoError::PreconditionFailed(format!(
-                "task `{target_task_id}` is blocked by incomplete dependency `{dep_id}` (`{}`)",
-                dep.status
+                "task `{target_task_id}` is blocked by incomplete dependency `{task_id}` (`{}`)",
+                task.status
+            )));
+        }
+        pending.extend(task_edges(&task.blocked_by_json)?);
+        pending.extend(blockers.remove(&task_id).into_iter().flatten());
+        if pending.iter().any(|id| id == target_task_id) {
+            return Err(WorkflowBoardRepoError::PreconditionFailed(format!(
+                "task `{target_task_id}` has a cyclic dependency"
             )));
         }
     }
     Ok(())
+}
+
+fn task_edges(json: &str) -> Result<Vec<String>, WorkflowBoardRepoError> {
+    let edges: Vec<String> =
+        serde_json::from_str(json).map_err(|source| WorkflowBoardRepoError::Json {
+            operation: "parse_task_dag_edges",
+            source,
+        })?;
+    Ok(edges
+        .into_iter()
+        .map(|edge| edge.trim().to_owned())
+        .collect())
 }
 
 pub(crate) fn insert_contract_violation(

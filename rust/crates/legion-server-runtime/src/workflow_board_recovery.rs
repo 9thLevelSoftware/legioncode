@@ -1,29 +1,29 @@
 #![forbid(unsafe_code)]
 //! Startup write-journal recovery and external disk edit reconciliation.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
+use legion_contracts::workflow_board::WorkflowBoardApprovalGate::{Delivery, Plan, Spec};
+use legion_contracts::workflow_board::WorkflowBoardArtifactKind as Artifact;
 use legion_contracts::workflow_board::{
+    WorkflowBoardApprovalGate, WorkflowBoardExternalEditRecord, WorkflowBoardExternalEditStatus,
     WorkflowBoardPlanDocument, WorkflowBoardRequestError, WorkflowBoardRequestErrorCode,
+    WorkflowBoardTaskContract,
 };
 use legion_persistence::workflow_board_repo::types::WriteJournalRow;
 use legion_persistence::workflow_board_repo::types_m2::CardPlanningDetail;
 use legion_persistence::workflow_board_repo::{
     commit_journal, get_card_detail, get_card_planning_detail, get_cli_import_by_card,
     invalidate_plan_approval, invalidate_spec_approval, list_incomplete_journal_entries,
-    mark_file_written, rollback_journal, update_card_external_edit_state,
+    note_journal_conflict, rollback_journal, update_card_external_edit_state,
 };
 use legion_workflows::sha256_prefixed;
 use rusqlite::Connection;
 
-use crate::workflow_board_fs::{
-    resolve_card_workspace_root, resolve_confined_card_dir_if_exists, validate_safe_card_id,
-};
+use crate::workflow_board_fs::{resolve_card_workspace_root, resolve_confined_card_dir_if_exists};
 use crate::workflow_board_hydration_plan::hydrate_plan_document;
 use crate::workflow_board_journal::{
-    ensure_confined_deliverable_target, read_confined_digest_if_file, remove_confined_staging_file,
-    sweep_tmp_files,
+    StagedEntry, publish_staged_file, read_confined_digest_if_file, remove_confined_staging_file,
 };
 use crate::workflow_board_render::parse_stored_spec_fields;
 use crate::workflow_board_render_plan::render_task_contract_markdown;
@@ -36,56 +36,30 @@ pub struct WriteJournalRecoveryReport {
     pub committed: usize,
     /// Incomplete or torn journal entries rolled back to `'rolled_back'`.
     pub rolled_back: usize,
-    /// Orphaned `.tmp` files removed from `.legion/workflows/<card-id>/`.
+    /// Journal-owned staging files removed while reconciling.
     pub temp_files_cleaned: usize,
+    /// Current projections that await reconciliation with edited files.
+    pub conflicts: usize,
 }
 
-/// Reconciles all incomplete `workflow_board_write_journal` rows (`pending`, `staged`, `file_written`, `failed`)
-/// and sweeps orphaned `*.tmp` files inside card deliverable directories.
+/// Reconciles incomplete journal rows and preserves conflicting workspace edits.
 pub fn reconcile_incomplete_write_journal(
     conn: &Connection,
     now_iso: &str,
 ) -> Result<WriteJournalRecoveryReport, WorkflowBoardRequestError> {
+    reconcile_write_journal(conn, None, now_iso)
+}
+
+pub(crate) fn reconcile_write_journal(
+    conn: &Connection,
+    card_id: Option<&str>,
+    now_iso: &str,
+) -> Result<WriteJournalRecoveryReport, WorkflowBoardRequestError> {
     let mut report = WriteJournalRecoveryReport::default();
-    let entries = list_incomplete_journal_entries(conn, None).map_err(map_repo_err)?;
+    let entries = list_incomplete_journal_entries(conn, card_id).map_err(map_repo_err)?;
     for entry in entries {
         reconcile_single_entry(conn, &entry, now_iso, &mut report)?;
     }
-
-    let mut stmt = conn
-        .prepare("SELECT card_id, worktree_path FROM workflow_board_cards")
-        .map_err(|e| internal(format!("Failed to query workflow board cards: {e}")))?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-        })
-        .map_err(|e| internal(format!("Failed to iterate workflow board cards: {e}")))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| internal(format!("Failed to collect workflow board cards: {e}")))?;
-
-    for (card_id, worktree_path) in rows {
-        if validate_safe_card_id(&card_id).is_err() {
-            continue;
-        }
-        let ws_root = match worktree_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(wt) => PathBuf::from(wt),
-            None => match get_card_detail(conn, &card_id)
-                .ok()
-                .and_then(|d| resolve_card_workspace_root(conn, &d.card).ok())
-            {
-                Some(p) => p,
-                None => continue,
-            },
-        };
-        if let Ok(Some(card_dir)) = resolve_confined_card_dir_if_exists(&ws_root, &card_id) {
-            report.temp_files_cleaned += sweep_tmp_files(&card_dir, 0);
-        }
-    }
-
     Ok(report)
 }
 
@@ -132,37 +106,38 @@ fn reconcile_single_entry(
         is_journal_entry_committed_in_db(&entry.target_path, exp_digest, entry.revision, p)
     });
 
-    if db_committed && let Some(ref card_dir) = confined_card_dir {
-        if read_confined_digest_if_file(card_dir, &target_path)
-            .ok()
-            .flatten()
-            .as_deref()
-            == Some(exp_digest)
-        {
-            if let Some(ref st) = staging_path {
-                remove_confined_staging_file(card_dir, st);
+    if db_committed {
+        let recovery = confined_card_dir.map_or_else(
+            || {
+                Err(WorkflowBoardRequestError::new(
+                    WorkflowBoardRequestErrorCode::ExternalEditDetected,
+                    "The card workspace is unavailable. Reconnect it before reconciling the pending write.",
+                ))
+            },
+            |card_dir| {
+                publish_staged_file(&StagedEntry {
+                    journal_id: entry.id.clone(),
+                    card_dir,
+                    target_path,
+                    staging_path: staging_path.unwrap_or_default(),
+                    previous_digest: entry.previous_digest.clone(),
+                    expected_digest: exp_digest.to_owned(),
+                })
+            },
+        );
+        match recovery {
+            Ok(cleaned) => {
+                commit_journal(conn, &entry.id, now_iso).map_err(map_repo_err)?;
+                report.committed += 1;
+                report.temp_files_cleaned += usize::from(cleaned);
             }
-            commit_journal(conn, &entry.id, now_iso).map_err(map_repo_err)?;
-            report.committed += 1;
-            return Ok(());
+            Err(error) => {
+                note_journal_conflict(conn, &entry.id, &error.message, now_iso)
+                    .map_err(map_repo_err)?;
+                report.conflicts += 1;
+            }
         }
-        if entry.status == "staged"
-            && let Some(ref st) = staging_path
-            && read_confined_digest_if_file(card_dir, st)
-                .ok()
-                .flatten()
-                .as_deref()
-                == Some(exp_digest)
-            && let Ok(safe_st) = ensure_confined_deliverable_target(card_dir, st, false)
-            && let Ok(safe_target) =
-                ensure_confined_deliverable_target(card_dir, &target_path, true)
-            && fs::rename(&safe_st, &safe_target).is_ok()
-        {
-            mark_file_written(conn, &entry.id, now_iso).map_err(map_repo_err)?;
-            commit_journal(conn, &entry.id, now_iso).map_err(map_repo_err)?;
-            report.committed += 1;
-            return Ok(());
-        }
+        return Ok(());
     }
 
     rollback_entry(
@@ -186,7 +161,7 @@ fn rollback_entry(
     report: &mut WriteJournalRecoveryReport,
 ) -> Result<(), WorkflowBoardRequestError> {
     if let (Some(dir), Some(st)) = (card_dir, staging_path) {
-        remove_confined_staging_file(dir, st);
+        report.temp_files_cleaned += usize::from(remove_confined_staging_file(dir, journal_id, st));
     }
     rollback_journal(conn, journal_id, Some(reason), now_iso).map_err(map_repo_err)?;
     report.rolled_back += 1;
@@ -202,11 +177,7 @@ fn is_journal_entry_committed_in_db(
     let detail = &planning.card_detail;
     let normalized = target_path.replace('\\', "/");
     if normalized.ends_with("/spec.md") {
-        return detail.card.spec_digest.as_deref() == Some(expected_digest)
-            || detail
-                .revisions
-                .iter()
-                .any(|r| r.spec_digest.as_deref() == Some(expected_digest));
+        return detail.card.spec_digest.as_deref() == Some(expected_digest);
     }
     if normalized.ends_with("/spec-brief.md") || normalized.ends_with("/plan-brief.md") {
         return detail
@@ -223,22 +194,19 @@ fn is_journal_entry_committed_in_db(
                 == Some(expected_digest);
     }
     if normalized.ends_with("/plan.md") {
-        return detail.card.plan_digest.as_deref() == Some(expected_digest)
-            || detail
-                .revisions
-                .iter()
-                .any(|r| r.plan_digest.as_deref() == Some(expected_digest));
+        return detail.card.plan_digest.as_deref() == Some(expected_digest);
     }
     if normalized.contains("/tasks/")
         && std::path::Path::new(&normalized)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
     {
-        return entry_revision.is_none_or(|rev| detail.card.revision >= rev)
-            && planning
-                .tasks
-                .iter()
-                .any(|t| normalized.ends_with(&format!("/tasks/{}.md", t.task_id)));
+        return current_task_contracts(planning).iter().any(|task| {
+            normalized.ends_with(&format!(
+                "/{}/tasks/{}.md",
+                detail.card.card_id, task.task_id
+            )) && task_contract_digest(&detail.card.card_id, task) == expected_digest
+        });
     }
     let custom_wf_match = parse_stored_spec_fields(&detail.card.spec_json)
         .wireframes_index
@@ -248,14 +216,10 @@ fn is_journal_entry_committed_in_db(
             !idx.is_empty() && normalized.ends_with(&format!("/{}/{idx}", detail.card.card_id))
         });
     if normalized.contains("/wireframes/") || custom_wf_match {
-        return detail.card.wireframes_digest.as_deref() == Some(expected_digest)
-            || detail
-                .approvals
-                .iter()
-                .any(|a| a.wireframes_digest.as_deref() == Some(expected_digest));
+        return detail.card.wireframes_digest.as_deref() == Some(expected_digest);
     }
     if normalized.ends_with("/card.json") {
-        return entry_revision.is_none_or(|rev| detail.card.revision >= rev);
+        return entry_revision.is_none_or(|rev| detail.card.revision == rev);
     } else if normalized.ends_with("/import-provenance.json") {
         return detail.card.import_provenance_json.is_some()
             && entry_revision.is_none_or(|rev| detail.card.revision >= rev);
@@ -263,22 +227,40 @@ fn is_journal_entry_committed_in_db(
     false
 }
 
-fn confined_digest_matches(
+fn collect_projection_edit(
+    edits: &mut Vec<WorkflowBoardExternalEditRecord>,
     card_dir: Option<&Path>,
-    rel_key: &str,
-    expected: &str,
-    propagate_err: bool,
-) -> Result<bool, WorkflowBoardRequestError> {
-    let Some(dir) = card_dir else {
-        return Ok(false);
-    };
-    let target = rel_key.split('/').fold(dir.to_path_buf(), |p, s| p.join(s));
-    let actual = if propagate_err {
-        read_confined_digest_if_file(dir, &target)?
-    } else {
+    (key, artifact_kind, expected): (&str, Artifact, Option<&str>),
+    gates: &[WorkflowBoardApprovalGate],
+    now_iso: &str,
+) {
+    let Some(expected) = expected else { return };
+    let actual = card_dir.and_then(|dir| {
+        let target = key
+            .split('/')
+            .fold(dir.to_path_buf(), |p, part| p.join(part));
         read_confined_digest_if_file(dir, &target).ok().flatten()
+    });
+    if actual.as_deref() == Some(expected) {
+        return;
+    }
+    let summary = if actual.is_some() {
+        "Artifact changed on disk. The governing approval needs review."
+    } else {
+        "Artifact is missing or unavailable. The governing approval needs review."
     };
-    Ok(actual.as_deref() == Some(expected))
+    edits.push(WorkflowBoardExternalEditRecord {
+        id: format!("artifact:{key}"),
+        relative_path: key.to_owned(),
+        artifact_kind: Some(artifact_kind),
+        expected_digest: Some(expected.to_owned()),
+        actual_digest: actual,
+        status: WorkflowBoardExternalEditStatus::Detected,
+        affected_gates: gates.to_vec(),
+        detected_at: now_iso.to_owned(),
+        reconciled_at: None,
+        summary: summary.to_owned(),
+    });
 }
 
 struct ActivePlanExpected<'a> {
@@ -368,62 +350,95 @@ pub(crate) fn reconcile_card_external_edits(
     let ws_root = resolve_card_workspace_root(conn, &detail.card)?;
     let card_dir = resolve_confined_card_dir_if_exists(&ws_root, card_id)?;
     let dir_ref = card_dir.as_deref();
-    let mut invalidated = false;
+    let mut edits = Vec::new();
 
     if let Some((expected_spec, expected_wf)) =
         active_spec_expected_digests(detail, is_cli_imported)
     {
-        let spec_matches = match expected_spec {
-            Some(dg) => confined_digest_matches(dir_ref, "spec.md", dg, true)?,
-            None => true,
-        };
-        let wf_matches = match expected_wf {
-            Some(wf_digest) => {
-                let fields = parse_stored_spec_fields(&detail.card.spec_json);
-                let wf_key = fields
-                    .wireframes_index
-                    .as_deref()
-                    .unwrap_or("wireframes/index.html");
-                confined_digest_matches(dir_ref, wf_key, wf_digest, false)?
-            }
-            None => true,
-        };
-        if !spec_matches || !wf_matches {
-            invalidated |= invalidate_spec_approval(conn, card_id, "external_spec_edit", now_iso)
-                .map_err(map_repo_err)?;
-            if invalidated {
-                let _ = update_card_external_edit_state(
-                    conn,
-                    card_id,
-                    "deliverable_stale",
-                    None,
-                    now_iso,
-                );
-            }
-            return Ok(invalidated);
+        let gates = &[Spec, Plan, Delivery];
+        collect_projection_edit(
+            &mut edits,
+            dir_ref,
+            ("spec.md", Artifact::Spec, expected_spec),
+            gates,
+            now_iso,
+        );
+        if let Some(digest) = expected_wf {
+            let fields = parse_stored_spec_fields(&detail.card.spec_json);
+            let wf_key = fields
+                .wireframes_index
+                .as_deref()
+                .unwrap_or("wireframes/index.html");
+            collect_projection_edit(
+                &mut edits,
+                dir_ref,
+                (wf_key, Artifact::Wireframes, Some(digest)),
+                gates,
+                now_iso,
+            );
         }
     }
 
+    let spec_changed = !edits.is_empty();
     if let Some(expected_plan) = active_plan_expected_digest(detail, is_cli_imported) {
-        let plan_matches = match expected_plan.plan_digest {
-            Some(dg) => confined_digest_matches(dir_ref, "plan.md", dg, true)?,
-            None => true,
-        };
-        let design_matches = match detail.card.design_digest.as_deref() {
-            Some(dg) => confined_digest_matches(dir_ref, "design.md", dg, true)?,
-            None => true,
-        };
-        let tasks_match =
-            dir_ref.is_some_and(|d| verify_disk_task_contracts(d, card_id, &planning));
-        if !plan_matches || !design_matches || !tasks_match {
-            invalidated |= invalidate_plan_approval(conn, card_id, "external_plan_edit", now_iso)
-                .map_err(map_repo_err)?;
+        let gates = &[Plan, Delivery];
+        for projection in [
+            ("plan.md", Artifact::Plan, expected_plan.plan_digest),
+            (
+                "design.md",
+                Artifact::Design,
+                detail.card.design_digest.as_deref(),
+            ),
+        ] {
+            collect_projection_edit(&mut edits, dir_ref, projection, gates, now_iso);
+        }
+        for task in current_task_contracts(&planning) {
+            let key = format!("tasks/{}.md", task.task_id);
+            let digest = task_contract_digest(card_id, &task);
+            collect_projection_edit(
+                &mut edits,
+                dir_ref,
+                (&key, Artifact::Plan, Some(&digest)),
+                gates,
+                now_iso,
+            );
         }
     }
-
-    if invalidated {
-        let _ = update_card_external_edit_state(conn, card_id, "deliverable_stale", None, now_iso);
+    if edits.is_empty() {
+        return Ok(false);
     }
+
+    let mut known: Vec<WorkflowBoardExternalEditRecord> = detail
+        .card
+        .external_edit_detail_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    known.retain(|edit| {
+        !edits
+            .iter()
+            .any(|new| new.relative_path == edit.relative_path)
+    });
+    known.extend(edits);
+    let detail_json = serde_json::to_string(&known).map_err(|error| internal(error.to_string()))?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| internal(error.to_string()))?;
+    let invalidated = if spec_changed {
+        invalidate_spec_approval(&tx, card_id, "external_spec_edit", now_iso)
+    } else {
+        invalidate_plan_approval(&tx, card_id, "external_plan_edit", now_iso)
+    }
+    .map_err(map_repo_err)?;
+    update_card_external_edit_state(
+        &tx,
+        card_id,
+        "deliverable_stale",
+        Some(&detail_json),
+        now_iso,
+    )
+    .map_err(map_repo_err)?;
+    tx.commit().map_err(|error| internal(error.to_string()))?;
     Ok(invalidated)
 }
 
@@ -432,22 +447,8 @@ pub(crate) fn verify_disk_task_contracts(
     card_id: &str,
     planning: &CardPlanningDetail,
 ) -> bool {
-    let stored: Option<WorkflowBoardPlanDocument> = planning
-        .card_detail
-        .card
-        .plan_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok());
-    let tasks = match stored {
-        Some(doc) if !doc.tasks.is_empty() => doc.tasks,
-        _ => hydrate_plan_document(planning)
-            .ok()
-            .flatten()
-            .map_or_else(Vec::new, |d| d.tasks),
-    };
-    tasks.iter().all(|task| {
-        let expected_md = render_task_contract_markdown(card_id, task);
-        let expected_dg = sha256_prefixed(expected_md.as_bytes());
+    current_task_contracts(planning).iter().all(|task| {
+        let expected_dg = task_contract_digest(card_id, task);
         let task_path = card_dir.join("tasks").join(format!("{}.md", task.task_id));
         read_confined_digest_if_file(card_dir, &task_path)
             .ok()
@@ -455,6 +456,26 @@ pub(crate) fn verify_disk_task_contracts(
             .as_deref()
             == Some(expected_dg.as_str())
     })
+}
+
+fn task_contract_digest(card_id: &str, task: &WorkflowBoardTaskContract) -> String {
+    sha256_prefixed(render_task_contract_markdown(card_id, task).as_bytes())
+}
+
+fn current_task_contracts(planning: &CardPlanningDetail) -> Vec<WorkflowBoardTaskContract> {
+    let stored: Option<WorkflowBoardPlanDocument> = planning
+        .card_detail
+        .card
+        .plan_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok());
+    match stored {
+        Some(doc) if !doc.tasks.is_empty() => doc.tasks,
+        _ => hydrate_plan_document(planning)
+            .ok()
+            .flatten()
+            .map_or_else(Vec::new, |d| d.tasks),
+    }
 }
 
 /// Verifies `spec.md` on disk matches `expected_digest` before `approveSpec` proceeds.

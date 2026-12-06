@@ -623,7 +623,7 @@ export default function FileBrowserPanel({
       ) : null}
       {query.trim() && pathSearch.truncated && !pathSearch.isPending ? (
         <div className="px-3 py-1 text-xs text-muted-foreground">
-          <T>More matches available. Refine your search.</T>
+          <T>Search incomplete. Refine your search or try again.</T>
         </div>
       ) : null}
       {(!ready || pathSearch.isPending) && (
@@ -641,7 +641,11 @@ export default function FileBrowserPanel({
       {hasNoSearchMatches ? (
         ready && !isPending && !pathSearch.isPending && !error && !pathSearch.error ? (
           <div role="status" className="px-3 py-4 text-xs text-muted-foreground">
-            <T>No matching files.</T>
+            {pathSearch.truncated ? (
+              <T>No matches in searched paths.</T>
+            ) : (
+              <T>No matching files.</T>
+            )}
           </div>
         ) : null
       ) : (

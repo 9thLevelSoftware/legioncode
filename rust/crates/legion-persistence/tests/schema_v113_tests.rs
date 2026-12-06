@@ -39,7 +39,6 @@ const EXPECTED_M3_CARD_COLUMNS: &[&str] = &[
 
 #[test]
 fn fresh_bootstrap_creates_v113_tables_indexes_columns_and_migration_record() -> TestResult {
-    assert_eq!(BUILD_MIGRATION_HEAD, 115);
     let dir = tempfile::tempdir()?;
     let db_path = dir.path().join("fresh_v113.sqlite");
     let store = SqliteStore::open(&db_path)?;

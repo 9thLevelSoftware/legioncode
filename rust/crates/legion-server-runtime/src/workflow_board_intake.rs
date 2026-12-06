@@ -1,12 +1,12 @@
 #![forbid(unsafe_code)]
 //! Spec intake (`briefPath`, `inputPaths`), deterministic brownfield workspace scan, and initial exploration seeds.
 
-use std::fs;
 use std::path::Path;
 
 use legion_contracts::workflow_board::{
-    WorkflowBoardAssistanceMode, WorkflowBoardIntakeGoal, WorkflowBoardRequestError,
-    WorkflowBoardSourceInputDigest, WorkflowBoardSpecIntakeAnalysis, WorkflowBoardSpecSourceType,
+    WorkflowBoardAssistanceMode, WorkflowBoardIntakeGoal, WorkflowBoardObservedSource,
+    WorkflowBoardRequestError, WorkflowBoardRequestErrorCode, WorkflowBoardSourceInputDigest,
+    WorkflowBoardSpecIntakeAnalysis, WorkflowBoardSpecSourceType,
 };
 use legion_workflows::sha256_prefixed;
 
@@ -29,7 +29,7 @@ pub(crate) struct PreparedIntake {
     pub source_refs: Vec<String>,
 }
 
-const BROWNFIELD_PROBES: &[&str] = &[
+pub(crate) const BROWNFIELD_PROBES: &[&str] = &[
     "Cargo.toml",
     "package.json",
     "pyproject.toml",
@@ -64,7 +64,6 @@ pub(crate) fn prepare_intake(
     let mut source_input_digests = Vec::new();
     let mut source_refs = Vec::new();
     let mut supplied_decisions = Vec::new();
-    let mut inferred_decisions = Vec::new();
 
     let (brief_from_file, brief_digest) = match brief_path {
         Some(path) => {
@@ -109,32 +108,36 @@ pub(crate) fn prepare_intake(
     }
 
     let scan_brownfield = source_type == WorkflowBoardSpecSourceType::Codebase
-        || intake_goal == Some(WorkflowBoardIntakeGoal::Change)
-        || intake_goal == Some(WorkflowBoardIntakeGoal::Audit)
+        || matches!(
+            intake_goal,
+            Some(
+                WorkflowBoardIntakeGoal::Change
+                    | WorkflowBoardIntakeGoal::Maintenance
+                    | WorkflowBoardIntakeGoal::Audit
+            )
+        )
         || !source_input_digests.is_empty();
-    if scan_brownfield {
-        scan_workspace_manifest(workspace_root, &mut inferred_decisions, &mut source_refs);
-    }
+    let (observed_sources, unexamined_scope) = if scan_brownfield {
+        scan_workspace_manifest(workspace_root, &mut source_refs)
+    } else {
+        (Vec::new(), Vec::new())
+    };
 
     let missing_decisions =
         compute_missing_decisions(&brief, intake_goal, assistance_mode, &supplied_decisions);
-    let source_digest = if source_input_digests.is_empty() {
-        None
-    } else {
-        let joined = source_input_digests
-            .iter()
-            .map(|d| format!("{}:{}", d.path, d.digest))
-            .collect::<Vec<_>>()
-            .join("\n");
-        Some(sha256_prefixed(joined.as_bytes()))
-    };
+    let source_digest = digest_source_inputs(&source_input_digests);
 
-    let intake_analysis = if scan_brownfield || brief_digest.is_some() {
+    let intake_analysis = if scan_brownfield
+        || brief_digest.is_some()
+        || intake_goal == Some(WorkflowBoardIntakeGoal::Greenfield)
+    {
         Some(WorkflowBoardSpecIntakeAnalysis {
             supplied_decisions,
-            inferred_decisions,
+            inferred_decisions: Vec::new(),
             missing_decisions,
             source_digest: source_digest.clone(),
+            observed_sources,
+            unexamined_scope,
         })
     } else {
         None
@@ -147,6 +150,17 @@ pub(crate) fn prepare_intake(
         source_input_digests,
         intake_analysis,
         source_refs,
+    })
+}
+
+fn digest_source_inputs(inputs: &[WorkflowBoardSourceInputDigest]) -> Option<String> {
+    (!inputs.is_empty()).then(|| {
+        let joined = inputs
+            .iter()
+            .map(|input| format!("{}:{}", input.path, input.digest))
+            .collect::<Vec<_>>()
+            .join("\n");
+        sha256_prefixed(joined.as_bytes())
     })
 }
 
@@ -164,33 +178,47 @@ fn extract_headings_as_supplied(content: &str, out: &mut Vec<String>) {
 
 fn scan_workspace_manifest(
     workspace_root: &Path,
-    inferred: &mut Vec<String>,
     source_refs: &mut Vec<String>,
-) {
+) -> (Vec<WorkflowBoardObservedSource>, Vec<String>) {
+    let mut observed = Vec::new();
+    let mut unexamined = vec!["Runtime behavior and files outside the root inventory".to_owned()];
     for rel in BROWNFIELD_PROBES {
-        let full = workspace_root.join(rel);
-        if full.is_file()
-            && let Ok(text) = fs::read_to_string(&full)
-        {
-            if !source_refs.iter().any(|r| r == rel) {
-                source_refs.push((*rel).to_owned());
+        let (content, digest) = match read_confined_input_file(workspace_root, rel) {
+            Ok(input) => input,
+            Err(error) if error.code == WorkflowBoardRequestErrorCode::ArtifactNotFound => continue,
+            Err(error) => {
+                unexamined.push(error.message);
+                continue;
             }
-            let summary = match *rel {
-                "Cargo.toml" => format!(
-                    "Detected Rust workspace manifest (`Cargo.toml`, {} lines)",
-                    text.lines().count()
-                ),
-                "package.json" => format!(
-                    "Detected Node/TypeScript manifest (`package.json`, {} lines)",
-                    text.lines().count()
-                ),
-                other => format!("Detected workspace reference `{other}`"),
-            };
-            if !inferred.iter().any(|x| x == &summary) {
-                inferred.push(summary);
-            }
+        };
+        if !source_refs.iter().any(|path| path == rel) {
+            source_refs.push((*rel).to_owned());
         }
+        let entry_points = if *rel == "package.json" {
+            if let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&content) {
+                ["build", "check", "dev", "lint", "test", "typecheck"]
+                    .into_iter()
+                    .filter(|key| {
+                        manifest["scripts"][key]
+                            .as_str()
+                            .is_some_and(|value| !value.trim().is_empty())
+                    })
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                unexamined.push("Entry points in package.json could not be parsed".to_owned());
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        observed.push(WorkflowBoardObservedSource {
+            path: (*rel).to_owned(),
+            digest,
+            entry_points,
+        });
     }
+    (observed, unexamined)
 }
 
 fn compute_missing_decisions(
@@ -199,6 +227,15 @@ fn compute_missing_decisions(
     mode: WorkflowBoardAssistanceMode,
     supplied: &[String],
 ) -> Vec<String> {
+    let focused_profile = match goal {
+        Some(WorkflowBoardIntakeGoal::Greenfield) => Some("greenfield"),
+        Some(WorkflowBoardIntakeGoal::Maintenance) => Some("maintenance"),
+        Some(WorkflowBoardIntakeGoal::Audit) => Some("audit"),
+        _ => None,
+    };
+    if let Some(profile) = focused_profile {
+        return focused_intake_questions(brief, profile, false);
+    }
     let mut missing = Vec::new();
     let lower = brief.to_ascii_lowercase();
     if !lower.contains("acceptance") && !lower.contains("ac-") {
@@ -216,12 +253,81 @@ fn compute_missing_decisions(
     missing
 }
 
-/// Builds deterministic dependency-linked exploration seeds when starting `exploreStep` on a fresh card.
+fn focused_intake_questions(brief: &str, profile: &str, has_criteria: bool) -> Vec<String> {
+    let normalized = brief.to_ascii_lowercase();
+    let has_criteria =
+        has_criteria || normalized.contains("acceptance") || normalized.contains("ac-");
+    let mut questions = Vec::new();
+    if profile == "audit" {
+        if !has_named_context(&normalized, &["scope", "audit scope"]) {
+            questions.push("Define the audit scope, including what is excluded".to_owned());
+        }
+        if !has_criteria && !has_named_context(&normalized, &["evidence", "finding criteria"]) {
+            questions.push("Define what evidence supports an audit finding".to_owned());
+        }
+        return questions;
+    }
+    if profile == "greenfield" {
+        if !has_named_context(&normalized, &["audience", "users", "intended users"])
+            || !has_named_context(&normalized, &["outcome", "purpose", "success"])
+        {
+            questions.push("Identify the intended users and the outcome they need".to_owned());
+        }
+        if !has_named_context(&normalized, &["journey", "primary journey", "workflow"])
+            || !has_named_context(
+                &normalized,
+                &["recovery", "failure handling", "failure paths"],
+            )
+        {
+            questions.push(
+                "Describe the primary user journey and how users recover from failure".to_owned(),
+            );
+        }
+        if !has_named_context(&normalized, &["exclusions", "non-goals", "out of scope"]) {
+            questions.push("Name the behaviors that are outside this target".to_owned());
+        }
+        if !has_named_context(
+            &normalized,
+            &["constraints", "delivery constraints", "boundaries"],
+        ) {
+            questions.push("Identify constraints that govern the design and delivery".to_owned());
+        }
+    }
+    if !has_criteria {
+        questions.push("Define measurable acceptance criteria (`AC-*`)".to_owned());
+    }
+    questions
+}
+
+fn has_named_context(brief: &str, names: &[&str]) -> bool {
+    brief.lines().any(|line| {
+        line.trim_start_matches([' ', '\t', '#', '-', '*'])
+            .split_once(':')
+            .is_some_and(|(label, value)| names.contains(&label.trim()) && !value.trim().is_empty())
+    })
+}
+
+/// Builds initial exploration seeds from the current draft and its intake profile.
 pub(crate) fn build_exploration_seeds(
     title: &str,
     intake_goal: Option<&str>,
+    brief: &str,
+    has_criteria: bool,
     missing_decisions: &[String],
 ) -> Vec<SeedDecisionData> {
+    if let Some(profile @ ("greenfield" | "maintenance" | "audit")) = intake_goal {
+        return focused_intake_questions(brief, profile, has_criteria)
+            .into_iter()
+            .enumerate()
+            .map(|(index, prompt)| SeedDecisionData {
+                decision_id: format!("DEC-{}", index + 1),
+                prompt,
+                recommendation: None,
+                rationale: None,
+                depends_on: Vec::new(),
+            })
+            .collect();
+    }
     let goal_label = intake_goal.unwrap_or("feature");
     let first_prompt = missing_decisions
         .first()

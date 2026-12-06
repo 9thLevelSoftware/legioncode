@@ -223,7 +223,7 @@ fn find_matching_delimiter(text: &str, open: u8, close: u8) -> Option<usize> {
     None
 }
 
-fn split_flow_items<'a>(
+pub(super) fn split_flow_items<'a>(
     inner: &'a str,
     line_no: usize,
     path_label: &str,

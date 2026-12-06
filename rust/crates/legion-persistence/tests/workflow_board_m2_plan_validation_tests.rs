@@ -26,6 +26,7 @@ fn update_plan_rejects_cyclic_blocks_dup_checks_unknown_check_ref_and_invalid_st
             &UpdatePlanInput {
                 tasks: Some(&[
                     TaskContractInput {
+                        parent_id: None,
                         task_id: "T1",
                         title: "A",
                         depends_on: &[],
@@ -39,6 +40,7 @@ fn update_plan_rejects_cyclic_blocks_dup_checks_unknown_check_ref_and_invalid_st
                         status: None,
                     },
                     TaskContractInput {
+                        parent_id: None,
                         task_id: "T2",
                         title: "B",
                         depends_on: &[],
@@ -89,6 +91,7 @@ fn update_plan_rejects_cyclic_blocks_dup_checks_unknown_check_ref_and_invalid_st
             conn,
             &UpdatePlanInput {
                 ac_mappings: Some(&[AcMappingInput {
+                    acceptance_procedure: None,
                     criterion_id: "AC-01",
                     method: "automated",
                     check_ids: &["CHK-NOPE"],
@@ -115,6 +118,62 @@ fn update_plan_rejects_cyclic_blocks_dup_checks_unknown_check_ref_and_invalid_st
         ),
         Err(WorkflowBoardRepoError::InvalidInput(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn update_plan_requires_dependency_order_for_exact_file_overlap() -> TestResult {
+    let store = SqliteStore::open_in_memory()?;
+    let conn = store.connection();
+    seed_ready_plan(conn, "card-handoff")?;
+    let first = TaskContractInput {
+        parent_id: None,
+        task_id: "T1",
+        title: "First change",
+        depends_on: &[],
+        blocks: &["T2"],
+        files_allowed: &["shared.rs"],
+        files_forbidden: &[],
+        expected_artifacts: &[],
+        verification_commands: &[],
+        testing_method: "test-first",
+        testing_limitations: None,
+        status: None,
+    };
+    let tasks = [
+        first.clone(),
+        TaskContractInput {
+            parent_id: None,
+            task_id: "T2",
+            title: "Intermediate",
+            blocks: &[],
+            files_allowed: &["other.rs"],
+            ..first.clone()
+        },
+        TaskContractInput {
+            parent_id: None,
+            task_id: "T3",
+            title: "Final change",
+            blocks: &[],
+            ..first
+        },
+    ];
+    let update = |tasks| {
+        update_plan(
+            conn,
+            &UpdatePlanInput {
+                tasks: Some(tasks),
+                ..empty_plan_update("card-handoff", "rev-handoff", 3)
+            },
+            "2026-11-24T00:04:00Z",
+        )
+    };
+    assert!(
+        matches!(update(&tasks), Err(WorkflowBoardRepoError::InvalidInput(message)) if message.contains("unordered tasks"))
+    );
+    let mut ordered = tasks.clone();
+    ordered[2].depends_on = &["T2"];
+    update(&ordered)?;
     Ok(())
 }
 
@@ -278,6 +337,7 @@ fn approve_plan_rejects_empty_spec_ac_ids_and_invalid_persisted_strategy() -> Te
             selected_alternative_id: AlternativeSelectionUpdate::Set("alt-a"),
             selection_rationale: Some("Pick A"),
             tasks: Some(&[TaskContractInput {
+                parent_id: None,
                 task_id: "TSK-1",
                 title: "T",
                 depends_on: &[],

@@ -41,3 +41,22 @@ fn m4_cli_import_rpcs_have_rust_scope_parity_and_human_only_guard() {
         assert_eq!(requires_human_client_caller(&parsed), human_only);
     }
 }
+
+#[test]
+fn decision_probe_requires_human_operate_and_read_while_state_is_metadata_only() {
+    let run = WsMethod::parse("workflowBoard.runDecisionInvestigationProbe").expect("method");
+    assert!(requires_human_client_caller(&run));
+    assert_eq!(
+        server_required_scopes_for_rpc(&run, None).expect("scopes"),
+        vec![
+            EnvironmentScope::OrchestrationOperate,
+            EnvironmentScope::FilesystemRead
+        ]
+    );
+    let read = WsMethod::parse("workflowBoard.getDecisionInvestigationProbeState").expect("method");
+    assert!(!requires_human_client_caller(&read));
+    assert_eq!(
+        server_required_scopes_for_rpc(&read, None).expect("scopes"),
+        vec![EnvironmentScope::OrchestrationRead]
+    );
+}

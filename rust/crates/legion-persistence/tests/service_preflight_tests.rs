@@ -38,7 +38,10 @@ fn missing_db_and_supported_protocols_are_ready_with_exact_wire_json() -> Result
     assert!(is_supported_launcher_protocol(4));
     assert!(!is_supported_launcher_protocol(2));
     assert!(!is_supported_launcher_protocol(5));
-    assert_eq!(V2_MIGRATION_MANIFEST.len(), 61);
+    assert_eq!(
+        V2_MIGRATION_MANIFEST.last().map(|entry| entry.0),
+        Some(BUILD_MIGRATION_HEAD)
+    );
 
     let dir = tempfile::tempdir()?;
     let db_path = dir.path().join("missing.sqlite");
@@ -184,6 +187,18 @@ fn full_v2_manifest_is_ready_while_skipped_or_renamed_v2_migrations_block()
     let full_db = dir.path().join("full.sqlite");
     create_migrations_db(&full_db, V2_MIGRATION_MANIFEST)?;
     assert!(run_service_preflight(&full_db, 4, "0.9.0").is_ready());
+
+    let renamed_product_db = dir.path().join("renamed-product.sqlite");
+    let mut renamed = V2_MIGRATION_MANIFEST.to_vec();
+    *renamed
+        .iter_mut()
+        .find(|entry| entry.0 == 115)
+        .expect("product migration") = (115, "WrongProductName");
+    create_migrations_db(&renamed_product_db, &renamed)?;
+    let blocked = run_service_preflight(&renamed_product_db, 4, "0.9.0");
+    assert!(blocked.reason().is_some_and(|reason| {
+        reason.contains("115_ProductTarget (recorded: WrongProductName)")
+    }));
 
     let gapped_rows = vec![
         RecordedMigration {

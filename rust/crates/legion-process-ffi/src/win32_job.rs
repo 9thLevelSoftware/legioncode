@@ -29,6 +29,9 @@ pub enum Win32JobError {
     /// `TerminateJobObject` failed to terminate the job's process tree.
     #[error("TerminateJobObject failed: {0}")]
     TerminateJobFailed(#[source] io::Error),
+    /// `QueryInformationJobObject` failed to observe the owned job's process accounting.
+    #[error("QueryInformationJobObject failed: {0}")]
+    QueryJobFailed(#[source] io::Error),
 }
 
 #[cfg(windows)]
@@ -48,10 +51,21 @@ mod imp {
 
     const JOB_KILL_ON_CLOSE: u32 = 0x0000_2000;
     const JOB_EXT_CLASS: i32 = 9;
+    const JOB_ACCOUNTING_CLASS: i32 = 1;
     const PROCESS_ASSIGN_RIGHTS: u32 = 0x0100 | 0x0001;
     const PROCESS_QUERY_LIMITED_INFO: u32 = 0x1000;
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
     const WIN32_UNIX_EPOCH_100NS: u64 = 116_444_736_000_000_000;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobBasicAccountingInfo {
+        time_counts: [i64; 4],
+        total_page_faults: u32,
+        total_processes: u32,
+        active_processes: u32,
+        total_terminated_processes: u32,
+    }
 
     #[repr(C)]
     #[derive(Default, Clone, Copy)]
@@ -117,6 +131,13 @@ mod imp {
         fn SetInformationJobObject(h: Handle, cls: i32, info: *const c_void, len: u32) -> Bool;
         fn AssignProcessToJobObject(h_job: Handle, h_proc: Handle) -> Bool;
         fn TerminateJobObject(h_job: Handle, code: u32) -> Bool;
+        fn QueryInformationJobObject(
+            h_job: Handle,
+            class: i32,
+            info: *mut c_void,
+            len: u32,
+            returned: *mut u32,
+        ) -> Bool;
         fn CloseHandle(h: Handle) -> Bool;
         fn OpenProcess(access: u32, inherit: Bool, pid: u32) -> Handle;
         fn GetCurrentProcess() -> Handle;
@@ -229,6 +250,27 @@ mod imp {
                 return last_err(Win32JobError::TerminateJobFailed);
             }
             Ok(())
+        }
+
+        /// Reads current active membership of this exact kernel job, independent of signal success.
+        pub fn active_processes(&self) -> Result<u32, Win32JobError> {
+            let mut info = JobBasicAccountingInfo::default();
+            let len = u32::try_from(size_of::<JobBasicAccountingInfo>()).unwrap_or(0);
+            // SAFETY: the live owned handle and correctly sized writable accounting buffer
+            // are passed to the corresponding Win32 information class; return length is optional.
+            if unsafe {
+                QueryInformationJobObject(
+                    self.raw.as_ptr(),
+                    JOB_ACCOUNTING_CLASS,
+                    (&raw mut info).cast(),
+                    len,
+                    null_mut(),
+                )
+            } == 0
+            {
+                return last_err(Win32JobError::QueryJobFailed);
+            }
+            Ok(info.active_processes)
         }
 
         /// Returns the exact ABI struct size of `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`.
@@ -368,6 +410,9 @@ mod imp {
             err()
         }
         pub fn terminate(&self, _: u32) -> Result<(), Win32JobError> {
+            err()
+        }
+        pub fn active_processes(&self) -> Result<u32, Win32JobError> {
             err()
         }
         pub const fn extended_limit_info_size() -> usize {

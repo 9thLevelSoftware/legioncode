@@ -116,6 +116,9 @@ fn caps_noisy_sensor_walls_and_embeds_actionable_prompts_in_execute_and_review_b
             plan_digest: "sha256:p".to_owned(),
             product_snapshot_digest: Some("sha256:snap".to_owned()),
             task: WorkflowBoardTaskContract {
+                parent_id: None,
+                required_outputs: None,
+                testing_intent: None,
                 id: None,
                 task_id: "TSK-1".to_owned(),
                 title: "Repair lint".to_owned(),
@@ -132,12 +135,16 @@ fn caps_noisy_sensor_walls_and_embeds_actionable_prompts_in_execute_and_review_b
             },
             completed_task_ids: Vec::new(),
             planned_checks: vec![WorkflowBoardPlannedCheck {
+                owner_task_id: None,
                 id: "chk-ts".to_owned(),
                 argv: vec!["vp".to_owned(), "run".to_owned(), "typecheck".to_owned()],
                 criterion_id: Some("AC-1".to_owned()),
                 description: Some("Typecheck".to_owned()),
             }],
             acceptance_criteria: vec![WorkflowBoardAcceptanceCriterion {
+                kind: None,
+                not_applicable_when: None,
+                priority: None,
                 id: "AC-1".to_owned(),
                 text: "Zero type errors".to_owned(),
             }],
@@ -172,10 +179,14 @@ fn caps_noisy_sensor_walls_and_embeds_actionable_prompts_in_execute_and_review_b
         product_snapshot_digest: "sha256:snap".to_owned(),
         spec_summary: "Summary".to_owned(),
         acceptance_criteria: vec![WorkflowBoardAcceptanceCriterion {
+            kind: None,
+            not_applicable_when: None,
+            priority: None,
             id: "AC-1".to_owned(),
             text: "Zero type errors".to_owned(),
         }],
         ac_mappings: vec![WorkflowBoardAcEvidenceMapping {
+            acceptance_procedure: None,
             criterion_id: "AC-1".to_owned(),
             method: WorkflowBoardEvidenceMethod::Automated,
             check_ids: Some(vec!["chk-ts".to_owned()]),

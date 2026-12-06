@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ProjectId, RunId, ThreadId, WorkflowBoardStageRunId, WorkflowCardId};
+use crate::ids::{
+    ProjectId, ProviderTurnId, RunAttemptId, RunId, ThreadId, WorkflowBoardStageRunId,
+    WorkflowCardId,
+};
 use crate::orchestration::{ModelSelection, ProviderInteractionMode, WorkspaceStrategy};
 use crate::policy::RuntimeMode;
 
@@ -151,6 +154,33 @@ pub struct WorkflowBoardAcceptanceCriterion {
     /// Acceptance condition description.
     #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
     pub text: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::acceptance::deserialize_applicability_observation"
+    )]
+    pub not_applicable_when: Option<String>,
+    /// Source criterion kind, kept exactly as declared (absent stays absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<WorkflowBoardAcceptanceCriterionKind>,
+    /// Source criterion priority; it orders criteria and never changes release scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<WorkflowBoardAcceptancePriority>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkflowBoardAcceptanceCriterionKind {
+    Behavior,
+    Test,
+    Rubric,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WorkflowBoardAcceptancePriority {
+    P0,
+    P1,
+    P2,
 }
 
 /// Stage run and thread launch link with distinct card vs run lifetime.
@@ -213,10 +243,82 @@ pub struct WorkflowBoardStageRunLink {
     pub ended_at: Option<String>,
 }
 
+/// Direct provider counts for the bound initial main-agent attempt. Supplemental cache,
+/// subagent ledger and later attempts or turns do not contribute to these counts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardStageUsageRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later_attempts: Option<WorkflowBoardLaterAttemptUsage>,
+    pub stage_run_id: WorkflowBoardStageRunId,
+    pub scope: WorkflowBoardStageUsageScope,
+    pub status: WorkflowBoardStageUsageStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orchestration_run_id: Option<RunId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_attempt_id: Option<RunAttemptId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_turn_id: Option<ProviderTurnId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_subagents: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardLaterAttemptUsage {
+    pub rows: Vec<WorkflowBoardAttemptUsageRow>,
+    pub truncated: bool,
+}
+
+/// Main-agent usage for one exactly attributed native attempt, without descendant or cost totals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardAttemptUsageRow {
+    pub attempt_ordinal: u64,
+    pub run_attempt_id: RunAttemptId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_turn_id: Option<ProviderTurnId>,
+    pub status: WorkflowBoardStageUsageStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_subagents: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkflowBoardStageUsageScope {
+    InitialProviderAttemptMainAgent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkflowBoardStageUsageStatus {
+    Complete,
+    Partial,
+    Unknown,
+}
+
+/// Bounded recent stage-attempt evidence for this card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardStageUsage {
+    pub rows: Vec<WorkflowBoardStageUsageRow>,
+    pub truncated: bool,
+}
+
 /// Entry in a card's immutable revision history ledger.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardRevisionEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_disposition: Option<super::WorkflowBoardChangeDisposition>,
     /// Monotonic card revision (`>= 1`).
     #[serde(deserialize_with = "deserialize_positive_revision")]
     pub revision: u64,

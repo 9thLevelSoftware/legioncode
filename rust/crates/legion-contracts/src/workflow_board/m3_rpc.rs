@@ -150,10 +150,20 @@ pub struct WorkflowBoardResumeCardResult {
     pub card: WorkflowCardDetail,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkflowBoardChangeDisposition {
+    Defect,
+    ImplementationRefinement,
+    IntentChange,
+}
+
 /// Input for `workflowBoard.retryStep`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardRetryStepInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_disposition: Option<WorkflowBoardChangeDisposition>,
     /// Target workflow card identifier.
     pub card_id: WorkflowCardId,
     /// Expected current card revision (`>= 1`).
@@ -177,6 +187,8 @@ impl<'de> Deserialize<'de> for WorkflowBoardRetryStepInput {
             #[serde(deserialize_with = "deserialize_positive_revision")]
             expected_revision: u64,
             step_kind: WorkflowBoardRetryStepKind,
+            #[serde(default, deserialize_with = "deserialize_present_some")]
+            change_disposition: Option<WorkflowBoardChangeDisposition>,
             #[serde(default, deserialize_with = "deserialize_present_trimmed_non_empty")]
             target_id: Option<String>,
             #[serde(default, deserialize_with = "deserialize_present_trimmed_non_empty")]
@@ -188,6 +200,7 @@ impl<'de> Deserialize<'de> for WorkflowBoardRetryStepInput {
             card_id: raw.card_id,
             expected_revision: raw.expected_revision,
             step_kind: raw.step_kind,
+            change_disposition: raw.change_disposition,
             target_id: raw.target_id,
             reason: raw.reason,
         })
@@ -216,6 +229,8 @@ pub struct WorkflowBoardRetryStepResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardProposeAmendmentInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_disposition: Option<WorkflowBoardChangeDisposition>,
     /// Target workflow card identifier.
     pub card_id: WorkflowCardId,
     /// Expected current card revision (`>= 1`).
@@ -258,6 +273,8 @@ impl<'de> Deserialize<'de> for WorkflowBoardProposeAmendmentInput {
             expected_revision: u64,
             #[serde(default, deserialize_with = "deserialize_present_some")]
             target_stage: Option<WorkflowBoardAmendmentTargetStage>,
+            #[serde(default, deserialize_with = "deserialize_present_some")]
+            change_disposition: Option<WorkflowBoardChangeDisposition>,
             #[serde(deserialize_with = "deserialize_trimmed_non_empty")]
             reason: String,
             #[serde(default, deserialize_with = "deserialize_present_trimmed_non_empty")]
@@ -287,6 +304,7 @@ impl<'de> Deserialize<'de> for WorkflowBoardProposeAmendmentInput {
             card_id: raw.card_id,
             expected_revision: raw.expected_revision,
             target_stage: raw.target_stage,
+            change_disposition: raw.change_disposition,
             reason: raw.reason,
             summary: raw.summary,
             source_task_id: raw.source_task_id,

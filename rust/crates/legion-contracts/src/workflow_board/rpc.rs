@@ -258,6 +258,8 @@ pub struct WorkflowBoardStartStageInput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardStartStageResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_assurance: Option<super::WorkflowBoardEffectiveAssurance>,
     /// Card identifier.
     pub card_id: WorkflowCardId,
     /// Resulting card revision (`>= 1`).

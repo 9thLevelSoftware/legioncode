@@ -33,7 +33,6 @@ const EXPECTED_INDEXES: &[&str] = &[
 
 #[test]
 fn fresh_bootstrap_creates_v111_tables_indexes_and_migration_record() -> TestResult {
-    assert_eq!(BUILD_MIGRATION_HEAD, 115);
     let dir = tempfile::tempdir()?;
     let db_path = dir.path().join("fresh.sqlite");
     let store = SqliteStore::open(&db_path)?;

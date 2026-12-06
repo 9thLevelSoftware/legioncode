@@ -9,7 +9,7 @@ use legion_orchestrator::Orchestrator;
 use legion_providers::drivers::ProviderLaunchSpec;
 
 use crate::acp_registry::{AcpDriverSpec, AcpProcessRegistry};
-use crate::acp_subprocess::{AcpTurnInput, execute_acp_turn};
+use crate::acp_subprocess::{AcpTurnInput, execute_acp_turn_with_mcp};
 use crate::error::ServerRuntimeError;
 use crate::non_acp_http::{NonAcpHttpDriver, NonAcpHttpTurnInput, execute_non_acp_http_turn};
 use crate::non_acp_subprocess::{
@@ -79,9 +79,11 @@ pub(crate) async fn dispatch_turn_start(
     orchestrator: &Orchestrator,
     acp_registry: &AcpProcessRegistry,
     non_acp_registry: &NonAcpProcessRegistry,
+    managed_spec_mcp: Option<&crate::ManagedSpecMcp>,
     req: TurnDispatchRequest<'_>,
 ) -> Result<(), ServerRuntimeError> {
     let run = req.ctx.find_run(req.run_id)?.clone();
+    crate::workflow_board::record_objective_process_owner(orchestrator, &req.driver_mode, &run)?;
     let attempt = req.ctx.find_attempt(&run);
     let prompt = req.ctx.message_text(&run.user_message_id);
     let scope_id = match req.ctx.scope_ids.first().cloned() {
@@ -133,7 +135,14 @@ pub(crate) async fn dispatch_turn_start(
                 next_item_ordinal: meta.next_item_ordinal,
                 queue_title_generate: meta.queue_title_generate,
             };
-            execute_acp_turn(orchestrator.sink(), acp_registry, &spec, &input).await
+            execute_acp_turn_with_mcp(
+                orchestrator.sink(),
+                acp_registry,
+                &spec,
+                &input,
+                managed_spec_mcp,
+            )
+            .await
         }
         ProviderDriverMode::OpenCodeHttp {
             base_url,
@@ -159,7 +168,16 @@ pub(crate) async fn dispatch_turn_start(
             };
             execute_http_mode(orchestrator, &drv, meta).await
         }
-        other => execute_subprocess_mode(orchestrator, non_acp_registry, other, meta).await,
+        other => {
+            execute_subprocess_mode(
+                orchestrator,
+                non_acp_registry,
+                other,
+                meta,
+                managed_spec_mcp,
+            )
+            .await
+        }
     }
 }
 
@@ -186,6 +204,7 @@ async fn execute_subprocess_mode(
     non_acp_registry: &NonAcpProcessRegistry,
     mode: ProviderDriverMode,
     meta: TurnSharedMeta,
+    managed_spec_mcp: Option<&crate::ManagedSpecMcp>,
 ) -> Result<(), ServerRuntimeError> {
     let (kind, launch) = match mode {
         ProviderDriverMode::CodexAppServer(launch) => {
@@ -215,5 +234,17 @@ async fn execute_subprocess_mode(
         next_item_ordinal: meta.next_item_ordinal,
         queue_title_generate: meta.queue_title_generate,
     };
-    execute_non_acp_subprocess_turn(orchestrator.sink(), non_acp_registry, &launch, &input).await
+    if kind == NonAcpSubprocessKind::CodexAppServer {
+        crate::non_acp_managed_spec::execute(
+            orchestrator,
+            non_acp_registry,
+            &launch,
+            &input,
+            managed_spec_mcp,
+        )
+        .await
+    } else {
+        execute_non_acp_subprocess_turn(orchestrator.sink(), non_acp_registry, &launch, &input)
+            .await
+    }
 }

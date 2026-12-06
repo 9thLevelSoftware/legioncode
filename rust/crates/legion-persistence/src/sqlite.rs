@@ -12,6 +12,53 @@ mod migrations_v112;
 mod migrations_v113;
 mod migrations_v114;
 mod migrations_v115;
+mod migrations_v116;
+mod migrations_v117;
+mod migrations_v118;
+mod migrations_v119;
+mod migrations_v120;
+mod migrations_v121;
+mod migrations_v122;
+mod migrations_v123;
+mod migrations_v124;
+mod migrations_v125;
+mod migrations_v126;
+mod migrations_v127;
+mod migrations_v128;
+mod migrations_v129;
+mod migrations_v130;
+mod migrations_v131;
+mod migrations_v132;
+mod migrations_v133;
+mod migrations_v134;
+mod migrations_v135;
+mod migrations_v136;
+mod migrations_v137;
+mod migrations_v138;
+mod migrations_v139;
+mod migrations_v140;
+mod migrations_v141;
+mod migrations_v142;
+mod migrations_v143;
+mod migrations_v144;
+mod migrations_v145;
+mod migrations_v146;
+mod migrations_v147;
+mod migrations_v148;
+mod migrations_v149;
+mod migrations_v150;
+mod migrations_v151;
+mod migrations_v152;
+mod migrations_v153;
+mod migrations_v154;
+mod migrations_v155;
+mod migrations_v156;
+mod migrations_v157;
+mod migrations_v158;
+mod migrations_v159;
+mod migrations_v160;
+mod migrations_v161;
+mod migrations_v162;
 pub(crate) mod schema;
 mod schema_feature_tables;
 mod schema_migrations;
@@ -38,7 +85,7 @@ pub use schema_v2_triggers::{JAVASCRIPT_TRIM_WHITESPACE, deferred_command_messag
 pub const WAL_SIZE_LIMIT_BYTES: i64 = 128 * 1024 * 1024;
 
 /// Latest migration ID known to this build (`Migrations.ts:233`).
-pub const BUILD_MIGRATION_HEAD: i64 = 115;
+pub const BUILD_MIGRATION_HEAD: i64 = 162;
 
 /// Primary SQLite error codes indicating database file corruption or a non-SQLite file.
 ///
@@ -277,9 +324,86 @@ impl SqliteStore {
                 .map_err(|err| map_sqlite_error(display_path, err))?;
             migrations_v115::apply(&self.conn)
                 .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v116::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v117::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v118::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v119::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v120::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v121::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v122::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v123::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v124::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v125::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v126::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v127::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v128::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v129::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v130::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v131::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v132::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v133::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v134::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v135::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v136::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v137::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v138::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v139::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            apply_workflow_migration_tail(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
         }
         self.drop_planner_statistics()
     }
+}
+
+fn apply_workflow_migration_tail(conn: &Connection) -> rusqlite::Result<()> {
+    migrations_v140::apply(conn)?;
+    migrations_v141::apply(conn)?;
+    migrations_v142::apply(conn)?;
+    migrations_v143::apply(conn)?;
+    migrations_v144::apply(conn)?;
+    migrations_v145::apply(conn)?;
+    migrations_v146::apply(conn)?;
+    migrations_v147::apply(conn)?;
+    migrations_v148::apply(conn)?;
+    migrations_v149::apply(conn)?;
+    migrations_v150::apply(conn)?;
+    migrations_v151::apply(conn)?;
+    migrations_v152::apply(conn)?;
+    migrations_v153::apply(conn)?;
+    migrations_v154::apply(conn)?;
+    migrations_v155::apply(conn)?;
+    migrations_v156::apply(conn)?;
+    migrations_v157::apply(conn)?;
+    migrations_v158::apply(conn)?;
+    migrations_v159::apply(conn)?;
+    migrations_v160::apply(conn)?;
+    migrations_v161::apply(conn)?;
+    migrations_v162::apply(conn)?;
+    Ok(())
 }
 
 fn apply_startup_pragmas(conn: &Connection) -> rusqlite::Result<()> {

@@ -199,7 +199,6 @@ fn m2_update_plan_approve_plan_and_return_for_revision_validators() {
         ]
     }));
     assert!(valid.is_ok());
-
     // Shell wrapper rejected
     assert!(
         serde_json::from_value::<WorkflowBoardUpdatePlanInput>(json!({
@@ -256,6 +255,25 @@ fn m2_update_plan_approve_plan_and_return_for_revision_validators() {
 }
 
 #[test]
+fn m2_update_plan_allows_transitively_ordered_file_handoff() {
+    let mut ordered_file_handoff = json!({
+        "cardId": "card-1",
+        "expectedRevision": 3,
+        "tasks": [
+            { "taskId": "T1", "title": "A", "blocks": ["T2"], "filesAllowed": ["shared.rs"], "testingMethod": "test-first" },
+            { "taskId": "T2", "title": "B", "filesAllowed": ["other.rs"], "testingMethod": "test-first" },
+            { "taskId": "T3", "title": "C", "dependsOn": ["T2"], "filesAllowed": ["shared.rs"], "testingMethod": "test-first" }
+        ]
+    });
+    assert!(
+        serde_json::from_value::<WorkflowBoardUpdatePlanInput>(ordered_file_handoff.clone())
+            .is_ok()
+    );
+    ordered_file_handoff["tasks"][2]["dependsOn"] = json!([]);
+    assert!(serde_json::from_value::<WorkflowBoardUpdatePlanInput>(ordered_file_handoff).is_err());
+}
+
+#[test]
 fn m2_permissions_and_human_caller_guards_match_ts_and_server() {
     let check = |wire: &str, expected_variant: WsMethod, human_only: bool| {
         let parsed = WsMethod::parse(wire).expect("parse M2 method");
@@ -290,6 +308,11 @@ fn m2_permissions_and_human_caller_guards_match_ts_and_server() {
     check(
         "workflowBoard.approvePlan",
         WsMethod::WorkflowBoardApprovePlan,
+        true,
+    );
+    check(
+        "workflowBoard.selectAcceptanceMethod",
+        WsMethod::WorkflowBoardSelectAcceptanceMethod,
         true,
     );
     check(

@@ -35,7 +35,6 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
 fn migrations_v105_apply_idempotently_and_guard_existing_columns() -> TestResult {
-    assert_eq!(BUILD_MIGRATION_HEAD, 115);
     let temp = tempfile::tempdir()?;
     let db_path = temp.path().join("preexisting.sqlite");
 

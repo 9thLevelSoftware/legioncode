@@ -1,0 +1,111 @@
+//! A managed credential is process-local and retired before another turn can reuse its context.
+use crate::{
+    ManagedSpecMcp,
+    error::ServerRuntimeError,
+    managed_spec_mcp::ManagedSpecMcpLease,
+    non_acp_subprocess::{
+        NonAcpProcessRegistry, NonAcpSubprocessInput, execute_non_acp_subprocess_turn,
+        execute_scoped_non_acp_turn,
+    },
+};
+use legion_orchestrator::sink::EventSink;
+use legion_providers::drivers::{ProviderLaunchSpec, codex_thread_runtime_config_overrides};
+use serde_json::json;
+
+struct Retirement<'a> {
+    sink: &'a EventSink,
+    broker: &'a ManagedSpecMcp,
+    lease: ManagedSpecMcpLease,
+    retired: bool,
+}
+impl Retirement<'_> {
+    fn retire(&mut self) -> Result<(), ServerRuntimeError> {
+        let conn = self.sink.db().lock().map_err(|_| {
+            ServerRuntimeError::Persistence("Managed Codex database lock unavailable".into())
+        })?;
+        self.broker.retire(&conn, &self.lease).map_err(|_| {
+            ServerRuntimeError::Persistence("Managed Codex credential retirement failed".into())
+        })?;
+        self.retired = true;
+        Ok(())
+    }
+}
+impl Drop for Retirement<'_> {
+    fn drop(&mut self) {
+        if !self.retired {
+            let _ = self.retire();
+        }
+    }
+}
+
+pub(crate) async fn execute(
+    orchestrator: &legion_orchestrator::Orchestrator,
+    registry: &NonAcpProcessRegistry,
+    launch: &ProviderLaunchSpec,
+    input: &NonAcpSubprocessInput,
+    broker: Option<&ManagedSpecMcp>,
+) -> Result<(), ServerRuntimeError> {
+    let sink = orchestrator.sink();
+    let Some(broker) = broker else {
+        return execute_non_acp_subprocess_turn(sink, registry, launch, input).await;
+    };
+    let lease = {
+        let _binding = crate::workflow_board_spec_readiness::await_binding(
+            orchestrator,
+            input.run.thread_id.as_str(),
+        )
+        .await?;
+        let conn = sink.db().lock().map_err(|_| {
+            ServerRuntimeError::Persistence("Managed Codex database lock unavailable".into())
+        })?;
+        broker
+            .lease_for_codex_thread(&conn, input.run.thread_id.as_str())
+            .map_err(|_| {
+                ServerRuntimeError::Persistence("Managed Codex authorization unavailable".into())
+            })?
+    };
+    let Some(lease) = lease else {
+        return execute_non_acp_subprocess_turn(sink, registry, launch, input).await;
+    };
+    let mut retirement = Retirement {
+        sink,
+        broker,
+        lease,
+        retired: false,
+    };
+    let scoped = scope_launch(launch, input.run.thread_id.as_str(), &retirement.lease)?;
+    let result =
+        execute_scoped_non_acp_turn(sink, registry, &scoped, input, Some(&retirement.lease)).await;
+    retirement.retire()?;
+    result.map_err(|error| ServerRuntimeError::Process(retirement.lease.redact(&error.to_string())))
+}
+fn scope_launch(
+    base: &ProviderLaunchSpec,
+    thread: &str,
+    lease: &ManagedSpecMcpLease,
+) -> Result<ProviderLaunchSpec, ServerRuntimeError> {
+    let mut launch = base.clone();
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let server = format!("legion-managed-spec-{nonce}");
+    let env_name = format!("LEGIONCODE_MANAGED_SPEC_MCP_{nonce}");
+    let (endpoint, bearer) = lease.codex_credentials();
+    launch.env.insert(env_name.clone(), bearer.to_owned());
+    let mut overrides = codex_thread_runtime_config_overrides(Some(thread), &[], None);
+    overrides.insert(format!("mcp_servers.{server}.url"), json!(endpoint));
+    overrides.insert(
+        format!("mcp_servers.{server}.bearer_token_env_var"),
+        json!(env_name),
+    );
+    overrides.insert(format!("mcp_servers.{server}.enabled"), json!(true));
+    overrides.insert(format!("mcp_servers.{server}.required"), json!(true));
+    for (key, value) in overrides {
+        launch.args.push("-c".into());
+        launch.args.push(format!(
+            "{key}={}",
+            serde_json::to_string(&value).map_err(|_| ServerRuntimeError::Process(
+                "Managed Codex configuration encoding failed".into()
+            ))?
+        ));
+    }
+    Ok(launch)
+}

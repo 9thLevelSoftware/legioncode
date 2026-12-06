@@ -9,6 +9,9 @@ pub use super::execution_task_complete::complete_task;
 use super::execution_violations::validate_task_dag_ready;
 use super::invalidation::{RevisionWrite, insert_revision_ledger};
 use super::planning_queries::load_card_planning_detail_inner;
+use super::product_governance::{
+    validate_current_plan_product_governance, validate_greenfield_system_design,
+};
 use super::types::ApprovalRow;
 use super::types_m2::CardPlanningDetail;
 use super::types_m3::{CardExecutionDetail, ClaimOrStartTaskInput};
@@ -80,6 +83,8 @@ pub fn verify_task_claim_preconditions(
             "cannot execute tasks without a valid Plan approval".to_owned(),
         ));
     }
+    validate_current_plan_product_governance(conn, card_id)?;
+    validate_greenfield_system_design(conn, &planning, task_id)?;
     let open_violations: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM workflow_board_contract_violations

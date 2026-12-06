@@ -1,5 +1,7 @@
+import { WorkflowBoardAssuranceProfiles } from "./WorkflowBoardAssuranceProfiles";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  workflowBoardChangeDispositionLabel,
   workflowBoardCheckStatusLabel,
   workflowBoardCliImportPolicyStatusLabel,
   workflowBoardErrorMessage,
@@ -65,6 +67,7 @@ import {
   type WorkflowBoardCrossColumnTransition,
 } from "./workflowBoard.logic";
 import { WorkflowBoardCardDiffViewer } from "./WorkflowBoardCardDiffViewer";
+import { WorkflowBoardDefectDialog } from "./WorkflowBoardDefectDialog";
 import { WorkflowBoardLaunchControls } from "./WorkflowBoardLaunchControls";
 import { WorkflowBoardReviewPanel } from "./WorkflowBoardReviewPanel";
 import { WorkbenchStageReadinessStrip } from "../workbench/WorkbenchStageReadinessStrip";
@@ -103,6 +106,12 @@ interface AmendmentFormDraft {
   readonly includeUnexpectedInTask: boolean;
 }
 
+interface DefectTarget {
+  readonly stepKind: "task" | "check";
+  readonly targetId: string;
+  readonly expectedRevision: WorkflowCardDetail["revision"];
+}
+
 const DEFAULT_AMENDMENT_DRAFT: AmendmentFormDraft = {
   open: false,
   targetStage: "plan",
@@ -117,6 +126,8 @@ export function WorkflowBoardExecutePanel(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly card: WorkflowCardDetail;
+  readonly changeDispositionAvailable?: boolean;
+  readonly nativeReviewRemediationAvailable?: boolean;
   readonly cardDiff: WorkflowBoardGetCardDiffResult | null;
   readonly cardDiffLoading: boolean;
   readonly cardDiffError: string | null;
@@ -151,11 +162,14 @@ export function WorkflowBoardExecutePanel(props: {
   const includeUnexpectedCheckboxId = useId();
   const acknowledgePoliciesCheckboxId = useId();
   const { card } = props;
+  const workspaceUnavailable = card.recoveryState?.workspaceGap !== undefined;
 
   const canStartStage = useAtomValue(workflowBoard.startStage.permissionAtom(props.environmentId));
   const canPauseCard = useAtomValue(workflowBoard.pauseCard.permissionAtom(props.environmentId));
   const canResumeCard = useAtomValue(workflowBoard.resumeCard.permissionAtom(props.environmentId));
-  const canRetryStep = useAtomValue(workflowBoard.retryStep.permissionAtom(props.environmentId));
+  const canRetryStep =
+    useAtomValue(workflowBoard.retryStep.permissionAtom(props.environmentId)) &&
+    !workspaceUnavailable;
   const canAmend = useAtomValue(workflowBoard.proposeAmendment.permissionAtom(props.environmentId));
   const canReturn = useAtomValue(
     workflowBoard.returnForRevision.permissionAtom(props.environmentId),
@@ -185,6 +199,7 @@ export function WorkflowBoardExecutePanel(props: {
   const [pauseReason, setPauseReason] = useState("");
   const [amendmentDraft, setAmendmentDraft] = useState<AmendmentFormDraft>(DEFAULT_AMENDMENT_DRAFT);
   const [amendmentValidationError, setAmendmentValidationError] = useState<string | null>(null);
+  const [defectTarget, setDefectTarget] = useState<DefectTarget | null>(null);
   const [acknowledgedPolicySignature, setAcknowledgedPolicySignature] = useState<string | null>(
     null,
   );
@@ -434,6 +449,51 @@ export function WorkflowBoardExecutePanel(props: {
     props.onActionNotice(gt("Executed planned check {checkId}.", { checkId }));
   };
 
+  const canRecordDefect =
+    props.changeDispositionAvailable &&
+    canRetryStep &&
+    card.specApprovalStatus === "valid" &&
+    card.planApprovalStatus === "valid" &&
+    !isCompleted &&
+    card.status !== "paused";
+  const openDefect = (stepKind: DefectTarget["stepKind"], targetId: string) => {
+    if (!canRecordDefect || busyAction !== null) return;
+    setDefectTarget({ stepKind, targetId, expectedRevision: PositiveInt.make(card.revision) });
+  };
+  const recordDefect = async (target: DefectTarget, reason: string) => {
+    if (!canRecordDefect || busyAction !== null) return gt("Could not record defect.");
+    setBusyAction(
+      target.stepKind === "task" ? `retry-task:${target.targetId}` : `check:${target.targetId}`,
+    );
+    props.onActionError(null);
+    props.onActionNotice(null);
+    const result = await retryStep({
+      environmentId: props.environmentId,
+      input: { cardId: card.cardId, ...target, reason, changeDisposition: "defect" },
+    });
+    setBusyAction(null);
+    if (result._tag === "Failure") {
+      return (
+        workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+        gt("Could not record defect.")
+      );
+    }
+    props.onRefreshCard();
+    props.onRefreshDiff();
+    props.onActionNotice(gt("Defect recorded."));
+    return null;
+  };
+
+  const amendmentTargetLabel = (target: WorkflowBoardAmendmentTargetStage) =>
+    props.changeDispositionAvailable
+      ? workflowBoardChangeDispositionLabel(
+          target === "plan" ? "implementationRefinement" : "intentChange",
+          messages,
+        )
+      : target === "plan"
+        ? gt("Plan")
+        : gt("Spec");
+
   const openAmendmentForViolation = (
     taskId: string,
     unexpectedFiles: ReadonlyArray<WorkflowBoardArtifactKey>,
@@ -497,6 +557,14 @@ export function WorkflowBoardExecutePanel(props: {
         cardId: card.cardId,
         expectedRevision: PositiveInt.make(card.revision),
         targetStage: amendmentDraft.targetStage,
+        ...(props.changeDispositionAvailable
+          ? {
+              changeDisposition:
+                amendmentDraft.targetStage === "plan"
+                  ? ("implementationRefinement" as const)
+                  : ("intentChange" as const),
+            }
+          : {}),
         reason: trimmedReason,
         ...(trimmedSummary.length > 0 ? { summary: trimmedSummary } : {}),
         ...(amendmentDraft.sourceTaskId !== null
@@ -516,10 +584,12 @@ export function WorkflowBoardExecutePanel(props: {
       );
       return;
     }
-    setAmendmentDraft(DEFAULT_AMENDMENT_DRAFT);
     props.onActionNotice(
-      gt("Amendment proposed. Review and re-approve Plan before resuming execution."),
+      props.changeDispositionAvailable && amendmentDraft.targetStage === "spec"
+        ? gt("Amendment proposed. Review and re-approve Spec before resuming execution.")
+        : gt("Amendment proposed. Review and re-approve Plan before resuming execution."),
     );
+    setAmendmentDraft(DEFAULT_AMENDMENT_DRAFT);
   };
 
   const executeDiffPaths = props.cardDiff?.files.map((file) => file.path);
@@ -533,6 +603,16 @@ export function WorkflowBoardExecutePanel(props: {
         diffPaths={executeDiffPaths}
         stage="execute"
       />
+      {defectTarget ? (
+        <WorkflowBoardDefectDialog
+          stepKind={defectTarget.stepKind}
+          targetId={defectTarget.targetId}
+          pending={busyAction !== null}
+          onClose={() => setDefectTarget(null)}
+          onSubmit={(reason) => recordDefect(defectTarget, reason)}
+        />
+      ) : null}
+      <WorkflowBoardAssuranceProfiles profiles={card.assuranceProfiles ?? []} />
       <section
         aria-labelledby="execute-lifecycle-heading"
         className="flex flex-col gap-3 rounded-lg border bg-card p-4"
@@ -568,7 +648,7 @@ export function WorkflowBoardExecutePanel(props: {
           <div className="flex flex-wrap items-center gap-2">
             {card.status === "paused" ? (
               <>
-                {needsReconciliation ? (
+                {needsReconciliation && !workspaceUnavailable ? (
                   <Button
                     type="button"
                     size="xs"
@@ -587,7 +667,7 @@ export function WorkflowBoardExecutePanel(props: {
                   type="button"
                   size="xs"
                   variant={needsReconciliation ? "outline" : "default"}
-                  disabled={!canResumeCard || busyAction !== null}
+                  disabled={!canResumeCard || busyAction !== null || workspaceUnavailable}
                   onClick={() => void handleResume(false)}
                 >
                   <PlayIcon />
@@ -669,14 +749,19 @@ export function WorkflowBoardExecutePanel(props: {
                   }
                 }}
               >
-                <SelectTrigger size="sm" aria-label={gt("Amendment target stage")}>
-                  <SelectValue>
-                    {amendmentDraft.targetStage === "spec" ? gt("Spec") : gt("Plan")}
-                  </SelectValue>
+                <SelectTrigger
+                  size="sm"
+                  aria-label={
+                    props.changeDispositionAvailable
+                      ? gt("Change type")
+                      : gt("Amendment target stage")
+                  }
+                >
+                  <SelectValue>{amendmentTargetLabel(amendmentDraft.targetStage)}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  <SelectItem value="plan">{gt("Plan")}</SelectItem>
-                  <SelectItem value="spec">{gt("Spec")}</SelectItem>
+                  <SelectItem value="plan">{amendmentTargetLabel("plan")}</SelectItem>
+                  <SelectItem value="spec">{amendmentTargetLabel("spec")}</SelectItem>
                 </SelectPopup>
               </Select>
             </div>
@@ -790,6 +875,9 @@ export function WorkflowBoardExecutePanel(props: {
                 >
                   <span>
                     <span className="font-mono">{amendment.id}</span> · {amendment.reason}
+                    {amendment.changeDisposition
+                      ? ` · ${workflowBoardChangeDispositionLabel(amendment.changeDisposition, messages)}`
+                      : ""}
                   </span>
                   <Badge variant="outline" size="sm">
                     {amendment.status ?? "proposed"}
@@ -833,7 +921,7 @@ export function WorkflowBoardExecutePanel(props: {
                 <RefreshCwIcon />
                 <T>Refresh state</T>
               </Button>
-              {card.status === "paused" ? (
+              {card.status === "paused" && !workspaceUnavailable ? (
                 <Button
                   type="button"
                   size="xs"
@@ -842,7 +930,7 @@ export function WorkflowBoardExecutePanel(props: {
                 >
                   <T>Reconcile & resume</T>
                 </Button>
-              ) : (
+              ) : card.status !== "paused" && !workspaceUnavailable ? (
                 <Button
                   type="button"
                   size="xs"
@@ -851,17 +939,19 @@ export function WorkflowBoardExecutePanel(props: {
                 >
                   <T>Pause to reconcile</T>
                 </Button>
-              )}
+              ) : null}
             </div>
           </div>
 
-          <p className="text-xs text-muted-foreground">
-            <T>
-              External file edits under .legion/workflows/<Var>{card.cardId}</Var>/ or interrupted
-              write-journal actions must be reconciled before starting new tasks, checks, reviews,
-              or delivery.
-            </T>
-          </p>
+          {!workspaceUnavailable ? (
+            <p className="text-xs text-muted-foreground">
+              <T>
+                External file edits under .legion/workflows/<Var>{card.cardId}</Var>/ or interrupted
+                write-journal actions must be reconciled before starting new tasks, checks, reviews,
+                or delivery.
+              </T>
+            </p>
+          ) : null}
 
           {recoverySummary.pendingJournalEntries.length > 0 ? (
             <ul className="flex flex-col gap-1.5 text-xs">
@@ -870,9 +960,14 @@ export function WorkflowBoardExecutePanel(props: {
                   key={entry.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-2.5 py-1.5"
                 >
-                  <span className="font-mono">
-                    {entry.operation}: {entry.targetPath}
-                  </span>
+                  <div className="min-w-0 wrap-break-word">
+                    <span className="font-mono">
+                      {entry.operation}: {entry.targetPath}
+                    </span>
+                    {entry.lastError ? (
+                      <p className="text-muted-foreground">{entry.lastError}</p>
+                    ) : null}
+                  </div>
                   <Badge variant="warning" size="sm">
                     {entry.status}
                   </Badge>
@@ -920,6 +1015,9 @@ export function WorkflowBoardExecutePanel(props: {
               </T>
             </AlertTitle>
             <AlertDescription>
+              <p>
+                <T>Acknowledgement records the limitation. Unsupported controls remain inactive.</T>
+              </p>
               <ul className="mt-1 flex flex-col gap-2">
                 {unsupportedPolicies.map((policy) => {
                   const isHighlighted = props.highlightedTargetId === policy.key;
@@ -1231,6 +1329,17 @@ export function WorkflowBoardExecutePanel(props: {
                           <T>Open thread</T>
                         </Button>
                       ) : null}
+                      {canRetryThisTask && canRecordDefect ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={busyAction !== null}
+                          onClick={() => openDefect("task", task.taskId)}
+                        >
+                          <T>Record defect</T>
+                        </Button>
+                      ) : null}
                       {canRetryThisTask ? (
                         <Button
                           type="button"
@@ -1284,6 +1393,27 @@ export function WorkflowBoardExecutePanel(props: {
                     </p>
                   ) : null}
 
+                  {task.requiredOutputs?.length ? (
+                    <div className="grid gap-1 text-muted-foreground">
+                      <p>
+                        <T>New or changed outputs</T>
+                      </p>
+                      <ul className="list-disc ps-4">
+                        {task.requiredOutputs.map(({ path, content }) => (
+                          <li key={path} className="wrap-anywhere">
+                            <span className="font-mono">{path}</span>
+                            {content === "nonempty" ? (
+                              <>
+                                {" "}
+                                · <T>Nonempty</T>
+                              </>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
                   {exec?.lastError ? (
                     <p className="text-destructive-foreground">{exec.lastError}</p>
                   ) : showStartGateReason ? (
@@ -1332,7 +1462,8 @@ export function WorkflowBoardExecutePanel(props: {
         ) : (
           <ul className="flex flex-col gap-3">
             {checkReceipts.map((receipt) => {
-              const stale = isCheckReceiptStale(receipt, currentSnapshotDigest);
+              const historical = workspaceUnavailable && receipt.executedAt !== null;
+              const stale = !historical && isCheckReceiptStale(receipt, currentSnapshotDigest);
               const isHighlighted = props.highlightedTargetId === receipt.checkId;
 
               return (
@@ -1352,7 +1483,7 @@ export function WorkflowBoardExecutePanel(props: {
                       </span>
                       <Badge
                         variant={
-                          stale
+                          stale || historical
                             ? "warning"
                             : receipt.status === "passed"
                               ? "success"
@@ -1364,7 +1495,11 @@ export function WorkflowBoardExecutePanel(props: {
                       >
                         {workflowBoardCheckStatusLabel(receipt.status, messages)}
                       </Badge>
-                      {stale ? (
+                      {historical ? (
+                        <Badge variant="outline" size="sm">
+                          {workflowBoardCheckStatusLabel("historical", messages)}
+                        </Badge>
+                      ) : stale ? (
                         <Badge variant="warning" size="sm">
                           <T>Stale</T>
                         </Badge>
@@ -1383,32 +1518,56 @@ export function WorkflowBoardExecutePanel(props: {
                       ) : null}
                     </div>
 
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={receipt.status === "passed" && !stale ? "outline" : "default"}
-                      disabled={
-                        !canRetryStep ||
-                        card.status === "paused" ||
-                        isCompleted ||
-                        busyAction !== null
-                      }
-                      onClick={() => void handleRunCheck(receipt.checkId)}
-                    >
-                      <PlayIcon />
-                      {busyAction === `check:${receipt.checkId}` ? (
-                        <T>Running…</T>
-                      ) : receipt.executedAt !== null ? (
-                        <T>Re-run check</T>
-                      ) : (
-                        <T>Run check</T>
-                      )}
-                    </Button>
+                    <div className="flex flex-wrap gap-1.5">
+                      {canRecordDefect && receipt.status !== "historical" ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={busyAction !== null}
+                          onClick={() => openDefect("check", receipt.checkId)}
+                        >
+                          <T>Record defect</T>
+                        </Button>
+                      ) : null}
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={receipt.status === "passed" && !stale ? "outline" : "default"}
+                        disabled={
+                          !canRetryStep ||
+                          card.status === "paused" ||
+                          isCompleted ||
+                          busyAction !== null
+                        }
+                        onClick={() => void handleRunCheck(receipt.checkId)}
+                      >
+                        <PlayIcon />
+                        {busyAction === `check:${receipt.checkId}` ? (
+                          <T>Running…</T>
+                        ) : receipt.executedAt !== null ? (
+                          <T>Re-run check</T>
+                        ) : (
+                          <T>Run check</T>
+                        )}
+                      </Button>
+                    </div>
                   </div>
 
                   <p className="rounded bg-muted px-2 py-1 font-mono text-2xs text-foreground">
                     {formatArgvTokens(receipt.argv)}
                   </p>
+                  {receipt.immutableInput ? (
+                    <div className="grid gap-1 break-all text-muted-foreground">
+                      <p>
+                        <T>Read-only candidate file</T> · {receipt.immutableInput.path} ·{" "}
+                        {receipt.immutableInput.digest}
+                      </p>
+                      <p>
+                        <T>Sandbox digest</T> · {receipt.immutableInput.sandboxDigest}
+                      </p>
+                    </div>
+                  ) : null}
 
                   {receipt.productSnapshotDigest ? (
                     <p className="font-mono text-2xs text-muted-foreground">
@@ -1478,6 +1637,7 @@ export function WorkflowBoardExecutePanel(props: {
         )}
       >
         <WorkflowBoardReviewPanel
+          nativeReviewRemediationAvailable={props.nativeReviewRemediationAvailable === true}
           environmentId={props.environmentId}
           card={card}
           workflowsEnabled={workflowsEnabled}

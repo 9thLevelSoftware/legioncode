@@ -31,7 +31,6 @@ pub(super) struct WsPrincipal {
     pub session_id: String,
     #[expect(dead_code, reason = "retained on WsPrincipal for session diagnostics")]
     pub role: String,
-    #[expect(dead_code, reason = "retained on WsPrincipal for session diagnostics")]
     pub subject: String,
     pub scopes: Vec<String>,
     #[expect(dead_code, reason = "retained on WsPrincipal for session diagnostics")]

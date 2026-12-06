@@ -97,12 +97,16 @@ pub(crate) fn prepare_execute_brief_for_workspace(
         expected_output_contract: String::new(),
     });
 
+    let mut markdown = assembled.markdown;
+    markdown.push_str("\nFrozen dispatch context: [packet.json](packet.json).\n");
+    crate::workflow_board_dispatch_packet::append_stop_recovery(&mut markdown);
+    let brief_digest = legion_workflows::sha256_prefixed(markdown.as_bytes());
     Ok(PreparedBriefFiles {
         ws_root,
         card_dir: card_dir.clone(),
         brief_filename: "execute-brief.md".to_owned(),
-        markdown: assembled.markdown,
-        brief_digest: assembled.brief_digest,
+        markdown,
+        brief_digest,
         brief_path: card_dir
             .join("execute-brief.md")
             .to_string_lossy()
@@ -235,8 +239,9 @@ pub(crate) fn sync_materialized_worktree_baseline_and_brief(
         head_oid: wt_head,
         dirty_digests: BTreeMap::new(),
         verification_input_digests,
+        required_outputs: None,
     };
-    save_task_baseline(active_dir, stage_run_id, &wt_baseline)?;
+    save_task_baseline(conn, card_id, active_dir, stage_run_id, &wt_baseline)?;
     let wt_snap = compute_product_snapshot_digest(active_ws);
     let _ = update_card_product_snapshot_digest(conn, card_id, &wt_snap, now_iso);
     if let Ok(refreshed_exec) = get_card_execution_detail(conn, card_id)
@@ -284,6 +289,7 @@ pub(crate) fn build_execute_stage_payload(
         "workspaceRoot": prep.ws_root.to_string_lossy().into_owned(),
         "worktreePath": detail.card.worktree_path,
         "modelSelection": cfg.model_selection,
+        "effectiveAssurance": crate::workflow_board_assurance::from_config(cfg,"execute"),
         "runtimeMode": cfg.runtime_mode,
         "interactionMode": cfg.interaction_mode,
         "workspaceStrategy": cfg.workspace_strategy,

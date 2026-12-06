@@ -18,6 +18,7 @@ pub struct ExplorationRoundRow {
 /// Row representation from `workflow_board_decisions`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionRow {
+    pub followup_json: Option<String>,
     pub card_id: String,
     pub decision_id: String,
     pub round_index: Option<i64>,
@@ -65,7 +66,7 @@ pub struct PlanDesignRow {
     pub strategy: String,
     pub strategy_rationale: Option<String>,
     pub strategy_metadata_json: String,
-    pub granularity: String,
+    pub granularity: Option<String>,
     pub design_digest: Option<String>,
     pub updated_at: String,
 }
@@ -126,6 +127,11 @@ pub struct PlannedCheckRow {
 /// Row representation from `workflow_board_ac_evidence`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcEvidenceRow {
+    pub acceptance_procedure_json: Option<String>,
+    pub procedure_digest: Option<String>,
+    pub observed_procedure_digest: Option<String>,
+    pub observed_boundary: Option<String>,
+    pub applicability_observation: Option<String>,
     pub card_id: String,
     pub criterion_id: String,
     pub method: String,
@@ -243,6 +249,7 @@ pub struct AlternativeInput<'a> {
 /// Task contract input entry for [`UpdatePlanInput`].
 #[derive(Debug, Clone)]
 pub struct TaskContractInput<'a> {
+    pub parent_id: Option<&'a str>,
     pub task_id: &'a str,
     pub title: &'a str,
     pub depends_on: &'a [&'a str],
@@ -268,6 +275,8 @@ pub struct PlannedCheckInput<'a> {
 /// Acceptance criterion evidence mapping input entry for [`UpdatePlanInput`].
 #[derive(Debug, Clone)]
 pub struct AcMappingInput<'a> {
+    pub acceptance_procedure:
+        Option<&'a legion_contracts::workflow_board::WorkflowBoardAcceptanceProcedure>,
     pub criterion_id: &'a str,
     pub method: &'a str,
     pub check_ids: &'a [&'a str],

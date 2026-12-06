@@ -1,7 +1,15 @@
 //! Integration tests for M1.1 Rust WS Scope Authorization & Client-Only Guards (`R5`).
+#[path = "ws_scope_auth/local_delivery_cases.rs"]
+mod local_delivery_cases;
 
+#[path = "ws_scope_auth/component_assurance_set_cases.rs"]
+mod component_assurance_set_cases;
 #[path = "support/ws_auth_helpers.rs"]
 mod helpers;
+#[path = "ws_scope_auth/integration_ref_cases.rs"]
+mod integration_ref_cases;
+#[path = "ws_scope_auth/verification_output_cases.rs"]
+mod verification_output_cases;
 
 use helpers::{
     TestResult, assert_auth_denied, call_unary, connect_ws, issue_token, pair_standard_client,

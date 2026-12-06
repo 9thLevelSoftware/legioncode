@@ -264,6 +264,7 @@ fn retry_step_preserves_orthogonal_blockers() -> TestResult {
     let retried = retry_step(
         conn,
         &RetryStepInput {
+            change_disposition: None,
             card_id: "card-guards",
             revision_id: "r-retry-chk",
             expected_revision: failed_chk.planning.card_detail.card.revision,

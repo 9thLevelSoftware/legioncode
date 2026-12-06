@@ -17,7 +17,7 @@ const { search } = vi.hoisted(() => ({
     isCheckingAccess: false,
     hasQuery: true,
     isPending: false,
-    error: null,
+    error: null as string | null,
     invalidRegex: false,
     truncated: false,
     matches: [
@@ -71,4 +71,42 @@ it("ignores composing keys in the search", async () => {
   await userEvent.keyboard("{Enter}");
   expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
   expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a.ts", 1);
+});
+
+it("distinguishes incomplete coverage from complete zero matches and keeps partial matches usable", async () => {
+  const original = { ...search };
+  using _restore = { [Symbol.dispose]: () => Object.assign(search, original) };
+  search.matches = [];
+  search.truncated = true;
+  const onOpenChange = vi.fn();
+  await using screen = await render(<ProjectContentSearchDialog onOpenChange={onOpenChange} />);
+  using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
+  await page.getByRole("combobox").fill("needle");
+  await expect
+    .element(page.getByText("No matches in searched files. Search is incomplete.", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByText("No results found.", { exact: true }))
+    .not.toBeInTheDocument();
+  search.truncated = false;
+  await screen.rerender(<ProjectContentSearchDialog onOpenChange={onOpenChange} />);
+  await expect.element(page.getByText("No results found.", { exact: true })).toBeVisible();
+  search.error = "Project directory is unavailable.";
+  search.truncated = true;
+  await screen.rerender(<ProjectContentSearchDialog onOpenChange={onOpenChange} />);
+  await expect
+    .element(page.getByText("Project directory is unavailable.", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByText("No results found.", { exact: true }))
+    .not.toBeInTheDocument();
+  search.error = null;
+  search.matches = original.matches.slice(0, 1);
+  await screen.rerender(<ProjectContentSearchDialog onOpenChange={onOpenChange} />);
+  await expect
+    .element(page.getByText("1 results in 1 files · search incomplete", { exact: true }))
+    .toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a.ts", 1);
+  expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
 });

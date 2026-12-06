@@ -22,8 +22,9 @@ fn map_exploration_round(row: &Row<'_>) -> rusqlite::Result<ExplorationRoundRow>
     })
 }
 
-fn map_decision(row: &Row<'_>) -> rusqlite::Result<DecisionRow> {
+pub(crate) fn map_decision(row: &Row<'_>) -> rusqlite::Result<DecisionRow> {
     Ok(DecisionRow {
+        followup_json: row.get(12)?,
         card_id: row.get(0)?,
         decision_id: row.get(1)?,
         round_index: row.get(2)?,
@@ -132,6 +133,11 @@ fn map_planned_check(row: &Row<'_>) -> rusqlite::Result<PlannedCheckRow> {
 
 fn map_ac_evidence(row: &Row<'_>) -> rusqlite::Result<AcEvidenceRow> {
     Ok(AcEvidenceRow {
+        acceptance_procedure_json: row.get(16)?,
+        procedure_digest: row.get(17)?,
+        observed_procedure_digest: row.get(18)?,
+        observed_boundary: row.get(19)?,
+        applicability_observation: row.get(20)?,
         card_id: row.get(0)?,
         criterion_id: row.get(1)?,
         method: row.get(2)?,
@@ -195,7 +201,7 @@ pub(crate) fn load_card_planning_detail_inner(
     let decisions = query_vec(
         conn,
         "SELECT card_id, decision_id, round_index, prompt, recommendation, depends_on_json,
-                last_action, status, answer, rationale, created_at, updated_at
+                last_action, status, answer, rationale, created_at, updated_at, followup_json
          FROM workflow_board_decisions
          WHERE card_id = ?1
          ORDER BY COALESCE(round_index, 0) ASC, decision_id ASC",
@@ -261,7 +267,8 @@ pub(crate) fn load_card_planning_detail_inner(
         conn,
         "SELECT card_id, criterion_id, method, check_ids_json, command_argv_json, procedure,
                 status, observation_note, evidence_ref, evidence_digest, product_snapshot_digest,
-                stale_reason, external_source, observed_by, observed_at, updated_at
+                stale_reason, external_source, observed_by, observed_at, updated_at,
+                acceptance_procedure_json, procedure_digest, observed_procedure_digest, observed_boundary, applicability_observation
          FROM workflow_board_ac_evidence
          WHERE card_id = ?1
          ORDER BY criterion_id ASC",

@@ -107,6 +107,21 @@ pub enum WorkflowBoardPlanningStrategy {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardStrategyMetadata {
+    #[serde(
+        default,
+        skip_serializing_if = "crate::orchestration::PatchValue::is_absent"
+    )]
+    pub retirement_gate: crate::orchestration::PatchValue<WorkflowBoardRetirementGate>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::orchestration::PatchValue::is_absent"
+    )]
+    pub probe_exit_criterion: crate::orchestration::PatchValue<WorkflowBoardProbeExitCriterion>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::orchestration::PatchValue::is_absent"
+    )]
+    pub outcomes: crate::orchestration::PatchValue<Vec<super::WorkflowBoardPlanOutcome>>,
     /// Primary technical uncertainty (`risk-first`).
     #[serde(
         default,
@@ -180,6 +195,58 @@ pub struct WorkflowBoardStrategyMetadata {
     /// Forward-compatible extra fields.
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBoardProbeExitCriterion {
+    pub check_id: String,
+    pub expected_exit_code: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBoardRetirementGate {
+    pub task_checks: Vec<WorkflowBoardRetirementTaskCheck>,
+    pub prerequisite_inputs: Vec<super::WorkflowBoardSourceInputDigest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBoardRetirementTaskCheck {
+    pub task_id: String,
+    pub check_id: String,
+    pub expected_exit_code: u8,
+}
+
+impl WorkflowBoardStrategyMetadata {
+    #[must_use]
+    pub fn outcomes(&self) -> Option<&[super::WorkflowBoardPlanOutcome]> {
+        match &self.outcomes {
+            crate::orchestration::PatchValue::Set(outcomes) => Some(outcomes),
+            crate::orchestration::PatchValue::Absent | crate::orchestration::PatchValue::Null => {
+                None
+            }
+        }
+    }
+
+    pub fn retirement_gate(&self) -> Option<&WorkflowBoardRetirementGate> {
+        match &self.retirement_gate {
+            crate::orchestration::PatchValue::Set(gate) => Some(gate),
+            crate::orchestration::PatchValue::Absent | crate::orchestration::PatchValue::Null => {
+                None
+            }
+        }
+    }
+    #[must_use]
+    pub fn probe_exit_criterion(&self) -> Option<&WorkflowBoardProbeExitCriterion> {
+        match &self.probe_exit_criterion {
+            crate::orchestration::PatchValue::Set(exit) => Some(exit),
+            crate::orchestration::PatchValue::Absent | crate::orchestration::PatchValue::Null => {
+                None
+            }
+        }
+    }
 }
 
 /// Task decomposition granularity.

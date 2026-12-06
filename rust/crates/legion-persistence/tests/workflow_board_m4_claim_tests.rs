@@ -63,6 +63,15 @@ fn seed_cli_card(
     candidate_card_id: &str,
     spec_id: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
+    seed_cli_card_with_tasks(conn, candidate_card_id, spec_id, &READY_TASKS)
+}
+
+fn seed_cli_card_with_tasks(
+    conn: &rusqlite::Connection,
+    candidate_card_id: &str,
+    spec_id: &str,
+    tasks: &[CliImportTaskSeed<'_>],
+) -> Result<String, Box<dyn std::error::Error>> {
     let prov = serde_json::json!({
         "sourceSystem": "legion-cli",
         "sourceCliDir": ".legion-cli",
@@ -116,7 +125,7 @@ fn seed_cli_card(
             assurance_policy_json: None,
             import_provenance_json: &prov,
             decisions: &[],
-            tasks: &READY_TASKS,
+            tasks,
             planned_checks: &[],
             check_receipts: &[],
             ac_evidence: &[],
@@ -127,6 +136,50 @@ fn seed_cli_card(
         "2026-11-26T00:00:00Z",
     )?;
     Ok(out.card_id)
+}
+
+#[test]
+fn claim_requires_transitive_predecessor_of_a_skipped_task() -> TestResult {
+    let store = SqliteStore::open_in_memory()?;
+    let conn = store.connection();
+    let tasks = [
+        CliImportTaskSeed {
+            task_id: "T1",
+            blocks_json: "[\"T2\"]",
+            ..READY_TASKS[0]
+        },
+        CliImportTaskSeed {
+            task_id: "T2",
+            ordinal: 1,
+            status: "skipped",
+            files_allowed_json: "[\"src/other.rs\"]",
+            ..READY_TASKS[0]
+        },
+        CliImportTaskSeed {
+            task_id: "T3",
+            ordinal: 2,
+            blocked_by_json: "[\"T2\"]",
+            ..READY_TASKS[0]
+        },
+    ];
+    let card_id = seed_cli_card_with_tasks(conn, "cli-ordered-handoff", "spec-handoff", &tasks)?;
+    let claim = ClaimOrStartTaskInput {
+        card_id: &card_id,
+        revision_id: "rev-handoff-2",
+        expected_revision: 1,
+        task_id: "T3",
+        stage_run_id: None,
+    };
+    assert!(matches!(
+        claim_or_start_task(conn, &claim, "2026-11-26T00:01:00Z"),
+        Err(WorkflowBoardRepoError::PreconditionFailed(message)) if message.contains("incomplete dependency `T1`")
+    ));
+    conn.execute(
+        "UPDATE workflow_board_tasks SET status = 'completed' WHERE card_id = ?1 AND task_id = 'T1'",
+        [&card_id],
+    )?;
+    claim_or_start_task(conn, &claim, "2026-11-26T00:01:00Z")?;
+    Ok(())
 }
 
 #[test]

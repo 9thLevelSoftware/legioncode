@@ -6,6 +6,7 @@ use legion_contracts::orchestration::sha256_digest;
 use serde_json::json;
 
 pub(crate) struct TaskDigestFields<'a> {
+    pub parent_id: Option<&'a str>,
     pub task_id: &'a str,
     pub title: &'a str,
     pub blocked_by_json: &'a str,
@@ -18,7 +19,7 @@ pub(crate) struct TaskDigestFields<'a> {
 }
 
 pub(crate) fn compute_task_contract_digest(fields: &TaskDigestFields<'_>) -> String {
-    let payload = json!({
+    let mut payload = json!({
         "taskId": fields.task_id,
         "title": fields.title,
         "dependsOn": fields.blocked_by_json,
@@ -29,6 +30,9 @@ pub(crate) fn compute_task_contract_digest(fields: &TaskDigestFields<'_>) -> Str
         "verificationCommands": fields.verification_commands_json,
         "testingMethod": fields.testing_method,
     });
+    if let Some(parent) = fields.parent_id {
+        payload["parentId"] = json!(parent);
+    }
     compute_prefixed_sha256(payload.to_string().as_bytes())
 }
 

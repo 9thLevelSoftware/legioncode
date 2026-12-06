@@ -37,6 +37,14 @@ pub struct WorkflowBoardExploreAnswerInput {
     pub note: Option<String>,
 }
 
+impl WorkflowBoardExploreAnswerInput {
+    /// Resolves the explicit action before its compatibility alias.
+    #[must_use]
+    pub fn effective_action(&self) -> Option<WorkflowBoardExploreAction> {
+        self.action.or(self.choice)
+    }
+}
+
 impl<'de> Deserialize<'de> for WorkflowBoardExploreAnswerInput {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -54,14 +62,21 @@ impl<'de> Deserialize<'de> for WorkflowBoardExploreAnswerInput {
             note: Option<String>,
         }
         let raw = Raw::deserialize(deserializer)?;
-        let effective = raw.action.or(raw.choice).ok_or_else(|| {
+        let answer = Self {
+            decision_id: raw.decision_id,
+            action: raw.action,
+            choice: raw.choice,
+            answer: raw.answer,
+            note: raw.note,
+        };
+        let effective = answer.effective_action().ok_or_else(|| {
             de::Error::custom("explore answer requires either `action` or `choice`")
         })?;
         if effective == WorkflowBoardExploreAction::Edit {
-            let has_val = raw
+            let has_val = answer
                 .answer
                 .as_deref()
-                .or(raw.note.as_deref())
+                .or(answer.note.as_deref())
                 .map(str::trim)
                 .is_some_and(|s| !s.is_empty());
             if !has_val {
@@ -70,13 +85,7 @@ impl<'de> Deserialize<'de> for WorkflowBoardExploreAnswerInput {
                 ));
             }
         }
-        Ok(Self {
-            decision_id: raw.decision_id,
-            action: raw.action,
-            choice: raw.choice,
-            answer: raw.answer,
-            note: raw.note,
-        })
+        Ok(answer)
     }
 }
 
@@ -97,6 +106,17 @@ pub struct WorkflowBoardExploreStepInput {
     /// Up to 3 decision responses for this step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers: Option<Vec<WorkflowBoardExploreAnswerInput>>,
+}
+
+impl WorkflowBoardExploreStepInput {
+    /// Editing an answer records a resolved decision and requires a human client.
+    #[must_use]
+    pub fn resolves_decision(&self) -> bool {
+        self.answers
+            .iter()
+            .flatten()
+            .any(|answer| answer.effective_action() == Some(WorkflowBoardExploreAction::Edit))
+    }
 }
 
 impl<'de> Deserialize<'de> for WorkflowBoardExploreStepInput {

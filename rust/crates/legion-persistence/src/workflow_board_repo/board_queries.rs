@@ -51,7 +51,13 @@ pub fn list_project_cards(
                   AND j.status NOT IN ('committed', 'rolled_back')) AS incomplete_journal_count,
                c.external_edit_state,
                c.created_at,
-               c.updated_at
+               c.updated_at,
+               CASE WHEN c.status = 'shipped' THEN
+                 (SELECT r.status FROM workflow_board_delivery_receipts r
+                  WHERE r.card_id = c.card_id
+                  ORDER BY r.approved_at DESC, r.id DESC
+                  LIMIT 1)
+               END AS delivery_receipt_status
              FROM workflow_board_cards c
              WHERE c.project_id = ?1
              ORDER BY c.updated_at DESC, c.card_id ASC",
@@ -63,7 +69,7 @@ pub fn list_project_cards(
 
     let rows = stmt
         .query_map(params![project_id], |row| {
-            Ok(CardSummary {
+            let mut card = CardSummary {
                 card_id: row.get(0)?,
                 project_id: row.get(1)?,
                 title: row.get(2)?,
@@ -82,7 +88,14 @@ pub fn list_project_cards(
                 external_edit_state: row.get(15)?,
                 created_at: row.get(16)?,
                 updated_at: row.get(17)?,
-            })
+                delivery_receipt_status: row.get(18)?,
+            };
+            card.next_action = super::execution_lifecycle::canonical_next_action(
+                &card.stage,
+                &card.status,
+                card.next_action.as_deref(),
+            );
+            Ok(card)
         })
         .map_err(|source| WorkflowBoardRepoError::Sqlite {
             operation: "query_list_project_cards",

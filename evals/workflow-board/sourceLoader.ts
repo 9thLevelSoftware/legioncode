@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+
 import type { AutonomyMode, HumanGateCategory } from "@legioncode/contracts";
 import {
   HARNESS_GUARD_INSTRUCTIONS,
@@ -46,6 +47,7 @@ export interface WorkflowBoardSources {
   readonly harnessGuardInstructions: string;
   readonly preToolUseRuleIds: ReadonlyArray<string>;
   readonly preToolUseDoInsteadByRule: Readonly<Record<string, string>>;
+  readonly executePacketReference: string;
   readonly stages: Readonly<Record<WorkflowBoardBriefStage, ExtractedStageSpec>>;
 }
 
@@ -61,6 +63,7 @@ export interface StageBriefPromptInput {
   readonly branch?: string | null;
   readonly bodySectionsMarkdown: string;
   readonly taskId?: string | null;
+  readonly stageRunId?: string;
   readonly taskTitle?: string | null;
   readonly filesAllowed?: ReadonlyArray<string>;
   readonly filesForbidden?: ReadonlyArray<string>;
@@ -222,6 +225,24 @@ const extractCommandPolicyDoInsteadMap = (
   return result;
 };
 
+const decodeBoardTools = (source: string, prefix: string): ReadonlyArray<ExtractedMcpTool> => {
+  const tools = JSON.parse(source) as ReadonlyArray<ExtractedMcpTool>;
+  if (
+    !Array.isArray(tools) ||
+    tools.length === 0 ||
+    tools.some(
+      (tool) =>
+        typeof tool.name !== "string" ||
+        typeof tool.description !== "string" ||
+        typeof tool.inputSchema !== "object" ||
+        tool.inputSchema === null,
+    )
+  ) {
+    throw new Error("Invalid bundled Workflow Board MCP tool definitions.");
+  }
+  return tools.map((tool) => ({ ...tool, name: prefix + tool.name }));
+};
+
 const extractSingleField = (block: string, fieldName: string): string => {
   const regex = new RegExp(`${fieldName}:\\s*"((?:[^"\\\\]|\\\\.)*)"`, "m");
   const match = block.match(regex);
@@ -313,6 +334,11 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     repoRoot,
     "rust/crates/legion-cli/src/serve/mcp_workflow_board_exec.rs",
   );
+
+  const tools = decodeBoardTools(
+    readSourceFile(repoRoot, "rust/crates/legion-cli/src/serve/mcp_workflow_board_tools.json"),
+    mcpToolPrefix,
+  );
   const mcpWorkbenchSrc = readSourceFile(
     repoRoot,
     "rust/crates/legion-cli/src/serve/mcp_workbench.rs",
@@ -321,8 +347,6 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     repoRoot,
     "apps/server/src/orchestration-v2/CommandPolicy.ts",
   );
-
-  const tools = extractMcpToolsFromRustFn(mcpBoardSrc, "fn list_board_tools", mcpToolPrefix);
   const workbenchTools = extractMcpToolsFromRustFn(
     mcpWorkbenchSrc,
     "fn list_workbench_tools",
@@ -397,6 +421,10 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     "rust/crates/legion-workflows/src/stage_brief_render.rs",
   );
   const briefM3Src = readSourceFile(repoRoot, "rust/crates/legion-workflows/src/stage_brief_m3.rs");
+  const nativeBriefSrc = readSourceFile(
+    repoRoot,
+    "rust/crates/legion-server-runtime/src/workflow_board_briefs_m3.rs",
+  );
   const driverCommonSrc = readSourceFile(
     repoRoot,
     "rust/crates/legion-workflows/src/stage_driver_common.rs",
@@ -407,6 +435,14 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
   );
   if (!wrapperNoAutoCommitMatch) {
     throw new Error("Could not extract no-auto-commit line from stage_driver_common.rs.");
+  }
+  const packetReference = nativeBriefSrc.match(
+    /markdown\.push_str\(\s*"((?:[^"\\]|\\.)*\[packet\.json\]\(packet\.json\)(?:[^"\\]|\\.)*)"\s*\)/,
+  )?.[1];
+  if (!packetReference) {
+    throw new Error(
+      "Could not extract the per-attempt packet reference in the native Execute brief.",
+    );
   }
 
   const specContractBullets = extractWritelnBullets(
@@ -460,6 +496,7 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     harnessGuardInstructions: HARNESS_GUARD_INSTRUCTIONS,
     preToolUseRuleIds,
     preToolUseDoInsteadByRule,
+    executePacketReference: unescapeRustString(packetReference).trim(),
     stages: {
       spec: extractStageTurnSpec(stageSpecSrc, "spec", specContractBullets),
       plan: extractStageTurnSpec(stagePlanSrc, "plan", planContractBullets),
@@ -495,7 +532,10 @@ export const renderStageBriefMarkdown = (
   const stageSpec = sources.stages[input.stage];
   const briefFile = `${input.stage}-brief.md`;
   const specPath = `.legion/workflows/${input.cardId}/spec.md`;
-  const briefPath = `.legion/workflows/${input.cardId}/${briefFile}`;
+  const frozenExecute = input.stage === "execute" && input.stageRunId !== undefined;
+  const briefPath = frozenExecute
+    ? `.legion/workflows/${input.cardId}/packets/${input.stageRunId}/${briefFile}`
+    : `.legion/workflows/${input.cardId}/${briefFile}`;
   const headingSuffix = input.stage === "execute" && input.taskId ? ` (\`${input.taskId}\`)` : "";
 
   const wrapperLines = [
@@ -540,6 +580,7 @@ export const renderStageBriefMarkdown = (
     "",
     `## ${STAGE_CONTRACT_HEADING[input.stage]}`,
     ...stageSpec.outputContractLines,
+    ...(frozenExecute ? ["", sources.executePacketReference] : []),
   ];
 
   return `${wrapperLines.join("\n")}\n\n${briefSections.join("\n")}\n`;

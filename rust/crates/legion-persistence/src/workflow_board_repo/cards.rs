@@ -14,7 +14,7 @@ pub(crate) fn validate_intake_goal(
     match raw {
         Some(g) => {
             let trimmed = require_non_empty(g, "intake_goal")?;
-            if !matches!(trimmed, "greenfield" | "change" | "audit") {
+            if !matches!(trimmed, "greenfield" | "change" | "maintenance" | "audit") {
                 return Err(WorkflowBoardRepoError::InvalidInput(format!(
                     "unsupported intake_goal '{trimmed}'"
                 )));
@@ -55,7 +55,7 @@ pub(crate) fn validate_input_paths_json(
 }
 
 pub(crate) fn map_card_row(row: &Row<'_>) -> rusqlite::Result<CardRow> {
-    Ok(CardRow {
+    let mut card = CardRow {
         card_id: row.get(0)?,
         project_id: row.get(1)?,
         title: row.get(2)?,
@@ -97,7 +97,13 @@ pub(crate) fn map_card_row(row: &Row<'_>) -> rusqlite::Result<CardRow> {
         updated_at: row.get(38)?,
         completed_at: row.get(39)?,
         archived_at: row.get(40)?,
-    })
+    };
+    card.next_action = super::execution_lifecycle::canonical_next_action(
+        &card.stage,
+        &card.status,
+        card.next_action.as_deref(),
+    );
+    Ok(card)
 }
 
 fn map_revision_row(row: &Row<'_>) -> rusqlite::Result<RevisionRow> {

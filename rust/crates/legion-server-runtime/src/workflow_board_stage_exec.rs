@@ -116,6 +116,7 @@ pub(crate) fn finalize_fresh_stage_run(
     };
 
     Ok(WorkflowBoardStartStageResult {
+        effective_assurance: None,
         card_id: WorkflowCardId::new(card_id).map_err(|e| internal_err(&e.to_string()))?,
         revision: u64::try_from(latest_rev.max(1)).unwrap_or(1),
         stage,
@@ -178,6 +179,7 @@ pub(crate) async fn resume_existing_stage_run(
         .transpose()
         .map_err(|e| internal_err(&e.to_string()))?;
     Ok(WorkflowBoardStartStageResult {
+        effective_assurance: None,
         card_id: WorkflowCardId::new(&detail.card.card_id)
             .map_err(|e| internal_err(&e.to_string()))?,
         revision: u64::try_from(detail.card.revision.max(1)).unwrap_or(1),

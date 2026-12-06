@@ -73,6 +73,8 @@ pub struct CliImportPlannedCheckSeed<'a> {
 /// Historical check receipt seed derived from `.legion-cli/workflow/execution.yaml`.
 #[derive(Debug, Clone)]
 pub struct CliImportCheckReceiptSeed<'a> {
+    pub spec_digest: Option<&'a str>,
+    pub plan_digest: Option<&'a str>,
     pub id: &'a str,
     pub check_id: &'a str,
     pub criterion_id: Option<&'a str>,

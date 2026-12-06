@@ -12,38 +12,47 @@ use serde_json::{Value, json};
 
 use super::AppState;
 use super::mcp_milestones::McpCallerContext;
+use super::mcp_workflow_board_role::WorkflowStageRole;
 
 pub(super) struct BoundStageContext {
     pub(super) stage_run: StageRunRow,
     pub(super) planning: CardPlanningDetail,
 }
 
+impl BoundStageContext {
+    pub(super) fn is_paused(&self) -> bool {
+        self.stage_run.status == "paused" || self.planning.card_detail.card.status == "paused"
+    }
+
+    pub(super) fn allowed_proposal_kinds(
+        &self,
+        requires_delegation: bool,
+    ) -> &'static [&'static str] {
+        if self.is_paused() {
+            return &[];
+        }
+        WorkflowStageRole::for_stage(&self.stage_run.stage)
+            .map_or(&[], |role| role.proposal_kinds(requires_delegation))
+    }
+}
+
 pub(super) fn list_board_tools(name: &dyn Fn(&str) -> String) -> Vec<Value> {
-    vec![
-        json!({
-            "name": name("workflow_board_read_brief"),
-            "description": "Read the active workflow-board stage brief, spec, exploration decisions, challenge receipt, and plan context for this stage thread's bound card.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "cardId": { "type": "string", "description": "Optional card ID check; must match the card bound to this stage thread." }
-                }
-            }
-        }),
-        json!({
-            "name": name("workflow_board_propose"),
-            "description": "Propose a bounded spec update, exploration decision/round, challenge concern/synthesis, or plan update for this stage thread's bound card without bypassing human approval gates.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "cardId": { "type": "string", "description": "Optional card ID check; must match the card bound to this stage thread." },
-                    "stage": { "type": "string", "enum": ["spec", "plan", "execute", "review"] },
-                    "kind": { "type": "string", "enum": ["spec", "explore", "challenge", "plan", "execute", "check", "review"] },
-                    "expectedRevision": { "type": "integer", "minimum": 1 }
-                }
-            }
-        }),
-    ]
+    static DEFINITIONS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+    DEFINITIONS
+        .get_or_init(|| {
+            serde_json::from_str(include_str!("mcp_workflow_board_tools.json"))
+                .expect("bundled workflow board tool definitions must be valid JSON")
+        })
+        .iter()
+        .cloned()
+        .map(|mut tool| {
+            let suffix = tool["name"]
+                .as_str()
+                .expect("workflow board tool suffix is required");
+            tool["name"] = Value::String(name(suffix));
+            tool
+        })
+        .collect()
 }
 
 pub(super) fn resolve_bound_stage_context(
@@ -109,6 +118,12 @@ pub(super) fn resolve_bound_stage_context(
             "Thread `{thread_id}` is not an active workflow-board stage thread; board tools are restricted to bound stage runs."
         )
     })?;
+
+    if let Some(managed) = &caller.managed_stage_run_id
+        && (managed != &stage_run.id || stage_run.stage != "spec" || stage_run.status != "running")
+    {
+        return Err("Managed Spec authorization no longer matches this run.".to_owned());
+    }
 
     if !matches!(
         stage_run.status.as_str(),
@@ -179,10 +194,20 @@ pub(super) fn handle_read_brief(
         })
         .ok();
 
+    let requires_delegation = caller.managed_stage_run_id.is_some();
+    let allowed = if let Some(authority) = &caller.draft_authority {
+        authority.allowed_proposal_kinds().to_vec()
+    } else {
+        ctx.allowed_proposal_kinds(requires_delegation).to_vec()
+    };
     Ok(json!({
         "cardId": ctx.stage_run.card_id,
         "stage": ctx.stage_run.stage,
         "stageRunId": ctx.stage_run.id,
+        "stageStatus": ctx.stage_run.status,
+        "role": WorkflowStageRole::for_stage(&ctx.stage_run.stage).map(WorkflowStageRole::name),
+        "allowedProposalKinds": allowed,
+        "proposalRequiresDelegation": requires_delegation,
         "revision": detail.summary.revision,
         "briefArtifactKey": brief_artifact.as_ref().map(|a| a.key.as_str()),
         "briefMarkdown": brief_artifact.as_ref().map(|a| a.content.as_str()),

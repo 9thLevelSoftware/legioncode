@@ -110,9 +110,25 @@ impl ProjectWorkflowBoardService {
         input: &WorkflowBoardRecordManualAcceptanceInput,
         caller_kind: &str,
     ) -> Result<WorkflowBoardRecordManualAcceptanceResult, WorkflowBoardRequestError> {
-        record_manual_acceptance_impl(self.orchestrator_ref(), input, caller_kind, |pid| {
+        record_manual_acceptance_impl(self.orchestrator_ref(), input, caller_kind, None, |pid| {
             self.notify_project_change(pid);
         })
+        .await
+    }
+
+    pub async fn record_manual_acceptance_authenticated(
+        &self,
+        input: &WorkflowBoardRecordManualAcceptanceInput,
+        actor: &str,
+        session: &str,
+    ) -> Result<WorkflowBoardRecordManualAcceptanceResult, WorkflowBoardRequestError> {
+        record_manual_acceptance_impl(
+            self.orchestrator_ref(),
+            input,
+            actor,
+            Some(session),
+            |pid| self.notify_project_change(pid),
+        )
         .await
     }
 
@@ -122,9 +138,16 @@ impl ProjectWorkflowBoardService {
         input: &WorkflowBoardApproveDeliveryInput,
         caller_kind: &str,
     ) -> Result<WorkflowBoardApproveDeliveryResult, WorkflowBoardRequestError> {
-        approve_delivery_impl(self.orchestrator_ref(), input, caller_kind, |pid| {
-            self.notify_project_change(pid);
-        })
+        approve_delivery_impl(
+            self.orchestrator_ref(),
+            input,
+            caller_kind,
+            None,
+            self.component_asset_catalog_path(),
+            |pid| {
+                self.notify_project_change(pid);
+            },
+        )
         .await
     }
 
@@ -194,7 +217,7 @@ impl ProjectWorkflowBoardService {
         verdict: &str,
         summary: Option<&str>,
         findings: &[RawReviewFindingTuple],
-    ) -> Result<WorkflowCardDetail, WorkflowBoardRequestError> {
+    ) -> Result<(WorkflowCardDetail, String), WorkflowBoardRequestError> {
         record_review_from_stage_impl(
             self.orchestrator_ref(),
             self.workflow_manager_ref(),
@@ -226,5 +249,35 @@ impl ProjectWorkflowBoardService {
         apply_cli_import_impl(self.orchestrator_ref(), input, |pid| {
             self.notify_project_change(pid);
         })
+    }
+
+    pub fn adopt_assessed_cli_draft_authenticated(
+        &self,
+        input: &legion_contracts::workflow_board::WorkflowBoardAdoptAssessedCliDraftInput,
+        actor: &str,
+        session: &str,
+    ) -> Result<WorkflowBoardApplyCliImportResult, WorkflowBoardRequestError> {
+        crate::workflow_board_cli_import::adopt_assessed_cli_draft_impl(
+            self.orchestrator_ref(),
+            input,
+            actor,
+            session,
+            |project| self.notify_project_change(project),
+        )
+    }
+
+    pub fn adopt_cli_draft_authenticated(
+        &self,
+        input: &legion_contracts::workflow_board::WorkflowBoardAdoptCliDraftInput,
+        actor: &str,
+        session: &str,
+    ) -> Result<WorkflowBoardApplyCliImportResult, WorkflowBoardRequestError> {
+        crate::workflow_board_cli_import::adopt_cli_draft_impl(
+            self.orchestrator_ref(),
+            input,
+            actor,
+            session,
+            |project| self.notify_project_change(project),
+        )
     }
 }

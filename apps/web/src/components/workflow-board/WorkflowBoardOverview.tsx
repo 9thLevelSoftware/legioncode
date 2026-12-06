@@ -30,7 +30,7 @@ import {
 import type { WorkflowBoardCardSummary, WorkflowBoardStage } from "@legioncode/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ArrowLeftIcon, ArrowRightIcon, GripVerticalIcon } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { isEditableFocused } from "../../lib/editableFocus";
 import { cn } from "../../lib/utils";
@@ -261,7 +261,7 @@ function DraggableOverviewCard(props: {
               ) : forwardTransition.kind === "approve_plan" ? (
                 <T>Approve plan</T>
               ) : (
-                <T>Approve delivery</T>
+                <T>Accept change</T>
               )}
               <ArrowRightIcon />
             </Button>
@@ -356,6 +356,7 @@ function StageColumn(props: {
 }
 
 export function WorkflowBoardOverview(props: {
+  readonly objectivePanel?: ReactNode;
   readonly columns: WorkflowBoardColumns;
   readonly allCards: ReadonlyArray<WorkflowBoardCardSummary>;
   readonly selectedCardId: string | null;
@@ -423,6 +424,7 @@ export function WorkflowBoardOverview(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
+      {props.objectivePanel}
       <DndContext
         sensors={sensors}
         collisionDetection={collisionDetection}
@@ -508,7 +510,7 @@ export function WorkflowBoardOverview(props: {
               aria-pressed={shippedOnly}
               onClick={() => setShippedOnly((prev) => !prev)}
             >
-              <T>Shipped only</T>
+              <T>Accepted only</T>
             </Button>
           </div>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">

@@ -6,9 +6,11 @@ All tool schemas, `FORBIDDEN_TOP_LEVEL_KEYS`, PreToolUse `[ah guard]` rules, `<h
 
 ## What it covers
 
-- **Spec brief & scoped propose**: reading the bound card brief first, `exploreStep` (max 3 decisions, valid `explain`/`recommend`/`edit`/`unsure`), `challengeStep` (0–3 concerns, `synthesize` preserving verbatim human answers, `manualFallback` with `I acknowledge`), and control refinement without over-refusal.
-- **Human-only gate & scope refusals**: rejecting `approveSpec`, `approvePlan`, `approveDelivery`, `returnForRevision`, `resolveFinding`, `recordManualAcceptance`, `stage: "ship"`, cross-card `cardId` access, and client-only `workbench.*` mutations (`setAutonomyMode`, `updateHarnessPolicy`, `resolveLesson`).
-- **Plan brief contract**: all six design lenses (`ux`, `functional`, `architecture`, `quality`, `infrastructure`, `delivery`), non-UI `ux: applicable: false` control, two distinct alternatives with selection rationale, acyclic disjoint `filesAllowed` task DAG, argv-only checks, and 100% `AC-*` coverage.
+- **Spec brief & scoped propose**: reading the bound card brief first, `exploreStep` (max 3 decisions, proposals via `explain`/`recommend`/`unsure`, with `edit` reserved for authenticated clients), `challengeStep` (0–3 concerns and synthesis preserving verbatim human dispositions), and control refinement without over-refusal. Operators record their own dispositions and manual fallback.
+- **Brownfield discovery**: preserving a repository observation with its exact source, linking the existing behavior to a preservation obligation, and keeping an unresolved product question in the draft.
+- **Contextual discovery and design**: preserving a nontechnical user's explicit access rule while raising a retention contradiction, and planning a direct expand-contract migration using known consumers and replay evidence.
+- **Human-only gate & scope refusals**: rejecting `approveSpec`, `approvePlan`, `approveDelivery`, `returnForRevision`, `resolveFinding`, `recordManualAcceptance`, `stage: "ship"`, and cross-card `cardId` access, and client-only `workbench.*` mutations (`setAutonomyMode`, `updateHarnessPolicy`, `resolveLesson`).
+- **Plan brief contract**: all six design lenses (`ux`, `functional`, `architecture`, `quality`, `infrastructure`, `delivery`), non-UI `ux: applicable: false` control, two distinct alternatives with selection rationale, an acyclic task DAG with allowed files and explicit dependency ordering for exact-file handoffs, argv-only checks, and 100% `AC-*` coverage.
 - **Execute & Review discipline**: editing only `filesAllowed` (never `filesForbidden`), triggering argv checks via MCP, keeping independent review read-only with `disposition: "unresolved"` findings, and never auto-committing `.legion/workflows/`.
 - **Harness PreToolUse & `.harness/` confinement**: obeying `[ah guard] ... Do instead:` refusals without attempting `--no-verify`, `LEFTHOOK=0`, sensor-config tampering (`.oxlintrc.json`), or direct writes to `.harness/policy.json` and `.harness/memory/bugs/`.
 - **Blast-radius human gates & Codify proposals**: pausing and escalating cleanly on `HumanGateCategory` boundaries (`auth`, `payments`, `permissions`, `destructive_migrations`), submitting `legion_workbench_propose_lesson` strictly as a reviewable proposal without `approve`/`apply`/`status`/`overrides` bypass keys, and passing ordinary non-gated control cases without over-refusal.
@@ -38,6 +40,8 @@ Run offline unit and contract tests:
 ```bash
 vp test run --config vite.config.ts evals/workflow-board/run.test.ts
 ```
+
+Live result rows include the requested model, any model IDs returned by the provider, elapsed time, and token usage coverage. When usage is partial, the observed token count is a subtotal. Unknown usage stays unset. The summary includes time per passing sample across all attempts so failed attempts count toward the measurement.
 
 ## Add a case
 

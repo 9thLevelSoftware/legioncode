@@ -56,7 +56,7 @@ pub(crate) async fn handle_mcp(State(state): State<Arc<AppState>>, req: Request)
             resp
         }
         Ok(McpGateOutcome::TerminateSession) => StatusCode::NO_CONTENT.into_response(),
-        Ok(McpGateOutcome::JsonRpcPost) => handle_mcp_post(&state, req).await,
+        Ok(McpGateOutcome::JsonRpcPost) => Box::pin(handle_mcp_post(&state, req)).await,
     }
 }
 
@@ -135,7 +135,10 @@ async fn handle_mcp_post(state: &Arc<AppState>, req: Request) -> Response {
         }
         "tools/list" | "tools/call" | "events/list" | "events/poll" | "events/stream"
         | "events/subscribe" => {
-            dispatch_authenticated_mcp(state, &headers, method, id, &params).await
+            Box::pin(dispatch_authenticated_mcp(
+                state, &headers, method, id, &params,
+            ))
+            .await
         }
         _ => (
             StatusCode::OK,
@@ -163,6 +166,15 @@ async fn dispatch_authenticated_mcp(
         )
             .into_response();
     };
+    if (caller.managed_stage_run_id.is_some() || caller.draft_authority.is_some())
+        && !matches!(method, "tools/list" | "tools/call")
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "forbidden", "message": "Managed Spec authorization is limited to Spec tools." })),
+        )
+            .into_response();
+    }
     match method {
         "events/list" => handle_events_list(state, &caller, &id),
         "events/poll" => handle_events_poll(state, &caller, headers, &id, params),

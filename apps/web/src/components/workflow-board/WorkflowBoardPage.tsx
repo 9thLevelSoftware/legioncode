@@ -1,3 +1,4 @@
+import { WorkflowBoardAuthoringDrafts } from "./WorkflowBoardAuthoringDrafts";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@legioncode/client-runtime/environment";
 import { isHarnessWorkbenchEnabled } from "@legioncode/client-runtime/workbench";
@@ -17,6 +18,13 @@ import {
   workflowBoardSpecApprovalLabel,
   workflowBoardSpecApprovalState,
   workflowBoardStageLabel,
+  isProjectProductWorkflowSupported,
+  isProjectDecisionsWorkflowSupported,
+  isProjectDesignWorkflowSupported,
+  isProjectReleaseWorkflowSupported,
+  isManagedReleaseDeliverySupported,
+  isExecutionObjectiveSupported,
+  isAcceptanceMethodCatalogSupported,
 } from "@legioncode/client-runtime/workflow-board";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -58,8 +66,6 @@ import {
   toggleWorkflowPaneTab,
   type WorkflowPaneState,
 } from "../workflows/workflowPane.logic";
-
-const WorkflowPane = lazy(() => import("../workflows/WorkflowPane"));
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -70,7 +76,12 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { WorkflowBoardCardWorkspace } from "./WorkflowBoardCardWorkspace";
 import { WorkflowBoardCliImportDialog } from "./WorkflowBoardCliImportDialog";
 import { WorkflowBoardCreateCardDialog } from "./WorkflowBoardCreateCardDialog";
+import { WorkflowBoardDecisionsWorkspace } from "./WorkflowBoardDecisionsWorkspace";
+import { WorkflowBoardDesignWorkspace } from "./WorkflowBoardDesignWorkspace";
 import { WorkflowBoardOverview } from "./WorkflowBoardOverview";
+import { WorkflowBoardExecutionObjective } from "./WorkflowBoardExecutionObjective";
+import { WorkflowBoardProductWorkspace } from "./WorkflowBoardProductWorkspace";
+import { WorkflowBoardReleaseWorkspace } from "./WorkflowBoardReleaseWorkspace";
 import {
   WorkflowBoardTransitionDialog,
   type WorkflowBoardPendingTransition,
@@ -80,6 +91,8 @@ import {
   type WorkflowBoardSearch,
   type WorkflowBoardTab,
 } from "./workflowBoard.logic";
+
+const WorkflowPane = lazy(() => import("../workflows/WorkflowPane"));
 
 function BoardNotice(props: { readonly title: string; readonly description: ReactNode }) {
   return (
@@ -189,7 +202,9 @@ export function WorkflowBoardPage() {
 
   const boardEnabled =
     target.availability === "enabled" && activeEnvironmentId !== null && activeProjectId !== null;
-
+  const environment =
+    activeEnvironmentId !== null ? serverConfigs.get(activeEnvironmentId)?.environment : undefined;
+  const capabilities = environment?.capabilities;
   const activeServerConfig =
     activeEnvironmentId !== null ? serverConfigs.get(activeEnvironmentId) : undefined;
   const workbenchSupported =
@@ -197,14 +212,46 @@ export function WorkflowBoardPage() {
     canReadBoard &&
     isHarnessWorkbenchEnabled({
       settings: activeServerConfig?.settings,
-      capabilities: activeServerConfig?.environment.capabilities,
+      capabilities,
     });
 
   const activeLayer: WorkbenchLayer = resolveWorkbenchLayer(search.layer, "overview");
+  const productTargetSupported = isProjectProductWorkflowSupported(capabilities);
+  const decisionsSupported = isProjectDecisionsWorkflowSupported(capabilities);
+  const designSupported = isProjectDesignWorkflowSupported(capabilities);
+  const releaseSupported = isProjectReleaseWorkflowSupported(capabilities);
+  const workflowContextAvailable = (capabilities?.projectProductWorkflowVersion ?? 0) >= 7;
 
   const snapshotQuery = useEnvironmentQuery(
     boardEnabled && canReadBoard
       ? workflowBoard.boardSnapshot({
+          environmentId: activeEnvironmentId,
+          input: { projectId: activeProjectId },
+        })
+      : null,
+  );
+
+  const productTargetQuery = useEnvironmentQuery(
+    boardEnabled && productTargetSupported && canReadBoard
+      ? workflowBoard.productTarget({
+          environmentId: activeEnvironmentId,
+          input: { projectId: activeProjectId },
+        })
+      : null,
+  );
+
+  const designQuery = useEnvironmentQuery(
+    boardEnabled && designSupported && canReadBoard && search.design
+      ? workflowBoard.design({
+          environmentId: activeEnvironmentId,
+          input: { projectId: activeProjectId },
+        })
+      : null,
+  );
+
+  const releaseQuery = useEnvironmentQuery(
+    boardEnabled && releaseSupported && canReadBoard && search.release
+      ? workflowBoard.release({
           environmentId: activeEnvironmentId,
           input: { projectId: activeProjectId },
         })
@@ -249,7 +296,20 @@ export function WorkflowBoardPage() {
   );
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
 
-  const activeTab: WorkflowBoardTab = search.stage ?? "overview";
+  const boardTabs: readonly WorkflowBoardTab[] = productTargetSupported
+    ? [
+        "overview",
+        "product",
+        ...(designSupported ? ["design" as const] : []),
+        ...(decisionsSupported ? ["decisions" as const] : []),
+        ...WORKFLOW_BOARD_STAGES,
+        ...(releaseSupported ? ["release" as const] : []),
+      ]
+    : BOARD_TABS;
+  const projectTab = (["release", "design", "decisions", "product"] as const).find(
+    (tab) => boardTabs.includes(tab) && search[tab],
+  );
+  const activeTab: WorkflowBoardTab = projectTab ?? search.stage ?? "overview";
 
   const updateSearch = (next: WorkflowBoardSearch) => {
     void navigate({
@@ -260,21 +320,15 @@ export function WorkflowBoardPage() {
     });
   };
 
-  const baseBoardParams = (): WorkflowBoardSearch => ({
-    ...(activeEnvironmentId !== null ? { env: activeEnvironmentId } : {}),
-    ...(activeProjectId !== null ? { projectId: activeProjectId } : {}),
-    ...(selectedCardId !== null ? { card: selectedCardId } : {}),
-    ...(search.stage !== undefined ? { stage: search.stage } : {}),
-  });
-
-  const selectLayer = (nextLayer: WorkbenchLayer) => {
-    updateSearch({
-      ...baseBoardParams(),
-      ...(nextLayer === "overview" ? {} : { layer: nextLayer }),
-    });
-  };
-
   const selectTab = (tab: WorkflowBoardTab) => {
+    if (tab === "product" || tab === "design" || tab === "decisions" || tab === "release") {
+      updateSearch({
+        ...(activeEnvironmentId !== null ? { env: activeEnvironmentId } : {}),
+        ...(activeProjectId !== null ? { projectId: activeProjectId } : {}),
+        [tab]: true,
+      });
+      return;
+    }
     updateSearch({
       ...(activeEnvironmentId !== null ? { env: activeEnvironmentId } : {}),
       ...(activeProjectId !== null ? { projectId: activeProjectId } : {}),
@@ -285,16 +339,16 @@ export function WorkflowBoardPage() {
 
   const handleTabListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const currentIndex = BOARD_TABS.indexOf(activeTab);
+    const currentIndex = boardTabs.indexOf(activeTab);
     let nextTab: WorkflowBoardTab | undefined;
     if (event.key === "ArrowRight") {
-      nextTab = BOARD_TABS[(currentIndex + 1) % BOARD_TABS.length];
+      nextTab = boardTabs[(currentIndex + 1) % boardTabs.length];
     } else if (event.key === "ArrowLeft") {
-      nextTab = BOARD_TABS[(currentIndex - 1 + BOARD_TABS.length) % BOARD_TABS.length];
+      nextTab = boardTabs[(currentIndex - 1 + boardTabs.length) % boardTabs.length];
     } else if (event.key === "Home") {
-      nextTab = BOARD_TABS[0];
+      nextTab = boardTabs[0];
     } else if (event.key === "End") {
-      nextTab = BOARD_TABS[BOARD_TABS.length - 1];
+      nextTab = boardTabs[boardTabs.length - 1];
     }
     if (nextTab === undefined) return;
     event.preventDefault();
@@ -309,6 +363,20 @@ export function WorkflowBoardPage() {
       ...(activeProjectId !== null ? { projectId: activeProjectId } : {}),
       card: cardId,
       ...(nextStage === undefined ? {} : { stage: nextStage }),
+    });
+  };
+
+  const baseBoardParams = (): WorkflowBoardSearch => ({
+    ...(activeEnvironmentId !== null ? { env: activeEnvironmentId } : {}),
+    ...(activeProjectId !== null ? { projectId: activeProjectId } : {}),
+    ...(selectedCardId !== null ? { card: selectedCardId } : {}),
+    ...(search.stage !== undefined ? { stage: search.stage } : {}),
+  });
+
+  const selectLayer = (nextLayer: WorkbenchLayer) => {
+    updateSearch({
+      ...baseBoardParams(),
+      ...(nextLayer === "overview" ? {} : { layer: nextLayer }),
     });
   };
 
@@ -341,7 +409,11 @@ export function WorkflowBoardPage() {
   const allCards = snapshotQuery.data?.cards ?? [];
   const columns = groupWorkflowBoardCards(allCards);
   const activeStageCards =
-    activeTab === "overview"
+    activeTab === "overview" ||
+    activeTab === "product" ||
+    activeTab === "design" ||
+    activeTab === "release" ||
+    activeTab === "decisions"
       ? []
       : activeTab === "ship"
         ? shipSidebarFilter === "active"
@@ -416,8 +488,12 @@ export function WorkflowBoardPage() {
             updateSearch({
               env: picked.environmentId,
               projectId: picked.id,
-              ...(search.stage !== undefined ? { stage: search.stage } : {}),
               ...(activeLayer === "overview" ? {} : { layer: activeLayer }),
+              ...(projectTab !== undefined
+                ? { [projectTab]: true }
+                : search.stage !== undefined
+                  ? { stage: search.stage }
+                  : {}),
             });
           }}
         >
@@ -466,250 +542,588 @@ export function WorkflowBoardPage() {
     </WorkspacePageHeader>
   );
 
-  const overviewBody =
-    target.group === null && !allProjectSnapshotsReady ? (
-      <p className="p-6 text-sm text-muted-foreground" role="status">
-        <T>Loading workflow board…</T>
-      </p>
-    ) : target.group === null ||
-      activeMember === null ||
-      activeEnvironmentId === null ||
-      activeProjectId === null ? (
-      <BoardNotice
-        title={projectNotFoundNotice.title}
-        description={projectNotFoundNotice.description}
-      />
-    ) : target.availability === "loading" ? (
-      <p className="p-6 text-sm text-muted-foreground" role="status">
-        <T>Loading workflow board…</T>
-      </p>
-    ) : availabilityNotice !== null ? (
-      <BoardNotice
-        title={availabilityNotice.title}
-        description={
-          availabilityNotice.action === "open-labs-settings" ? (
-            <T>
-              Enable Workflows in{" "}
-              <Link
-                to="/settings/labs"
-                className="rounded-sm underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                Settings → Labs
-              </Link>{" "}
-              to use the project workflow board.
-            </T>
-          ) : (
-            availabilityNotice.description
-          )
-        }
-      />
-    ) : !canReadBoard ? (
-      <BoardNotice
-        title={readPermissionNotice.title}
-        description={readPermissionNotice.description}
-      />
-    ) : (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div
-          role="tablist"
-          aria-label={gt("Workflow board stages")}
-          onKeyDown={handleTabListKeyDown}
-          className="flex shrink-0 items-center gap-1 border-b px-4 py-2"
-        >
-          <Button
-            id="workflow-board-tab-overview"
-            role="tab"
-            type="button"
-            size="xs"
-            variant={activeTab === "overview" ? "secondary" : "ghost"}
-            aria-selected={activeTab === "overview"}
-            aria-controls="workflow-board-tabpanel-overview"
-            tabIndex={activeTab === "overview" ? 0 : -1}
-            onClick={() => selectTab("overview")}
+  const overviewBody = (
+    <>
+      {target.group === null && !allProjectSnapshotsReady ? (
+        <p className="p-6 text-sm text-muted-foreground" role="status">
+          <T>Loading workflow board…</T>
+        </p>
+      ) : target.group === null ||
+        activeMember === null ||
+        activeEnvironmentId === null ||
+        activeProjectId === null ? (
+        <BoardNotice
+          title={projectNotFoundNotice.title}
+          description={projectNotFoundNotice.description}
+        />
+      ) : target.availability === "loading" ? (
+        <p className="p-6 text-sm text-muted-foreground" role="status">
+          <T>Loading workflow board…</T>
+        </p>
+      ) : availabilityNotice !== null ? (
+        <BoardNotice
+          title={availabilityNotice.title}
+          description={
+            availabilityNotice.action === "open-labs-settings" ? (
+              <T>
+                Enable Workflows in{" "}
+                <Link
+                  to="/settings/labs"
+                  className="rounded-sm underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  Settings → Labs
+                </Link>{" "}
+                to use the project workflow board.
+              </T>
+            ) : (
+              availabilityNotice.description
+            )
+          }
+        />
+      ) : !canReadBoard ? (
+        <BoardNotice
+          title={readPermissionNotice.title}
+          description={readPermissionNotice.description}
+        />
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div
+            role="tablist"
+            aria-label={gt("Workflow board stages")}
+            onKeyDown={handleTabListKeyDown}
+            className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-4 py-2"
           >
-            <T>Overview</T>
-          </Button>
-          {WORKFLOW_BOARD_STAGES.map((stage) => (
             <Button
-              key={stage}
-              id={`workflow-board-tab-${stage}`}
+              id="workflow-board-tab-overview"
               role="tab"
               type="button"
               size="xs"
-              variant={activeTab === stage ? "secondary" : "ghost"}
-              aria-selected={activeTab === stage}
-              aria-controls={`workflow-board-tabpanel-${stage}`}
-              tabIndex={activeTab === stage ? 0 : -1}
-              onClick={() => selectTab(stage)}
+              variant={activeTab === "overview" ? "secondary" : "ghost"}
+              aria-selected={activeTab === "overview"}
+              aria-controls="workflow-board-tabpanel-overview"
+              tabIndex={activeTab === "overview" ? 0 : -1}
+              onClick={() => selectTab("overview")}
             >
-              {workflowBoardStageLabel(stage, messages)} ({columns[stage].length})
+              <T>Overview</T>
             </Button>
-          ))}
-        </div>
-
-        <div
-          role="tabpanel"
-          id={`workflow-board-tabpanel-${activeTab}`}
-          aria-labelledby={`workflow-board-tab-${activeTab}`}
-          className="flex min-h-0 flex-1 flex-col"
-        >
-          {snapshotQuery.error !== null ? (
-            <BoardNotice
-              title={gt("Could not load workflow board")}
-              description={snapshotQuery.error}
-            />
-          ) : snapshotQuery.data === null ? (
-            <p className="p-6 text-sm text-muted-foreground" role="status">
-              <T>Loading workflow board…</T>
-            </p>
-          ) : activeTab === "overview" ? (
-            <WorkflowBoardOverview
-              columns={columns}
-              allCards={allCards}
-              selectedCardId={selectedCardId}
-              canOperate={canCreateCard}
-              onSelectTab={selectTab}
-              onSelectCard={(picked) => selectCard(picked.cardId, picked.stage)}
-              onRequestTransition={(card, transition) => setPendingTransition({ card, transition })}
-            />
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-              <div
-                {...workspaceAreaProps(
-                  "board-stage-list",
-                  1,
-                  workflowBoardStageLabel(activeTab, messages),
-                )}
-                className="flex min-h-0 w-full shrink-0 flex-col gap-2 overflow-y-auto border-b p-3 md:w-72 md:border-e md:border-b-0"
+            {productTargetSupported ? (
+              <Button
+                id="workflow-board-tab-product"
+                role="tab"
+                type="button"
+                size="xs"
+                variant={activeTab === "product" ? "secondary" : "ghost"}
+                aria-selected={activeTab === "product"}
+                aria-controls="workflow-board-tabpanel-product"
+                tabIndex={activeTab === "product" ? 0 : -1}
+                onClick={() => selectTab("product")}
               >
-                <div className="flex items-center justify-between px-1">
-                  <h2 className="text-xs font-semibold uppercase text-muted-foreground">
-                    {workflowBoardStageLabel(activeTab, messages)}
-                  </h2>
-                  <Badge variant="outline" size="sm">
-                    {activeStageCards.length}
-                  </Badge>
-                </div>
-                {activeTab === "ship" &&
-                (columns.ship.length > 0 || columns.completed.length > 0) ? (
-                  <div
-                    role="group"
-                    aria-label={gt("Filter Ship cards")}
-                    className="flex flex-wrap items-center gap-1 px-1"
-                  >
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={shipSidebarFilter === "all" ? "secondary" : "ghost"}
-                      aria-pressed={shipSidebarFilter === "all"}
-                      onClick={() => setShipSidebarFilter("all")}
-                    >
-                      <T>All</T>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={shipSidebarFilter === "active" ? "secondary" : "ghost"}
-                      aria-pressed={shipSidebarFilter === "active"}
-                      onClick={() => setShipSidebarFilter("active")}
-                    >
-                      <T>In Ship</T>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={shipSidebarFilter === "shipped" ? "secondary" : "ghost"}
-                      aria-pressed={shipSidebarFilter === "shipped"}
-                      onClick={() => setShipSidebarFilter("shipped")}
-                    >
-                      <T>Shipped</T>
-                    </Button>
-                  </div>
-                ) : null}
-                {activeStageCards.length === 0 ? (
-                  <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed p-3">
-                    <p className="text-xs text-muted-foreground">
-                      <T>No cards in this stage.</T>
-                    </p>
-                    {activeTab === "spec" ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={!canCreateCard}
-                          onClick={() => setCreateOpen(true)}
-                        >
-                          <PlusIcon />
-                          <T>New card</T>
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={!canCreateCard}
-                          onClick={() => setImportOpen(true)}
-                        >
-                          <FolderInputIcon />
-                          <T>Import CLI project</T>
-                        </Button>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  activeStageCards.map((card) => (
-                    <StageSidebarCardButton
-                      key={card.cardId}
-                      card={card}
-                      selected={selectedCardId === card.cardId}
-                      onSelect={(picked) => selectCard(picked.cardId, activeTab)}
-                    />
-                  ))
-                )}
-              </div>
+                <T>Product</T>
+              </Button>
+            ) : null}
+            {designSupported ? (
+              <Button
+                id="workflow-board-tab-design"
+                role="tab"
+                type="button"
+                size="xs"
+                variant={activeTab === "design" ? "secondary" : "ghost"}
+                aria-selected={activeTab === "design"}
+                aria-controls="workflow-board-tabpanel-design"
+                tabIndex={activeTab === "design" ? 0 : -1}
+                onClick={() => selectTab("design")}
+              >
+                <T>Design</T>
+              </Button>
+            ) : null}
+            {decisionsSupported ? (
+              <Button
+                id="workflow-board-tab-decisions"
+                role="tab"
+                type="button"
+                size="xs"
+                variant={activeTab === "decisions" ? "secondary" : "ghost"}
+                aria-selected={activeTab === "decisions"}
+                aria-controls="workflow-board-tabpanel-decisions"
+                tabIndex={activeTab === "decisions" ? 0 : -1}
+                onClick={() => selectTab("decisions")}
+              >
+                <T>Decisions</T>
+              </Button>
+            ) : null}
+            {WORKFLOW_BOARD_STAGES.map((stage) => (
+              <Button
+                key={stage}
+                id={`workflow-board-tab-${stage}`}
+                role="tab"
+                type="button"
+                size="xs"
+                variant={activeTab === stage ? "secondary" : "ghost"}
+                aria-selected={activeTab === stage}
+                aria-controls={`workflow-board-tabpanel-${stage}`}
+                tabIndex={activeTab === stage ? 0 : -1}
+                onClick={() => selectTab(stage)}
+              >
+                {workflowBoardStageLabel(stage, messages)} ({columns[stage].length})
+              </Button>
+            ))}
+            {releaseSupported ? (
+              <Button
+                id="workflow-board-tab-release"
+                role="tab"
+                type="button"
+                size="xs"
+                variant={activeTab === "release" ? "secondary" : "ghost"}
+                aria-selected={activeTab === "release"}
+                aria-controls="workflow-board-tabpanel-release"
+                tabIndex={activeTab === "release" ? 0 : -1}
+                onClick={() => selectTab("release")}
+              >
+                <T>Verification &amp; Release</T>
+              </Button>
+            ) : null}
+          </div>
 
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                {selectedCardId === null ? (
-                  <BoardNotice
-                    title={gt("Select a card")}
-                    description={gt("Pick a card from this stage or create a new card.")}
-                  />
-                ) : cardDetailQuery.error !== null ? (
-                  <BoardNotice
-                    title={gt("Could not load card")}
-                    description={cardDetailQuery.error}
-                  />
-                ) : cardDetailQuery.data === null ? (
-                  <p className="p-6 text-sm text-muted-foreground" role="status">
-                    <T>Loading card…</T>
-                  </p>
-                ) : (
-                  <WorkflowBoardCardWorkspace
-                    key={`${activeEnvironmentId}:${activeProjectId}:${cardDetailQuery.data.cardId}`}
-                    environmentId={activeEnvironmentId}
-                    projectId={activeProjectId}
-                    workspaceRoot={activeMember.workspaceRoot}
-                    card={cardDetailQuery.data}
-                    requestedStage={search.stage}
-                    inspectShipNonce={inspectShipNonce}
-                    providers={providers}
-                    settings={serverSettings}
-                    existingWorktreePaths={existingWorktreePaths}
-                    onStageStarted={(_threadId: ThreadId) => {
-                      cardDetailQuery.refresh();
-                    }}
-                    onCardRefresh={() => {
-                      cardDetailQuery.refresh();
-                    }}
-                    onRequestTransition={(card, transition) =>
-                      setPendingTransition({ card, transition })
-                    }
-                  />
-                )}
+          <div
+            role="tabpanel"
+            id={`workflow-board-tabpanel-${activeTab}`}
+            aria-labelledby={`workflow-board-tab-${activeTab}`}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            {activeTab === "decisions" ? (
+              <WorkflowBoardDecisionsWorkspace
+                key={JSON.stringify([activeEnvironmentId, activeProjectId])}
+                environmentId={activeEnvironmentId}
+                projectId={activeProjectId}
+                onOpenCard={(cardId, decisionId) =>
+                  updateSearch({
+                    env: activeEnvironmentId,
+                    projectId: activeProjectId,
+                    card: cardId,
+                    stage: "spec",
+                    decision: decisionId,
+                  })
+                }
+              />
+            ) : activeTab === "design" ? (
+              designQuery.error !== null ? (
+                <BoardNotice title={gt("Could not load design")} description={designQuery.error} />
+              ) : designQuery.data === null ? (
+                <p className="p-6 text-sm text-muted-foreground" role="status">
+                  <T>Loading design…</T>
+                </p>
+              ) : (
+                <WorkflowBoardDesignWorkspace
+                  artifactDependenciesAvailable={
+                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 58
+                  }
+                  sourceInspectionAvailable={
+                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 16
+                  }
+                  key={JSON.stringify([activeEnvironmentId, activeProjectId])}
+                  environmentId={activeEnvironmentId}
+                  snapshot={designQuery.data}
+                  requirements={
+                    productTargetQuery.data?.accepted != null &&
+                    productTargetQuery.data.accepted.baselineId ===
+                      designQuery.data.currentBaselineId
+                      ? productTargetQuery.data.accepted.target.requirements
+                      : []
+                  }
+                  onRefresh={designQuery.refresh}
+                />
+              )
+            ) : activeTab === "release" ? (
+              releaseQuery.error !== null ? (
+                <BoardNotice
+                  title={gt("Could not load release candidates")}
+                  description={releaseQuery.error}
+                />
+              ) : releaseQuery.data === null ? (
+                <p className="p-6 text-sm text-muted-foreground" role="status">
+                  <T>Loading release candidates…</T>
+                </p>
+              ) : (
+                <WorkflowBoardReleaseWorkspace
+                  key={JSON.stringify([activeEnvironmentId, activeProjectId])}
+                  environmentId={activeEnvironmentId}
+                  snapshot={releaseQuery.data}
+                  classifiedObservationsAvailable={
+                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 27
+                  }
+                  ongoingObservationsAvailable={
+                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 24
+                  }
+                  gitIntegrationAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 28}
+                  nativeCheckAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 39}
+                  localDeliveryAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 60}
+                  integrationRefAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 52}
+                  integrationRefRecoveryAvailable={
+                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 53
+                  }
+                  managedDelivery={isManagedReleaseDeliverySupported(capabilities)}
+                  accessSetupSupported={(capabilities?.projectProductWorkflowVersion ?? 0) >= 9}
+                  releaseExceptionsAvailable={
+                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 12
+                  }
+                  target={
+                    productTargetQuery.data?.accepted != null &&
+                    productTargetQuery.data.accepted.baselineId ===
+                      releaseQuery.data.currentBaselineId
+                      ? productTargetQuery.data.accepted.target
+                      : null
+                  }
+                  onRefresh={releaseQuery.refresh}
+                  onOpenDecision={(cardId, decisionId) =>
+                    updateSearch({
+                      env: activeEnvironmentId,
+                      projectId: activeProjectId,
+                      card: cardId,
+                      stage: "spec",
+                      decision: decisionId,
+                    })
+                  }
+                />
+              )
+            ) : activeTab === "product" ? (
+              productTargetQuery.error !== null ? (
+                <BoardNotice
+                  title={gt("Could not load product target")}
+                  description={productTargetQuery.error}
+                />
+              ) : productTargetQuery.data === null || snapshotQuery.data === null ? (
+                <p className="p-6 text-sm text-muted-foreground" role="status">
+                  <T>Loading product target…</T>
+                </p>
+              ) : (
+                <WorkflowBoardProductWorkspace
+                  key={JSON.stringify([activeEnvironmentId, activeProjectId])}
+                  decisionLinksAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 15}
+                  archivedCliTitlesAvailable={
+                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 60
+                  }
+                  releaseExceptionsAvailable={
+                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 12
+                  }
+                  environmentId={activeEnvironmentId}
+                  projectId={activeProjectId}
+                  snapshot={productTargetQuery.data}
+                  cards={allCards}
+                  onOpenCard={(card) => selectCard(card.cardId, card.stage)}
+                  onRefresh={productTargetQuery.refresh}
+                />
+              )
+            ) : snapshotQuery.error !== null ? (
+              <BoardNotice
+                title={gt("Could not load workflow board")}
+                description={snapshotQuery.error}
+              />
+            ) : snapshotQuery.data === null ? (
+              <p className="p-6 text-sm text-muted-foreground" role="status">
+                <T>Loading workflow board…</T>
+              </p>
+            ) : activeTab === "overview" ? (
+              <WorkflowBoardOverview
+                objectivePanel={
+                  isExecutionObjectiveSupported(capabilities) ? (
+                    <WorkflowBoardExecutionObjective
+                      verificationAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 14
+                      }
+                      automaticVerificationAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 17
+                      }
+                      reviewAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 18}
+                      orderedReviewAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 31
+                      }
+                      shipAcceptanceAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 36
+                      }
+                      releaseIntegrationAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 38
+                      }
+                      releaseChecksAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 45
+                      }
+                      onOpenExecutionCard={(cardId) => selectCard(cardId, "execute")}
+                      key={JSON.stringify([activeEnvironmentId, activeProjectId])}
+                      environmentId={activeEnvironmentId}
+                      projectId={activeProjectId}
+                      cards={allCards}
+                    />
+                  ) : null
+                }
+                columns={columns}
+                allCards={allCards}
+                selectedCardId={selectedCardId}
+                canOperate={canCreateCard}
+                onSelectTab={selectTab}
+                onSelectCard={(picked) => selectCard(picked.cardId, picked.stage)}
+                onRequestTransition={(card, transition) =>
+                  setPendingTransition({ card, transition })
+                }
+              />
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+                <div
+                  {...workspaceAreaProps(
+                    "board-stage-list",
+                    1,
+                    workflowBoardStageLabel(activeTab, messages),
+                  )}
+                  className="flex min-h-0 w-full shrink-0 flex-col gap-2 overflow-y-auto border-b p-3 md:w-72 md:border-e md:border-b-0"
+                >
+                  <div className="flex items-center justify-between px-1">
+                    <h2 className="text-xs font-semibold uppercase text-muted-foreground">
+                      {workflowBoardStageLabel(activeTab, messages)}
+                    </h2>
+                    <Badge variant="outline" size="sm">
+                      {activeStageCards.length}
+                    </Badge>
+                  </div>
+                  {activeTab === "ship" &&
+                  (columns.ship.length > 0 || columns.completed.length > 0) ? (
+                    <div
+                      role="group"
+                      aria-label={gt("Filter Ship cards")}
+                      className="flex flex-wrap items-center gap-1 px-1"
+                    >
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={shipSidebarFilter === "all" ? "secondary" : "ghost"}
+                        aria-pressed={shipSidebarFilter === "all"}
+                        onClick={() => setShipSidebarFilter("all")}
+                      >
+                        <T>All</T>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={shipSidebarFilter === "active" ? "secondary" : "ghost"}
+                        aria-pressed={shipSidebarFilter === "active"}
+                        onClick={() => setShipSidebarFilter("active")}
+                      >
+                        <T>In Ship</T>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={shipSidebarFilter === "shipped" ? "secondary" : "ghost"}
+                        aria-pressed={shipSidebarFilter === "shipped"}
+                        onClick={() => setShipSidebarFilter("shipped")}
+                      >
+                        <T>Accepted</T>
+                      </Button>
+                    </div>
+                  ) : null}
+                  {activeStageCards.length === 0 ? (
+                    <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed p-3">
+                      <p className="text-xs text-muted-foreground">
+                        <T>No cards in this stage.</T>
+                      </p>
+                      {activeTab === "spec" ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={!canCreateCard}
+                            onClick={() => setCreateOpen(true)}
+                          >
+                            <PlusIcon />
+                            <T>New card</T>
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={!canCreateCard}
+                            onClick={() => setImportOpen(true)}
+                          >
+                            <FolderInputIcon />
+                            <T>Import CLI project</T>
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    activeStageCards.map((card) => (
+                      <StageSidebarCardButton
+                        key={card.cardId}
+                        card={card}
+                        selected={selectedCardId === card.cardId}
+                        onSelect={(picked) => selectCard(picked.cardId, activeTab)}
+                      />
+                    ))
+                  )}
+                </div>
+
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  {selectedCardId === null ? (
+                    <BoardNotice
+                      title={gt("Select a card")}
+                      description={gt("Pick a card from this stage or create a new card.")}
+                    />
+                  ) : cardDetailQuery.error !== null ? (
+                    <BoardNotice
+                      title={gt("Could not load card")}
+                      description={cardDetailQuery.error}
+                    />
+                  ) : cardDetailQuery.data === null ? (
+                    <p className="p-6 text-sm text-muted-foreground" role="status">
+                      <T>Loading card…</T>
+                    </p>
+                  ) : (
+                    <WorkflowBoardCardWorkspace
+                      key={`${activeEnvironmentId}:${activeProjectId}:${cardDetailQuery.data.cardId}`}
+                      environmentId={activeEnvironmentId}
+                      workflowContextAvailable={workflowContextAvailable}
+                      nativeAdoptionAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 40
+                      }
+                      nativeMethodCompletionAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 41
+                      }
+                      nativeIntegrationMethodsAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 44
+                      }
+                      nativeReviewRemediationAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 54
+                      }
+                      nativeStageDraftAuthorizationAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 55
+                      }
+                      nativePlanDraftAuthorizationAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 57
+                      }
+                      nativeComponentAssuranceAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 50
+                      }
+                      nativeComponentAssuranceSetAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 56
+                      }
+                      nativeVerificationOutputAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 58
+                      }
+                      nativeTitleReconciliationAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 59
+                      }
+                      nativeTitleSourceReviewAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 61
+                      }
+                      nativeCliSourceReturnAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 63
+                      }
+                      nativeCliOriginalSourceRestorationAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 65
+                      }
+                      intakeSourceAssessmentAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 66
+                      }
+                      nativeMixedMethodsAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 49
+                      }
+                      nativeCliDecisionAdoptionAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 42
+                      }
+                      planOutcomesAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 26
+                      }
+                      explicitOutcomeClearAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 35
+                      }
+                      exclusiveResourcesAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 51
+                      }
+                      immutableCheckCandidatesAvailable={
+                        environment?.platform?.os === "linux" &&
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 37
+                      }
+                      preventiveControlsAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 59
+                      }
+                      taskHierarchyAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 64
+                      }
+                      testingIntentAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 23
+                      }
+                      testingOrderEvidenceAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 29
+                      }
+                      preparationAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 30
+                      }
+                      riskProbeAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 32}
+                      retirementGateAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 33
+                      }
+                      decisionGraphAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 34
+                      }
+                      stdoutEqualsSupported={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 22
+                      }
+                      checkObservationSupported={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 25
+                      }
+                      acceptanceMethodCatalogAvailable={isAcceptanceMethodCatalogSupported(
+                        capabilities,
+                      )}
+                      criterionApplicabilityAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 20
+                      }
+                      changedTaskOutputsAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 19
+                      }
+                      decisionFollowupAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 11
+                      }
+                      decisionInvestigationProbeAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 67
+                      }
+                      decisionRevisionAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 68
+                      }
+                      decisionDelegationAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 10
+                      }
+                      acceptanceProceduresAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 8
+                      }
+                      changeDispositionAvailable={
+                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 13
+                      }
+                      projectId={activeProjectId}
+                      workspaceRoot={activeMember.workspaceRoot}
+                      card={cardDetailQuery.data}
+                      requestedStage={search.stage}
+                      selectedDecisionId={
+                        cardDetailQuery.data.cardId === selectedCardId ? search.decision : undefined
+                      }
+                      inspectShipNonce={inspectShipNonce}
+                      providers={providers}
+                      settings={serverSettings}
+                      existingWorktreePaths={existingWorktreePaths}
+                      onStageStarted={(_threadId: ThreadId) => {
+                        cardDetailQuery.refresh();
+                      }}
+                      onCardRefresh={() => {
+                        cardDetailQuery.refresh();
+                      }}
+                      onRequestTransition={(card, transition) =>
+                        setPendingTransition({ card, transition })
+                      }
+                    />
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
-    );
+      )}
+    </>
+  );
 
   const dialogsNode = (
     <>
@@ -721,6 +1135,7 @@ export function WorkflowBoardPage() {
           projectId={activeProjectId}
           providers={providers}
           settings={serverSettings}
+          maintenanceAvailable={productTargetSupported}
           existingWorktreePaths={existingWorktreePaths}
           onCreated={(cardId) => selectCard(cardId, "spec")}
         />
@@ -736,6 +1151,20 @@ export function WorkflowBoardPage() {
           settings={serverSettings}
           existingWorktreePaths={existingWorktreePaths}
           onImported={(cardId, stage) => selectCard(cardId, stage)}
+          nativeAdoptionAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 40}
+          nativeMethodCompletionAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 41}
+          nativeStrategyInputsAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 43}
+          nativeOrderedTestingAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 46}
+          nativeIntegrationMethodsAvailable={
+            (capabilities?.projectProductWorkflowVersion ?? 0) >= 44
+          }
+          nativeComponentAssuranceAvailable={
+            (capabilities?.projectProductWorkflowVersion ?? 0) >= 50
+          }
+          nativeMixedMethodsAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 49}
+          nativeTitleReconciliationAvailable={
+            (capabilities?.projectProductWorkflowVersion ?? 0) >= 59
+          }
         />
       ) : null}
 
@@ -761,74 +1190,76 @@ export function WorkflowBoardPage() {
   );
 
   return (
-    <WorkbenchPage
-      header={headerNode}
-      activeLayer={boardEnabled && canReadBoard ? activeLayer : "overview"}
-      onSelectLayer={selectLayer}
-      showLayerNav={boardEnabled && canReadBoard}
-      environmentId={activeEnvironmentId}
-      projectId={activeProjectId}
-      cardId={selectedCardId}
-      runId={search.run ?? null}
-      workbenchSupported={workbenchSupported}
-      providers={providers}
-      overviewContent={overviewBody}
-      loopsProps={{
-        environmentId: activeEnvironmentId,
-        fileEnvironmentId: activeEnvironmentId,
-        projectId: activeProjectId,
-        workbenchSupported,
-        editing: editingDefinitions,
-        file: search.file ?? null,
-        away: null,
-        turnedOff: false,
-        fileActions,
-        selectedRunId: search.run ?? null,
-        paneOpen: loopPaneOpen,
-        shownTab: shownLoopTab,
-        onOpenDefinitions: (file) =>
-          updateSearch({
-            ...baseBoardParams(),
-            layer: "loops",
-            ...(search.run !== undefined ? { run: search.run } : {}),
-            definitions: true,
-            ...(file === null ? {} : { file }),
-          }),
-        onSelectRun: (runId) =>
-          updateSearch({
-            ...baseBoardParams(),
-            layer: "loops",
-            ...(runId === null ? {} : { run: runId }),
-          }),
-        onOpenThread: (runId, thread) =>
-          toggleLoopPane(runId, {
-            thread: thread.threadId,
-            ...(thread.environmentId === null ? {} : { env: thread.environmentId }),
-          }),
-        onOpenReference: (runId, reference: WorkflowRunReference) =>
-          toggleLoopPane(runId, { kind: reference.kind, key: reference.key }),
-      }}
-      sidePane={
-        activeEnvironmentId !== null && loopPaneOpen ? (
-          <Suspense fallback={null}>
-            <WorkflowPane
-              environmentId={activeEnvironmentId}
-              runId={search.run ?? null}
-              state={loopPane}
-              onChange={(next) =>
-                updateSearch({
-                  ...baseBoardParams(),
-                  layer: "loops",
-                  ...(search.run !== undefined ? { run: search.run } : {}),
-                  ...next,
-                })
-              }
-            />
-          </Suspense>
-        ) : null
-      }
-      sidePaneOpen={loopPaneOpen}
-      dialogs={dialogsNode}
-    />
+    <WorkflowBoardAuthoringDrafts>
+      <WorkbenchPage
+        header={headerNode}
+        activeLayer={boardEnabled && canReadBoard ? activeLayer : "overview"}
+        onSelectLayer={selectLayer}
+        showLayerNav={boardEnabled && canReadBoard}
+        environmentId={activeEnvironmentId}
+        projectId={activeProjectId}
+        cardId={selectedCardId}
+        runId={search.run ?? null}
+        workbenchSupported={workbenchSupported}
+        providers={providers}
+        overviewContent={overviewBody}
+        loopsProps={{
+          environmentId: activeEnvironmentId,
+          fileEnvironmentId: activeEnvironmentId,
+          projectId: activeProjectId,
+          workbenchSupported,
+          editing: editingDefinitions,
+          file: search.file ?? null,
+          away: null,
+          turnedOff: false,
+          fileActions,
+          selectedRunId: search.run ?? null,
+          paneOpen: loopPaneOpen,
+          shownTab: shownLoopTab,
+          onOpenDefinitions: (file) =>
+            updateSearch({
+              ...baseBoardParams(),
+              layer: "loops",
+              ...(search.run !== undefined ? { run: search.run } : {}),
+              definitions: true,
+              ...(file === null ? {} : { file }),
+            }),
+          onSelectRun: (runId) =>
+            updateSearch({
+              ...baseBoardParams(),
+              layer: "loops",
+              ...(runId === null ? {} : { run: runId }),
+            }),
+          onOpenThread: (runId, thread) =>
+            toggleLoopPane(runId, {
+              thread: thread.threadId,
+              ...(thread.environmentId === null ? {} : { env: thread.environmentId }),
+            }),
+          onOpenReference: (runId, reference: WorkflowRunReference) =>
+            toggleLoopPane(runId, { kind: reference.kind, key: reference.key }),
+        }}
+        sidePane={
+          activeEnvironmentId !== null && loopPaneOpen ? (
+            <Suspense fallback={null}>
+              <WorkflowPane
+                environmentId={activeEnvironmentId}
+                runId={search.run ?? null}
+                state={loopPane}
+                onChange={(next) =>
+                  updateSearch({
+                    ...baseBoardParams(),
+                    layer: "loops",
+                    ...(search.run !== undefined ? { run: search.run } : {}),
+                    ...next,
+                  })
+                }
+              />
+            </Suspense>
+          ) : null
+        }
+        sidePaneOpen={loopPaneOpen}
+        dialogs={dialogsNode}
+      />
+    </WorkflowBoardAuthoringDrafts>
   );
 }

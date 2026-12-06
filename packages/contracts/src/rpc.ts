@@ -1,4 +1,16 @@
 import {
+  WorkflowBoardPreviewComponentAssuranceInput,
+  WorkflowBoardBindComponentAssuranceInput,
+  WorkflowBoardRunComponentAssuranceInput,
+  WorkflowBoardComponentAssurancePreview,
+  WorkflowBoardPreviewComponentAssuranceSetInput,
+  WorkflowBoardBindComponentAssuranceSetInput,
+  WorkflowBoardGetComponentAssuranceSetInput,
+  WorkflowBoardComponentAssuranceSetPreview,
+  WorkflowBoardComponentAssuranceSetState,
+} from "./workflowBoardComponentAssuranceRpc.ts";
+import { WorkflowBoardComponentAssuranceReceiptView } from "./workflowBoardComponentAssurance.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -6,6 +18,89 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
+import {
+  WorkflowBoardAdoptAssessedCliDraftInput,
+  WorkflowBoardCliMethodCompletionResult,
+} from "./workflowBoardM4.ts";
+import {
+  WorkflowBoardCliMappingConfirmation,
+  WorkflowBoardConfirmCliPlanMappingInput,
+  WorkflowBoardConfirmCliSpecMappingInput,
+  WorkflowBoardCompleteCliMethodCatalogInput,
+} from "./workflowBoard.ts";
+import {
+  ProductDesignCommandInput,
+  ProductDesignInspectSourcesInput,
+  ProductDesignInspectSourcesResult,
+  ProductDesignSnapshot,
+} from "./workflowBoardDesign.ts";
+import {
+  ProductReleaseCommandInput,
+  ProductReleaseNativeCheckReceipt,
+  ProductReleaseSnapshot,
+  RunReleaseNativeCheckInput,
+  WorkflowBoardGetRequirementTracePageInput,
+  RequirementTraceability,
+} from "./workflowBoardRelease.ts";
+import {
+  ProductAdvanceIntegrationRefInput,
+  ProductIntegrationRefPreview,
+  ProductIntegrationRefPreviewInput,
+  ProductIntegrationRefReceipt,
+  ProductIntegrationRefRecovery,
+  ProductIntegrationRefRecoveryInput,
+  ProductIntegrationRefReconcileInput,
+  ProductIntegrationRefSettlement,
+} from "./workflowBoardIntegrationRef.ts";
+import {
+  WorkflowBoardGetReviewRemediationInput,
+  WorkflowBoardQualifyReviewFindingInput,
+  WorkflowBoardQualifyReviewFindingResult,
+  WorkflowBoardReviewRemediationSnapshot,
+} from "./workflowBoardReviewRemediation.ts";
+import {
+  WorkflowBoardStageDraftAuthorization,
+  WorkflowBoardStageDraftAuthorizationInput,
+} from "./workflowBoardStageDraftAuthority.ts";
+import {
+  WorkflowBoardCliVerificationOutputHistory,
+  WorkflowBoardCliVerificationOutputPreview,
+  WorkflowBoardGetCliVerificationOutputHistoryInput,
+  WorkflowBoardGetCliVerificationOutputInput,
+  WorkflowBoardRunCliVerificationOutputInput,
+  WorkflowBoardVerificationOutputReceipt,
+} from "./workflowBoardVerificationOutput.ts";
+import {
+  WorkflowBoardAcceptCliTitleReconciliationInput,
+  WorkflowBoardCliTitleReconciliation,
+  WorkflowBoardCliTitleReconciliationHistory,
+  WorkflowBoardCliTitleReconciliationReceipt,
+  WorkflowBoardGetCliTitleReconciliationInput,
+} from "./workflowBoardCliTitleReconciliation.ts";
+import {
+  WorkflowBoardAcceptCliOriginalSourceRestorationInput,
+  WorkflowBoardCliOriginalSourceRestorationHistory,
+  WorkflowBoardCliOriginalSourceRestorationReceipt,
+  WorkflowBoardCliOriginalSourceRestorationSubject,
+  WorkflowBoardCliSourceReturnHistory,
+  WorkflowBoardCliSourceReturnReceipt,
+  WorkflowBoardCliSourceReturnSubject,
+  WorkflowBoardCliTitleSourceReviewHistory,
+  WorkflowBoardCliTitleSourceReviewReceipt,
+  WorkflowBoardCliTitleSourceRevisionProposal,
+  WorkflowBoardProposeCliTitleSourceRevisionInput,
+  WorkflowBoardReviewCliTitleSourceRevisionInput,
+  WorkflowBoardReturnCliSourceForRevisionInput,
+} from "./workflowBoardCliSourceRevision.ts";
+import {
+  WorkflowBoardLocalDeliveryInput,
+  WorkflowBoardLocalDeliveryResult,
+  WorkflowBoardLocalDeliveryTargetDescriptor,
+} from "./workflowBoardLocalDelivery.ts";
+import {
+  ExecutionObjectiveCommandInput,
+  ExecutionObjectiveProjection,
+} from "./workflowBoardObjective.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -87,7 +182,24 @@ import {
   AcpRegistrySetProviderResult,
 } from "./acpRegistry.ts";
 import {
+  WorkflowBoardDecisionInvestigationProbeResult,
+  WorkflowBoardDecisionInvestigationProbeState,
+  WorkflowBoardGetDecisionInvestigationProbeStateInput,
+  WorkflowBoardRunDecisionInvestigationProbeInput,
+} from "./workflowBoardDecisionInvestigationProbe.ts";
+import {
+  WorkflowBoardDecisionRevisionHistory,
+  WorkflowBoardDecisionRevisionHistoryInput,
+  WorkflowBoardDecisionRevisionReceipt,
+  WorkflowBoardDecisionRevisionSubject,
+  WorkflowBoardPreviewDecisionRevisionInput,
+  WorkflowBoardProposeDecisionRevisionInput,
+  WorkflowBoardSettleDecisionRevisionInput,
+} from "./workflowBoardDecisionRevision.ts";
+import {
   ProjectWorkflowBoardSnapshot,
+  SelectAcceptanceMethodInput,
+  SelectAcceptanceMethodResult,
   WorkflowBoardApplyCliImportInput,
   WorkflowBoardApplyCliImportResult,
   WorkflowBoardApproveDeliveryInput,
@@ -101,11 +213,13 @@ import {
   WorkflowBoardChallengeStepResult,
   WorkflowBoardCreateCardInput,
   WorkflowBoardExploreStepInput,
+  WorkflowBoardRecordDecisionFollowupInput,
   WorkflowBoardExploreStepResult,
   WorkflowBoardGetArtifactInput,
   WorkflowBoardGetCardDiffInput,
   WorkflowBoardGetCardDiffResult,
   WorkflowBoardGetCardInput,
+  WorkflowBoardIntakeSourceAssessment,
   WorkflowBoardPauseCardInput,
   WorkflowBoardPauseCardResult,
   WorkflowBoardPreviewCliImportInput,
@@ -158,6 +272,29 @@ import {
   WorkbenchUpdateHarnessPolicyInput,
   WorkbenchUpdateHarnessPolicyResult,
 } from "./workbench.ts";
+import {
+  ProductTargetCommandInput,
+  ProductIntentBundle,
+  ProductTargetRequestError,
+  ProductTargetSnapshot,
+} from "./workflowBoardProduct.ts";
+import {
+  WorkflowDecisionDelegationAction,
+  WorkflowDecisionDelegation,
+  WorkflowDecisionDelegationsInput,
+  WorkflowDecisionDelegations,
+  WorkflowBoardListDecisionsInput,
+  WorkflowBoardListDecisionsResult,
+} from "./workflowBoardDecisions.ts";
+import {
+  WorkflowBoardSetDecisionGraphInput,
+  WorkflowDecisionGraphRecord,
+  WorkflowBoardPreviewCliDecisionAdoptionInput,
+  WorkflowBoardCliDecisionAdoptionPreview,
+  WorkflowBoardAdoptCliDecisionGraphInput,
+  WorkflowBoardAdoptCliDecisionGraphResult,
+  WorkflowBoardSelectCliComparisonOptionInput,
+} from "./workflowBoardDecisionGraph.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import {
   AuthAccessStreamError,
@@ -812,6 +949,7 @@ export const WS_METHODS = {
 
   workflowBoardSubscribe: "workflowBoard.subscribe",
   workflowBoardGetCard: "workflowBoard.getCard",
+  workflowBoardAssessIntakeSources: "workflowBoard.assessIntakeSources",
   workflowBoardGetArtifact: "workflowBoard.getArtifact",
   workflowBoardCreateCard: "workflowBoard.createCard",
   workflowBoardUpdateSpec: "workflowBoard.updateSpec",
@@ -821,12 +959,18 @@ export const WS_METHODS = {
   workflowBoardChallengeStep: "workflowBoard.challengeStep",
   workflowBoardUpdatePlan: "workflowBoard.updatePlan",
   workflowBoardApprovePlan: "workflowBoard.approvePlan",
+  workflowBoardSelectAcceptanceMethod: "workflowBoard.selectAcceptanceMethod",
   workflowBoardReturnForRevision: "workflowBoard.returnForRevision",
   workflowBoardPauseCard: "workflowBoard.pauseCard",
   workflowBoardResumeCard: "workflowBoard.resumeCard",
   workflowBoardRetryStep: "workflowBoard.retryStep",
   workflowBoardProposeAmendment: "workflowBoard.proposeAmendment",
   workflowBoardResolveFinding: "workflowBoard.resolveFinding",
+  workflowBoardGetReviewRemediation: "workflowBoard.getReviewRemediation",
+  workflowBoardQualifyReviewFinding: "workflowBoard.qualifyReviewFinding",
+  workflowBoardAuthorizeStageDraft: "workflowBoard.authorizeStageDraft",
+  workflowBoardGetStageDraftAuthorization: "workflowBoard.getStageDraftAuthorization",
+  workflowBoardRevokeStageDraftAuthorization: "workflowBoard.revokeStageDraftAuthorization",
   workflowBoardRecordManualAcceptance: "workflowBoard.recordManualAcceptance",
   workflowBoardApproveDelivery: "workflowBoard.approveDelivery",
   workflowBoardGetCardDiff: "workflowBoard.getCardDiff",
@@ -845,6 +989,70 @@ export const WS_METHODS = {
   workbenchListArchives: "workbench.listArchives",
   workbenchArchiveRun: "workbench.archiveRun",
   workbenchImportHermesYaml: "workbench.importHermesYaml",
+  workflowBoardAdoptAssessedCliDraft: "workflowBoard.adoptAssessedCliDraft",
+  workflowBoardConfirmCliSpecMapping: "workflowBoard.confirmCliSpecMapping",
+  workflowBoardConfirmCliPlanMapping: "workflowBoard.confirmCliPlanMapping",
+  workflowBoardCompleteCliMethodCatalog: "workflowBoard.completeCliMethodCatalog",
+  workflowBoardPreviewCliDecisionAdoption: "workflowBoard.previewCliDecisionAdoption",
+  workflowBoardAdoptCliDecisionGraph: "workflowBoard.adoptCliDecisionGraph",
+  workflowBoardSelectCliComparisonOption: "workflowBoard.selectCliComparisonOption",
+  workflowBoardPreviewCliComponentAssurance: "workflowBoard.previewCliComponentAssurance",
+  workflowBoardBindCliComponentAssurance: "workflowBoard.bindCliComponentAssurance",
+  workflowBoardRunCliComponentAssurance: "workflowBoard.runCliComponentAssurance",
+  workflowBoardPreviewCliComponentAssuranceSet: "workflowBoard.previewCliComponentAssuranceSet",
+  workflowBoardBindCliComponentAssuranceSet: "workflowBoard.bindCliComponentAssuranceSet",
+  workflowBoardGetCliComponentAssuranceSet: "workflowBoard.getCliComponentAssuranceSet",
+  workflowBoardPreviewCliVerificationOutput: "workflowBoard.previewCliVerificationOutput",
+  workflowBoardGetCliVerificationOutputHistory: "workflowBoard.getCliVerificationOutputHistory",
+  workflowBoardRunCliVerificationOutput: "workflowBoard.runCliVerificationOutput",
+  workflowBoardPreviewCliTitleReconciliation: "workflowBoard.previewCliTitleReconciliation",
+  workflowBoardGetCliTitleReconciliationHistory: "workflowBoard.getCliTitleReconciliationHistory",
+  workflowBoardAcceptCliTitleReconciliation: "workflowBoard.acceptCliTitleReconciliation",
+  workflowBoardGetCliTitleSourceReviewHistory: "workflowBoard.getCliTitleSourceReviewHistory",
+  workflowBoardProposeCliTitleSourceRevision: "workflowBoard.proposeCliTitleSourceRevision",
+  workflowBoardReviewCliTitleSourceRevision: "workflowBoard.reviewCliTitleSourceRevision",
+  workflowBoardPreviewCliSourceReturn: "workflowBoard.previewCliSourceReturn",
+  workflowBoardGetCliSourceReturnHistory: "workflowBoard.getCliSourceReturnHistory",
+  workflowBoardReturnCliSourceForRevision: "workflowBoard.returnCliSourceForRevision",
+  workflowBoardPreviewCliOriginalSourceRestoration:
+    "workflowBoard.previewCliOriginalSourceRestoration",
+  workflowBoardGetCliOriginalSourceRestorationHistory:
+    "workflowBoard.getCliOriginalSourceRestorationHistory",
+  workflowBoardAcceptCliOriginalSourceRestoration:
+    "workflowBoard.acceptCliOriginalSourceRestoration",
+  workflowBoardGetProductTarget: "workflowBoard.getProductTarget",
+  workflowBoardGetDesign: "workflowBoard.getDesign",
+  workflowBoardInspectDesignSources: "workflowBoard.inspectDesignSources",
+  workflowBoardApplyDesignCommand: "workflowBoard.applyDesignCommand",
+  workflowBoardGetRelease: "workflowBoard.getRelease",
+  workflowBoardGetRequirementTracePage: "workflowBoard.getRequirementTracePage",
+  workflowBoardApplyReleaseCommand: "workflowBoard.applyReleaseCommand",
+  workflowBoardRunReleaseNativeCheck: "workflowBoard.runReleaseNativeCheck",
+  workflowBoardGetLocalDeliveryTarget: "workflowBoard.getLocalDeliveryTarget",
+  workflowBoardRunLocalDelivery: "workflowBoard.runLocalDelivery",
+  workflowBoardReconcileLocalDelivery: "workflowBoard.reconcileLocalDelivery",
+  workflowBoardPreviewIntegrationRef: "workflowBoard.previewIntegrationRef",
+  workflowBoardAdvanceIntegrationRef: "workflowBoard.advanceIntegrationRef",
+  workflowBoardIntegrationRefRecovery: "workflowBoard.integrationRefRecovery",
+  workflowBoardReconcileIntegrationRef: "workflowBoard.reconcileIntegrationRef",
+  workflowBoardGetExecutionObjective: "workflowBoard.getExecutionObjective",
+  workflowBoardApplyExecutionObjectiveCommand: "workflowBoard.applyExecutionObjectiveCommand",
+  workflowBoardListDecisions: "workflowBoard.listDecisions",
+  workflowBoardGetDecisionDelegations: "workflowBoard.getDecisionDelegations",
+  workflowBoardGetDecisionGraph: "workflowBoard.getDecisionGraph",
+  workflowBoardSetDecisionGraph: "workflowBoard.setDecisionGraph",
+  workflowBoardManageDecisionDelegation: "workflowBoard.manageDecisionDelegation",
+  workflowBoardRecordDecisionFollowup: "workflowBoard.recordDecisionFollowup",
+  workflowBoardGetDecisionInvestigationProbeState:
+    "workflowBoard.getDecisionInvestigationProbeState",
+  workflowBoardRunDecisionInvestigationProbe: "workflowBoard.runDecisionInvestigationProbe",
+  workflowBoardPreviewDecisionRevision: "workflowBoard.previewDecisionRevision",
+  workflowBoardProposeDecisionRevision: "workflowBoard.proposeDecisionRevision",
+  workflowBoardAcceptDecisionRevision: "workflowBoard.acceptDecisionRevision",
+  workflowBoardWithdrawDecisionRevision: "workflowBoard.withdrawDecisionRevision",
+  workflowBoardDecisionRevisionHistory: "workflowBoard.decisionRevisionHistory",
+  workflowBoardExportProductIntent: "workflowBoard.exportProductIntent",
+  workflowBoardApplyProductCommand: "workflowBoard.applyProductCommand",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2574,6 +2782,15 @@ const WsWorkflowBoardGetCardRpc = Rpc.make(WS_METHODS.workflowBoardGetCard, {
   error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsWorkflowBoardAssessIntakeSourcesRpc = Rpc.make(
+  WS_METHODS.workflowBoardAssessIntakeSources,
+  {
+    payload: WorkflowBoardGetCardInput,
+    success: WorkflowBoardIntakeSourceAssessment,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsWorkflowBoardGetArtifactRpc = Rpc.make(WS_METHODS.workflowBoardGetArtifact, {
   payload: WorkflowBoardGetArtifactInput,
   success: WorkflowBoardArtifact,
@@ -2628,6 +2845,15 @@ const WsWorkflowBoardApprovePlanRpc = Rpc.make(WS_METHODS.workflowBoardApprovePl
   error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsWorkflowBoardSelectAcceptanceMethodRpc = Rpc.make(
+  WS_METHODS.workflowBoardSelectAcceptanceMethod,
+  {
+    payload: SelectAcceptanceMethodInput,
+    success: SelectAcceptanceMethodResult,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsWorkflowBoardReturnForRevisionRpc = Rpc.make(WS_METHODS.workflowBoardReturnForRevision, {
   payload: WorkflowBoardReturnForRevisionInput,
   success: WorkflowBoardReturnForRevisionResult,
@@ -2663,6 +2889,42 @@ const WsWorkflowBoardResolveFindingRpc = Rpc.make(WS_METHODS.workflowBoardResolv
   success: WorkflowBoardResolveFindingResult,
   error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
 });
+
+const WsWorkflowBoardGetReviewRemediationRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetReviewRemediation,
+  {
+    payload: WorkflowBoardGetReviewRemediationInput,
+    success: WorkflowBoardReviewRemediationSnapshot,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardQualifyReviewFindingRpc = Rpc.make(
+  WS_METHODS.workflowBoardQualifyReviewFinding,
+  {
+    payload: WorkflowBoardQualifyReviewFindingInput,
+    success: WorkflowBoardQualifyReviewFindingResult,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const stageDraftAuthorizationRpcSchema = {
+  payload: WorkflowBoardStageDraftAuthorizationInput,
+  success: WorkflowBoardStageDraftAuthorization,
+  error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+};
+const WsWorkflowBoardAuthorizeStageDraftRpc = Rpc.make(
+  WS_METHODS.workflowBoardAuthorizeStageDraft,
+  stageDraftAuthorizationRpcSchema,
+);
+const WsWorkflowBoardGetStageDraftAuthorizationRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetStageDraftAuthorization,
+  stageDraftAuthorizationRpcSchema,
+);
+const WsWorkflowBoardRevokeStageDraftAuthorizationRpc = Rpc.make(
+  WS_METHODS.workflowBoardRevokeStageDraftAuthorization,
+  stageDraftAuthorizationRpcSchema,
+);
 
 const WsWorkflowBoardRecordManualAcceptanceRpc = Rpc.make(
   WS_METHODS.workflowBoardRecordManualAcceptance,
@@ -2768,6 +3030,486 @@ const WsWorkbenchImportHermesYamlRpc = Rpc.make(WS_METHODS.workbenchImportHermes
   success: HermesYamlImportResult,
   error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
 });
+const WsWorkflowBoardAdoptAssessedCliDraftRpc = Rpc.make(
+  WS_METHODS.workflowBoardAdoptAssessedCliDraft,
+  {
+    payload: WorkflowBoardAdoptAssessedCliDraftInput,
+    success: WorkflowBoardApplyCliImportResult,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardConfirmCliSpecMappingRpc = Rpc.make(
+  WS_METHODS.workflowBoardConfirmCliSpecMapping,
+  {
+    payload: WorkflowBoardConfirmCliSpecMappingInput,
+    success: WorkflowBoardCliMappingConfirmation,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardConfirmCliPlanMappingRpc = Rpc.make(
+  WS_METHODS.workflowBoardConfirmCliPlanMapping,
+  {
+    payload: WorkflowBoardConfirmCliPlanMappingInput,
+    success: WorkflowBoardCliMappingConfirmation,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardCompleteCliMethodCatalogRpc = Rpc.make(
+  WS_METHODS.workflowBoardCompleteCliMethodCatalog,
+  {
+    payload: WorkflowBoardCompleteCliMethodCatalogInput,
+    success: WorkflowBoardCliMethodCompletionResult,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardPreviewCliDecisionAdoptionRpc = Rpc.make(
+  WS_METHODS.workflowBoardPreviewCliDecisionAdoption,
+  {
+    payload: WorkflowBoardPreviewCliDecisionAdoptionInput,
+    success: WorkflowBoardCliDecisionAdoptionPreview,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardAdoptCliDecisionGraphRpc = Rpc.make(
+  WS_METHODS.workflowBoardAdoptCliDecisionGraph,
+  {
+    payload: WorkflowBoardAdoptCliDecisionGraphInput,
+    success: WorkflowBoardAdoptCliDecisionGraphResult,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardSelectCliComparisonOptionRpc = Rpc.make(
+  WS_METHODS.workflowBoardSelectCliComparisonOption,
+  {
+    payload: WorkflowBoardSelectCliComparisonOptionInput,
+    success: WorkflowBoardExploreStepResult,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardPreviewCliComponentAssuranceRpc = Rpc.make(
+  WS_METHODS.workflowBoardPreviewCliComponentAssurance,
+  {
+    payload: WorkflowBoardPreviewComponentAssuranceInput,
+    success: WorkflowBoardComponentAssurancePreview,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardBindCliComponentAssuranceRpc = Rpc.make(
+  WS_METHODS.workflowBoardBindCliComponentAssurance,
+  {
+    payload: WorkflowBoardBindComponentAssuranceInput,
+    success: WorkflowBoardComponentAssurancePreview,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardPreviewCliComponentAssuranceSetRpc = Rpc.make(
+  WS_METHODS.workflowBoardPreviewCliComponentAssuranceSet,
+  {
+    payload: WorkflowBoardPreviewComponentAssuranceSetInput,
+    success: WorkflowBoardComponentAssuranceSetPreview,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardBindCliComponentAssuranceSetRpc = Rpc.make(
+  WS_METHODS.workflowBoardBindCliComponentAssuranceSet,
+  {
+    payload: WorkflowBoardBindComponentAssuranceSetInput,
+    success: WorkflowBoardComponentAssuranceSetState,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardGetCliComponentAssuranceSetRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetCliComponentAssuranceSet,
+  {
+    payload: WorkflowBoardGetComponentAssuranceSetInput,
+    success: WorkflowBoardComponentAssuranceSetState,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardRunCliComponentAssuranceRpc = Rpc.make(
+  WS_METHODS.workflowBoardRunCliComponentAssurance,
+  {
+    payload: WorkflowBoardRunComponentAssuranceInput,
+    success: WorkflowBoardComponentAssuranceReceiptView,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardPreviewCliVerificationOutputRpc = Rpc.make(
+  WS_METHODS.workflowBoardPreviewCliVerificationOutput,
+  {
+    payload: WorkflowBoardGetCliVerificationOutputInput,
+    success: WorkflowBoardCliVerificationOutputPreview,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardGetCliVerificationOutputHistoryRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetCliVerificationOutputHistory,
+  {
+    payload: WorkflowBoardGetCliVerificationOutputHistoryInput,
+    success: WorkflowBoardCliVerificationOutputHistory,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardRunCliVerificationOutputRpc = Rpc.make(
+  WS_METHODS.workflowBoardRunCliVerificationOutput,
+  {
+    payload: WorkflowBoardRunCliVerificationOutputInput,
+    success: WorkflowBoardVerificationOutputReceipt,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardPreviewCliTitleReconciliationRpc = Rpc.make(
+  WS_METHODS.workflowBoardPreviewCliTitleReconciliation,
+  {
+    payload: WorkflowBoardGetCliTitleReconciliationInput,
+    success: WorkflowBoardCliTitleReconciliation,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardGetCliTitleReconciliationHistoryRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetCliTitleReconciliationHistory,
+  {
+    payload: WorkflowBoardGetCliTitleReconciliationInput,
+    success: WorkflowBoardCliTitleReconciliationHistory,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardAcceptCliTitleReconciliationRpc = Rpc.make(
+  WS_METHODS.workflowBoardAcceptCliTitleReconciliation,
+  {
+    payload: WorkflowBoardAcceptCliTitleReconciliationInput,
+    success: WorkflowBoardCliTitleReconciliationReceipt,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardGetCliTitleSourceReviewHistoryRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetCliTitleSourceReviewHistory,
+  {
+    payload: WorkflowBoardGetCliTitleReconciliationInput,
+    success: WorkflowBoardCliTitleSourceReviewHistory,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardProposeCliTitleSourceRevisionRpc = Rpc.make(
+  WS_METHODS.workflowBoardProposeCliTitleSourceRevision,
+  {
+    payload: WorkflowBoardProposeCliTitleSourceRevisionInput,
+    success: WorkflowBoardCliTitleSourceRevisionProposal,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardReviewCliTitleSourceRevisionRpc = Rpc.make(
+  WS_METHODS.workflowBoardReviewCliTitleSourceRevision,
+  {
+    payload: WorkflowBoardReviewCliTitleSourceRevisionInput,
+    success: WorkflowBoardCliTitleSourceReviewReceipt,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardPreviewCliSourceReturnRpc = Rpc.make(
+  WS_METHODS.workflowBoardPreviewCliSourceReturn,
+  {
+    payload: WorkflowBoardGetCliTitleReconciliationInput,
+    success: WorkflowBoardCliSourceReturnSubject,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardGetCliSourceReturnHistoryRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetCliSourceReturnHistory,
+  {
+    payload: WorkflowBoardGetCliTitleReconciliationInput,
+    success: WorkflowBoardCliSourceReturnHistory,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardReturnCliSourceForRevisionRpc = Rpc.make(
+  WS_METHODS.workflowBoardReturnCliSourceForRevision,
+  {
+    payload: WorkflowBoardReturnCliSourceForRevisionInput,
+    success: WorkflowBoardCliSourceReturnReceipt,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardPreviewCliOriginalSourceRestorationRpc = Rpc.make(
+  WS_METHODS.workflowBoardPreviewCliOriginalSourceRestoration,
+  {
+    payload: WorkflowBoardGetCliTitleReconciliationInput,
+    success: WorkflowBoardCliOriginalSourceRestorationSubject,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardGetCliOriginalSourceRestorationHistoryRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetCliOriginalSourceRestorationHistory,
+  {
+    payload: WorkflowBoardGetCliTitleReconciliationInput,
+    success: WorkflowBoardCliOriginalSourceRestorationHistory,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardAcceptCliOriginalSourceRestorationRpc = Rpc.make(
+  WS_METHODS.workflowBoardAcceptCliOriginalSourceRestoration,
+  {
+    payload: WorkflowBoardAcceptCliOriginalSourceRestorationInput,
+    success: WorkflowBoardCliOriginalSourceRestorationReceipt,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardGetDesignRpc = Rpc.make(WS_METHODS.workflowBoardGetDesign, {
+  payload: WorkflowBoardSubscribeInput,
+  success: ProductDesignSnapshot,
+  error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowBoardInspectDesignSourcesRpc = Rpc.make(
+  WS_METHODS.workflowBoardInspectDesignSources,
+  {
+    payload: ProductDesignInspectSourcesInput,
+    success: ProductDesignInspectSourcesResult,
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardApplyDesignCommandRpc = Rpc.make(WS_METHODS.workflowBoardApplyDesignCommand, {
+  payload: ProductDesignCommandInput,
+  success: ProductDesignSnapshot,
+  error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowBoardGetReleaseRpc = Rpc.make(WS_METHODS.workflowBoardGetRelease, {
+  payload: WorkflowBoardSubscribeInput,
+  success: ProductReleaseSnapshot,
+  error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowBoardGetRequirementTracePageRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetRequirementTracePage,
+  {
+    payload: WorkflowBoardGetRequirementTracePageInput,
+    success: RequirementTraceability,
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardApplyReleaseCommandRpc = Rpc.make(
+  WS_METHODS.workflowBoardApplyReleaseCommand,
+  {
+    payload: ProductReleaseCommandInput,
+    success: ProductReleaseSnapshot,
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardRunReleaseNativeCheckRpc = Rpc.make(
+  WS_METHODS.workflowBoardRunReleaseNativeCheck,
+  {
+    payload: RunReleaseNativeCheckInput,
+    success: ProductReleaseNativeCheckReceipt,
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardGetLocalDeliveryTargetRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetLocalDeliveryTarget,
+  {
+    payload: WorkflowBoardSubscribeInput,
+    success: Schema.NullOr(WorkflowBoardLocalDeliveryTargetDescriptor),
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardRunLocalDeliveryRpc = Rpc.make(WS_METHODS.workflowBoardRunLocalDelivery, {
+  payload: WorkflowBoardLocalDeliveryInput,
+  success: WorkflowBoardLocalDeliveryResult,
+  error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+});
+const WsWorkflowBoardReconcileLocalDeliveryRpc = Rpc.make(
+  WS_METHODS.workflowBoardReconcileLocalDelivery,
+  {
+    payload: WorkflowBoardLocalDeliveryInput,
+    success: WorkflowBoardLocalDeliveryResult,
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardPreviewIntegrationRefRpc = Rpc.make(
+  WS_METHODS.workflowBoardPreviewIntegrationRef,
+  {
+    payload: ProductIntegrationRefPreviewInput,
+    success: ProductIntegrationRefPreview,
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardAdvanceIntegrationRefRpc = Rpc.make(
+  WS_METHODS.workflowBoardAdvanceIntegrationRef,
+  {
+    payload: ProductAdvanceIntegrationRefInput,
+    success: ProductIntegrationRefReceipt,
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardIntegrationRefRecoveryRpc = Rpc.make(
+  WS_METHODS.workflowBoardIntegrationRefRecovery,
+  {
+    payload: ProductIntegrationRefRecoveryInput,
+    success: ProductIntegrationRefRecovery,
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardReconcileIntegrationRefRpc = Rpc.make(
+  WS_METHODS.workflowBoardReconcileIntegrationRef,
+  {
+    payload: ProductIntegrationRefReconcileInput,
+    success: ProductIntegrationRefSettlement,
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardGetExecutionObjectiveRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetExecutionObjective,
+  {
+    payload: WorkflowBoardSubscribeInput,
+    success: Schema.NullOr(ExecutionObjectiveProjection),
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardApplyExecutionObjectiveCommandRpc = Rpc.make(
+  WS_METHODS.workflowBoardApplyExecutionObjectiveCommand,
+  {
+    payload: ExecutionObjectiveCommandInput,
+    success: ExecutionObjectiveProjection,
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardGetProductTargetRpc = Rpc.make(WS_METHODS.workflowBoardGetProductTarget, {
+  payload: WorkflowBoardSubscribeInput,
+  success: ProductTargetSnapshot,
+  error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowBoardRecordDecisionFollowupRpc = Rpc.make(
+  WS_METHODS.workflowBoardRecordDecisionFollowup,
+  {
+    payload: WorkflowBoardRecordDecisionFollowupInput,
+    success: WorkflowBoardExploreStepResult,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardGetDecisionInvestigationProbeStateRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetDecisionInvestigationProbeState,
+  {
+    payload: WorkflowBoardGetDecisionInvestigationProbeStateInput,
+    success: WorkflowBoardDecisionInvestigationProbeState,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardRunDecisionInvestigationProbeRpc = Rpc.make(
+  WS_METHODS.workflowBoardRunDecisionInvestigationProbe,
+  {
+    payload: WorkflowBoardRunDecisionInvestigationProbeInput,
+    success: WorkflowBoardDecisionInvestigationProbeResult,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardPreviewDecisionRevisionRpc = Rpc.make(
+  WS_METHODS.workflowBoardPreviewDecisionRevision,
+  {
+    payload: WorkflowBoardPreviewDecisionRevisionInput,
+    success: WorkflowBoardDecisionRevisionSubject,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardProposeDecisionRevisionRpc = Rpc.make(
+  WS_METHODS.workflowBoardProposeDecisionRevision,
+  {
+    payload: WorkflowBoardProposeDecisionRevisionInput,
+    success: WorkflowBoardDecisionRevisionReceipt,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const DecisionRevisionSettlementRpc = {
+  payload: WorkflowBoardSettleDecisionRevisionInput,
+  success: WorkflowBoardDecisionRevisionReceipt,
+  error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+};
+const WsWorkflowBoardAcceptDecisionRevisionRpc = Rpc.make(
+  WS_METHODS.workflowBoardAcceptDecisionRevision,
+  DecisionRevisionSettlementRpc,
+);
+const WsWorkflowBoardWithdrawDecisionRevisionRpc = Rpc.make(
+  WS_METHODS.workflowBoardWithdrawDecisionRevision,
+  DecisionRevisionSettlementRpc,
+);
+const WsWorkflowBoardDecisionRevisionHistoryRpc = Rpc.make(
+  WS_METHODS.workflowBoardDecisionRevisionHistory,
+  {
+    payload: WorkflowBoardDecisionRevisionHistoryInput,
+    success: WorkflowBoardDecisionRevisionHistory,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardGetDecisionDelegationsRpc = Rpc.make(
+  WS_METHODS.workflowBoardGetDecisionDelegations,
+  {
+    payload: WorkflowDecisionDelegationsInput,
+    success: WorkflowDecisionDelegations,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+const WsWorkflowBoardGetDecisionGraphRpc = Rpc.make(WS_METHODS.workflowBoardGetDecisionGraph, {
+  payload: WorkflowBoardGetCardInput,
+  success: Schema.NullOr(WorkflowDecisionGraphRecord),
+  error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+});
+const WsWorkflowBoardSetDecisionGraphRpc = Rpc.make(WS_METHODS.workflowBoardSetDecisionGraph, {
+  payload: WorkflowBoardSetDecisionGraphInput,
+  success: WorkflowDecisionGraphRecord,
+  error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+});
+const WsWorkflowBoardManageDecisionDelegationRpc = Rpc.make(
+  WS_METHODS.workflowBoardManageDecisionDelegation,
+  {
+    payload: WorkflowDecisionDelegationAction,
+    success: WorkflowDecisionDelegation,
+    error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardListDecisionsRpc = Rpc.make(WS_METHODS.workflowBoardListDecisions, {
+  payload: WorkflowBoardListDecisionsInput,
+  success: WorkflowBoardListDecisionsResult,
+  error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowBoardExportProductIntentRpc = Rpc.make(
+  WS_METHODS.workflowBoardExportProductIntent,
+  {
+    payload: WorkflowBoardSubscribeInput,
+    success: Schema.NullOr(ProductIntentBundle),
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsWorkflowBoardApplyProductCommandRpc = Rpc.make(
+  WS_METHODS.workflowBoardApplyProductCommand,
+  {
+    payload: ProductTargetCommandInput,
+    success: ProductTargetSnapshot,
+    error: Schema.Union([ProductTargetRequestError, EnvironmentAuthorizationError]),
+  },
+);
 
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "legioncode/contracts/RpcScopeAuthorization",
@@ -3034,6 +3776,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribePromptSuggestionRpc,
   WsWorkflowBoardSubscribeRpc,
   WsWorkflowBoardGetCardRpc,
+  WsWorkflowBoardAssessIntakeSourcesRpc,
   WsWorkflowBoardGetArtifactRpc,
   WsWorkflowBoardCreateCardRpc,
   WsWorkflowBoardUpdateSpecRpc,
@@ -3043,12 +3786,18 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowBoardChallengeStepRpc,
   WsWorkflowBoardUpdatePlanRpc,
   WsWorkflowBoardApprovePlanRpc,
+  WsWorkflowBoardSelectAcceptanceMethodRpc,
   WsWorkflowBoardReturnForRevisionRpc,
   WsWorkflowBoardPauseCardRpc,
   WsWorkflowBoardResumeCardRpc,
   WsWorkflowBoardRetryStepRpc,
   WsWorkflowBoardProposeAmendmentRpc,
   WsWorkflowBoardResolveFindingRpc,
+  WsWorkflowBoardGetReviewRemediationRpc,
+  WsWorkflowBoardQualifyReviewFindingRpc,
+  WsWorkflowBoardAuthorizeStageDraftRpc,
+  WsWorkflowBoardGetStageDraftAuthorizationRpc,
+  WsWorkflowBoardRevokeStageDraftAuthorizationRpc,
   WsWorkflowBoardRecordManualAcceptanceRpc,
   WsWorkflowBoardApproveDeliveryRpc,
   WsWorkflowBoardGetCardDiffRpc,
@@ -3066,4 +3815,64 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkbenchListArchivesRpc,
   WsWorkbenchArchiveRunRpc,
   WsWorkbenchImportHermesYamlRpc,
+  WsWorkflowBoardAdoptAssessedCliDraftRpc,
+  WsWorkflowBoardConfirmCliSpecMappingRpc,
+  WsWorkflowBoardConfirmCliPlanMappingRpc,
+  WsWorkflowBoardCompleteCliMethodCatalogRpc,
+  WsWorkflowBoardPreviewCliDecisionAdoptionRpc,
+  WsWorkflowBoardAdoptCliDecisionGraphRpc,
+  WsWorkflowBoardSelectCliComparisonOptionRpc,
+  WsWorkflowBoardPreviewCliComponentAssuranceRpc,
+  WsWorkflowBoardBindCliComponentAssuranceRpc,
+  WsWorkflowBoardRunCliComponentAssuranceRpc,
+  WsWorkflowBoardPreviewCliComponentAssuranceSetRpc,
+  WsWorkflowBoardBindCliComponentAssuranceSetRpc,
+  WsWorkflowBoardGetCliComponentAssuranceSetRpc,
+  WsWorkflowBoardPreviewCliVerificationOutputRpc,
+  WsWorkflowBoardGetCliVerificationOutputHistoryRpc,
+  WsWorkflowBoardRunCliVerificationOutputRpc,
+  WsWorkflowBoardPreviewCliTitleReconciliationRpc,
+  WsWorkflowBoardGetCliTitleReconciliationHistoryRpc,
+  WsWorkflowBoardAcceptCliTitleReconciliationRpc,
+  WsWorkflowBoardGetCliTitleSourceReviewHistoryRpc,
+  WsWorkflowBoardProposeCliTitleSourceRevisionRpc,
+  WsWorkflowBoardReviewCliTitleSourceRevisionRpc,
+  WsWorkflowBoardPreviewCliSourceReturnRpc,
+  WsWorkflowBoardGetCliSourceReturnHistoryRpc,
+  WsWorkflowBoardReturnCliSourceForRevisionRpc,
+  WsWorkflowBoardPreviewCliOriginalSourceRestorationRpc,
+  WsWorkflowBoardGetCliOriginalSourceRestorationHistoryRpc,
+  WsWorkflowBoardAcceptCliOriginalSourceRestorationRpc,
+  WsWorkflowBoardGetProductTargetRpc,
+  WsWorkflowBoardGetDesignRpc,
+  WsWorkflowBoardInspectDesignSourcesRpc,
+  WsWorkflowBoardApplyDesignCommandRpc,
+  WsWorkflowBoardGetReleaseRpc,
+  WsWorkflowBoardGetRequirementTracePageRpc,
+  WsWorkflowBoardApplyReleaseCommandRpc,
+  WsWorkflowBoardRunReleaseNativeCheckRpc,
+  WsWorkflowBoardGetLocalDeliveryTargetRpc,
+  WsWorkflowBoardRunLocalDeliveryRpc,
+  WsWorkflowBoardReconcileLocalDeliveryRpc,
+  WsWorkflowBoardPreviewIntegrationRefRpc,
+  WsWorkflowBoardAdvanceIntegrationRefRpc,
+  WsWorkflowBoardIntegrationRefRecoveryRpc,
+  WsWorkflowBoardReconcileIntegrationRefRpc,
+  WsWorkflowBoardGetExecutionObjectiveRpc,
+  WsWorkflowBoardApplyExecutionObjectiveCommandRpc,
+  WsWorkflowBoardListDecisionsRpc,
+  WsWorkflowBoardGetDecisionDelegationsRpc,
+  WsWorkflowBoardGetDecisionGraphRpc,
+  WsWorkflowBoardSetDecisionGraphRpc,
+  WsWorkflowBoardRecordDecisionFollowupRpc,
+  WsWorkflowBoardGetDecisionInvestigationProbeStateRpc,
+  WsWorkflowBoardRunDecisionInvestigationProbeRpc,
+  WsWorkflowBoardPreviewDecisionRevisionRpc,
+  WsWorkflowBoardProposeDecisionRevisionRpc,
+  WsWorkflowBoardAcceptDecisionRevisionRpc,
+  WsWorkflowBoardWithdrawDecisionRevisionRpc,
+  WsWorkflowBoardDecisionRevisionHistoryRpc,
+  WsWorkflowBoardManageDecisionDelegationRpc,
+  WsWorkflowBoardExportProductIntentRpc,
+  WsWorkflowBoardApplyProductCommandRpc,
 ).middleware(RpcScopeAuthorization);

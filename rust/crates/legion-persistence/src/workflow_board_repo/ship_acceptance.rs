@@ -6,6 +6,7 @@ use serde_json::json;
 use super::cards::load_card_row;
 use super::execution_queries::load_card_execution_detail_inner;
 use super::invalidation::{RevisionWrite, insert_revision_ledger};
+use super::product_governance::validate_current_plan_product_governance;
 use super::types_m3::{CardExecutionDetail, RecordManualAcceptanceInput};
 use super::{WorkflowBoardRepoError, WriteTx, require_non_empty};
 
@@ -56,6 +57,8 @@ pub fn record_manual_acceptance(
             existing.status
         )));
     }
+    validate_current_plan_product_governance(conn, card_id)?;
+    super::acceptance_procedures::validate_manual(conn, &existing, input, sqlite_status)?;
     if let Some(expected_snap) = input
         .expected_product_snapshot_digest
         .map(str::trim)
@@ -69,6 +72,14 @@ pub fn record_manual_acceptance(
     }
 
     apply_manual_acceptance_update(conn, &existing, input, sqlite_status, now)?;
+    super::acceptance_procedures::append_fact(
+        conn,
+        card_id,
+        input.criterion_id,
+        &format!("acceptance:{}", input.revision_id),
+        input.observed_by,
+        now,
+    )?;
 
     let detail = load_card_execution_detail_inner(conn, card_id)?;
     tx.commit()?;
@@ -98,6 +109,9 @@ fn apply_manual_acceptance_update(
                  observed_by = ?8,
                  observed_at = ?9,
                  updated_at = ?9
+                 ,observed_procedure_digest = procedure_digest,
+                 observed_boundary = ?10,
+                 applicability_observation = ?11
              WHERE card_id = ?1 AND criterion_id = ?2",
             params![
                 card_id,
@@ -109,6 +123,8 @@ fn apply_manual_acceptance_update(
                 existing.product_snapshot_digest,
                 observed_by,
                 now,
+                input.boundary,
+                input.applicability_observation,
             ],
         )
         .map_err(|source| WorkflowBoardRepoError::Sqlite {

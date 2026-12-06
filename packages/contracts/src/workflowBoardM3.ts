@@ -1,3 +1,8 @@
+import {
+  WorkflowBoardAcceptanceProcedure,
+  WorkflowBoardAcceptanceBoundary,
+} from "./workflowBoardAcceptance.ts";
+import { WorkflowBoardImmutableCheckInputReceipt } from "./workflowBoardImmutableCheck.ts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -265,11 +270,13 @@ export const WorkflowBoardRecoveryState = Schema.Struct({
   pendingJournalEntries: Schema.Array(WorkflowBoardRecoveryEntry),
   externalEdits: Schema.Array(WorkflowBoardExternalEditRecord),
   requiresReconciliation: Schema.Boolean,
+  workspaceGap: Schema.optional(TrimmedNonEmptyString),
   lastRecoveredAt: Schema.optional(Schema.NullOr(IsoDateTime)),
 });
 export type WorkflowBoardRecoveryState = typeof WorkflowBoardRecoveryState.Type;
 
 export const WorkflowBoardPlannedCheckReceipt = Schema.Struct({
+  immutableInput: Schema.optional(WorkflowBoardImmutableCheckInputReceipt),
   id: Schema.optional(TrimmedNonEmptyString),
   checkId: TrimmedNonEmptyString,
   criterionId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -323,6 +330,11 @@ export const WorkflowBoardReviewReport = Schema.Struct({
 export type WorkflowBoardReviewReport = typeof WorkflowBoardReviewReport.Type;
 
 export const WorkflowBoardAcObservationRecord = Schema.Struct({
+  acceptanceProcedure: Schema.optional(WorkflowBoardAcceptanceProcedure),
+  procedureDigest: Schema.optional(TrimmedNonEmptyString),
+  observedProcedureDigest: Schema.optional(TrimmedNonEmptyString),
+  observedBoundary: Schema.optional(WorkflowBoardAcceptanceBoundary),
+  applicabilityObservation: Schema.optional(TrimmedNonEmptyString),
   criterionId: TrimmedNonEmptyString,
   method: WorkflowBoardEvidenceMethod,
   status: WorkflowBoardAcEvidenceStatus,
@@ -356,11 +368,19 @@ export const WorkflowBoardShipBlocker = Schema.Struct({
 });
 export type WorkflowBoardShipBlocker = typeof WorkflowBoardShipBlocker.Type;
 
+export const WorkflowBoardChangeDisposition = Schema.Literals([
+  "defect",
+  "implementationRefinement",
+  "intentChange",
+]);
+export type WorkflowBoardChangeDisposition = typeof WorkflowBoardChangeDisposition.Type;
+
 export const WorkflowBoardPlanAmendmentRecord = Schema.Struct({
   id: TrimmedNonEmptyString,
   cardRevision: PositiveInt,
   targetStage: Schema.optional(WorkflowBoardAmendmentTargetStage),
   status: Schema.optional(WorkflowBoardAmendmentStatus),
+  changeDisposition: Schema.optionalKey(WorkflowBoardChangeDisposition),
   reason: TrimmedNonEmptyString,
   summary: Schema.NullOr(Schema.String),
   sourceTaskId: Schema.NullOr(TrimmedNonEmptyString),

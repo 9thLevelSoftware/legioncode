@@ -230,6 +230,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectWorkflowBoard: Schema.optionalKey(Schema.Boolean),
   /** Serves `workbench.*` Four-Layer Harness & Loop Workbench RPCs. */
   harnessWorkbench: Schema.optionalKey(Schema.Boolean),
+  /** Highest supported project product target contract version. */
+  projectProductWorkflowVersion: Schema.optionalKey(Schema.Int),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

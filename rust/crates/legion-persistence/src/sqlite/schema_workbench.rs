@@ -1,4 +1,4 @@
-//! SQLite DDL for the Four-Layer Harness & Loop Workbench (`BUILD_MIGRATION_HEAD = 115`).
+//! SQLite DDL for the Four-Layer Harness & Loop Workbench (`BUILD_MIGRATION_HEAD = 162`).
 
 use rusqlite::Connection;
 
@@ -106,7 +106,7 @@ CREATE INDEX IF NOT EXISTS idx_workbench_archives_run
   WHERE run_id IS NOT NULL;
 ";
 
-/// Applies Migration 115 Workbench tables and indexes idempotently.
+/// Applies Migration 162 Workbench tables and indexes idempotently.
 pub(crate) fn apply_workbench_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(WORKBENCH_TABLES_SQL)?;
     conn.execute_batch(WORKBENCH_INDEXES_SQL)?;

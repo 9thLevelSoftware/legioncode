@@ -15,6 +15,115 @@ use tokio::net::TcpListener;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+#[tokio::test]
+async fn project_root_remap_waits_for_root_execute_and_queued_writer() -> TestResult {
+    use legion_persistence::auth_mutations::{IssueSessionInput, issue_scoped_session};
+    let (origin, db, _logs, server) = spawn_test_server(None).await?;
+    let paths = TempDir::new()?;
+    let initial = paths.path().join("initial");
+    let replacement = paths.path().join("replacement");
+    std::fs::create_dir(&initial)?;
+    std::fs::create_dir(&replacement)?;
+    let token = {
+        let conn = db.lock().map_err(|_| "db mutex")?;
+        issue_scoped_session(&conn, IssueSessionInput::default())?.token
+    };
+    let http = reqwest::Client::builder().no_proxy().build()?;
+    let mutate = |body: Value| {
+        http.post(format!("{origin}/api/projects/mutate"))
+            .bearer_auth(&token)
+            .json(&body)
+    };
+    assert_eq!(
+        mutate(json!({
+            "type":"project.create","projectId":"project","title":"Original","workspaceRoot":initial
+        }))
+        .send()
+        .await?
+        .status(),
+        StatusCode::OK
+    );
+    {
+        let conn = db.lock().map_err(|_| "db mutex")?;
+        seed_pending_root_writer(&conn)?;
+    }
+    let remap = json!({
+        "type":"project.update","projectId":"project","title":"Remapped","workspaceRoot":replacement
+    });
+    assert_eq!(
+        mutate(remap.clone()).send().await?.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(mutate(json!({
+        "type":"project.update","projectId":"project","title":"Metadata only","workspaceRoot":initial
+    })).send().await?.status(), StatusCode::OK);
+    {
+        let conn = db.lock().map_err(|_| "db mutex")?;
+        conn.execute_batch(
+            "UPDATE workflow_board_stage_runs SET status='completed', thread_id=NULL WHERE id='stage';
+             INSERT INTO orchestration_v2_thread_launch_workflows(command_id,thread_id,project_id,status,title,created_at,updated_at)
+             VALUES('launch','writer-thread','project','committed','Writer','now','now');
+             INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+             VALUES('writer','writer-thread',1,'replay','queued','now','{}');",
+        )?;
+    }
+    assert_eq!(
+        mutate(remap.clone()).send().await?.status(),
+        StatusCode::CONFLICT
+    );
+    {
+        let conn = db.lock().map_err(|_| "db mutex")?;
+        let saved: (String, String) = conn.query_row(
+            "SELECT title,workspace_root FROM projection_projects WHERE project_id='project'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(saved.0, "Metadata only");
+        assert_eq!(Path::new(&saved.1), initial);
+        conn.execute(
+            "UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='writer'",
+            [],
+        )?;
+    }
+    let applied = mutate(remap).send().await?;
+    assert_eq!(applied.status(), StatusCode::OK);
+    assert_eq!(
+        applied.json::<Value>().await?["project"]["workspaceRoot"],
+        replacement.to_string_lossy().as_ref()
+    );
+    {
+        let conn = db.lock().map_err(|_| "db mutex")?;
+        conn.execute(
+            "UPDATE workflow_board_stage_runs SET status='running', workspace_strategy_json=?1 WHERE id='stage'",
+            [json!({"type":"existing_worktree", "worktreePath":paths.path().join("independent")}).to_string()],
+        )?;
+        conn.execute(
+            "UPDATE orchestration_v2_projection_runs SET status='running' WHERE run_id='writer'",
+            [],
+        )?;
+    }
+    let independent = mutate(json!({
+        "type":"project.update","projectId":"project","workspaceRoot":initial
+    }))
+    .send()
+    .await?;
+    assert_eq!(independent.status(), StatusCode::OK);
+    server.abort();
+    Ok(())
+}
+
+fn seed_pending_root_writer(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "INSERT INTO workflow_board_cards(card_id,project_id,title,stage,status,created_at,updated_at)
+         VALUES('card','project','Execute card','execute','active','now','now');
+         INSERT INTO workflow_board_stage_runs(id,card_id,stage,attempt,stable_launch_key,status,
+             card_revision,provider_instance_id,model,runtime_mode,interaction_mode,workspace_strategy_json,
+             thread_id,created_at,updated_at)
+         VALUES('stage','card','execute',1,'launch','pending',1,'replay','replay','full-access','default',
+             '{\"type\":\"root\"}','writer-thread','now','now');",
+    )
+}
+
 async fn spawn_test_server(
     static_dir: Option<std::path::PathBuf>,
 ) -> Result<

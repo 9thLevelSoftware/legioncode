@@ -246,7 +246,7 @@ function OpenContentSearchDialog(props: {
               <T>Invalid regular expression</T>
             </span>
           ) : search.truncated ? (
-            gt("{results}+ results in {files} files", {
+            gt("{results} results in {files} files · search incomplete", {
               results: matches.length.toLocaleString(),
               files: fileCount.toLocaleString(),
             })
@@ -266,7 +266,9 @@ function OpenContentSearchDialog(props: {
             : !search.canReadFiles
               ? search.error
               : search.hasQuery && !search.isPending && !search.error
-                ? gt("No results found.")
+                ? search.truncated
+                  ? gt("No matches in searched files. Search is incomplete.")
+                  : gt("No results found.")
                 : gt("Type to search across your project.")}
         </div>
       ) : (

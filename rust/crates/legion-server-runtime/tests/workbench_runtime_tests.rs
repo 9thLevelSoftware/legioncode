@@ -210,6 +210,7 @@ async fn runtime_qualification_and_dual_health_sensors_work_honestly() -> TestRe
 
 fn ac_mapping(check_id: Option<&str>) -> Vec<WorkflowBoardAcEvidenceMapping> {
     vec![WorkflowBoardAcEvidenceMapping {
+        acceptance_procedure: None,
         criterion_id: "AC-01".to_owned(),
         method: if check_id.is_some() {
             WorkflowBoardEvidenceMethod::Automated
@@ -236,6 +237,7 @@ async fn protected_verification_inputs_fail_closed_on_candidate_tampering() -> T
     )?;
 
     let checks = vec![WorkflowBoardPlannedCheck {
+        owner_task_id: None,
         id: "chk-guard".to_owned(),
         argv: vec!["node".to_owned(), "verify_guard.mjs".to_owned()],
         criterion_id: Some("AC-01".to_owned()),

@@ -13,6 +13,7 @@ import {
   WorkflowBoardRequestError,
   WorkflowBoardStageRunId,
   WorkflowCardId,
+  type AcceptanceMethodCatalogEntry,
   type WorkflowBoardCardSummary,
   type WorkflowBoardTaskContract,
   type WorkflowCardDetail,
@@ -22,6 +23,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  normalizeAcEvidenceMappings,
   WORKFLOW_BOARD_PLAN_LENSES,
   WORKFLOW_BOARD_STAGES,
   canApproveWorkflowBoardDelivery,
@@ -32,8 +34,11 @@ import {
   collectPlanApprovalBlockers,
   groupWorkflowBoardCards,
   isAcObservationStale,
+  isAcceptanceMethodCatalogValidForPlan,
   isCheckReceiptStale,
   isProjectWorkflowBoardEnabled,
+  isProjectDecisionsWorkflowSupported,
+  isProjectDesignWorkflowSupported,
   isProjectWorkflowBoardSupported,
   isReviewReportStale,
   isWorkflowBoardCardShipped,
@@ -74,6 +79,88 @@ import {
 
 const PROJECT_ID = ProjectId.make("project-1");
 
+it("validates an exact bound validator beside its original task Check", () => {
+  const assurance = {
+    id: "price-method",
+    kind: "assurance",
+    taskIds: ["task"],
+    assurance: {
+      expectedObservation: "The price is positive.",
+      phase: "preDelivery",
+      boundary: "real",
+      predicate: {
+        kind: "assuranceResult",
+        validatorId: "native-price",
+        assetEntryId: "local-json",
+        assetEntryDigest: "a".repeat(64),
+        bindingDigest: `sha256:${"b".repeat(64)}`,
+      },
+    },
+  } as const satisfies AcceptanceMethodCatalogEntry["methods"][number];
+  const check = {
+    id: "check",
+    kind: "taskCheck",
+    taskIds: ["task"],
+    mapping: {
+      criterionId: "AC-01",
+      method: "automated",
+      checkIds: ["check"],
+      acceptanceProcedure: {
+        id: "check",
+        procedure: "Run the command and inspect the input identity.",
+        expectedObservation: { kind: "checkObservation", text: "Input identity is preserved." },
+        phase: "preDelivery",
+        boundary: "real",
+        fixtures: [],
+      },
+    },
+  } as const satisfies AcceptanceMethodCatalogEntry["methods"][number];
+  const argv = ["git", "diff", "--exit-code"] as const;
+  const ownedCheck = { id: "check", criterionId: "AC-01", ownerTaskId: "task", argv } as const;
+  const basis = {
+    criteria: [{ id: "AC-01", text: "Check the input." }],
+    tasks: [
+      {
+        taskId: "task",
+        title: "Inspect input",
+        filesAllowed: [WorkflowBoardNonGitArtifactKey.make("input.json")] as const,
+        testingMethod: "existing-checks" as const,
+        verificationCommands: [argv],
+      },
+    ],
+    checks: [ownedCheck],
+  };
+  const catalog = (...methods: AcceptanceMethodCatalogEntry["methods"]) => [
+    { criterionId: "AC-01", methods },
+  ];
+  expect(
+    isAcceptanceMethodCatalogValidForPlan({ ...basis, catalog: catalog(check, assurance) }),
+  ).toBe(true);
+  expect(
+    isAcceptanceMethodCatalogValidForPlan({ ...basis, catalog: catalog(assurance, check) }),
+  ).toBe(true);
+  expect(
+    isAcceptanceMethodCatalogValidForPlan({ ...basis, catalog: catalog(assurance), checks: [] }),
+  ).toBe(true);
+  expect(isAcceptanceMethodCatalogValidForPlan({ ...basis, catalog: catalog(assurance) })).toBe(
+    false,
+  );
+  expect(
+    isAcceptanceMethodCatalogValidForPlan({
+      ...basis,
+      catalog: catalog(assurance, check),
+      checks: [{ ...ownedCheck, ownerTaskId: "foreign" }],
+    }),
+  ).toBe(false);
+  expect(
+    isAcceptanceMethodCatalogValidForPlan({
+      ...basis,
+      catalog: catalog(assurance, check),
+      checks: [ownedCheck, { ...ownedCheck, id: "extra" }],
+    }),
+  ).toBe(false);
+});
+
 const decodeWorkflowBoardErrorUnion = Schema.decodeUnknownExit(
   Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
 );
@@ -100,8 +187,49 @@ function makeSummary(
   };
 }
 
+it("preserves structured acceptance intent while normalizing mappings for Plan save", () => {
+  const metadata = {
+    id: " procedure-1 ",
+    procedure: " Open app ",
+    expectedObservation: { kind: "observation" as const, text: " Feature visible " },
+    phase: "preDelivery" as const,
+    boundary: "real" as const,
+    fixtures: [" fixture ", ""],
+    applicabilityCondition: " When enabled ",
+  };
+  expect(
+    normalizeAcEvidenceMappings([
+      {
+        criterionId: " AC-1 ",
+        method: "manual",
+        procedure: "Old scalar",
+        acceptanceProcedure: metadata,
+      },
+    ]),
+  ).toEqual([
+    {
+      criterionId: "AC-1",
+      method: "manual",
+      procedure: "Open app",
+      acceptanceProcedure: {
+        ...metadata,
+        id: "procedure-1",
+        procedure: "Open app",
+        expectedObservation: { kind: "observation", text: "Feature visible" },
+        fixtures: ["fixture"],
+        applicabilityCondition: "When enabled",
+      },
+    },
+  ]);
+});
+
 describe("workflowBoard helpers", () => {
   it("gates board availability by connection, capability, and Labs flag", () => {
+    expect(isProjectDecisionsWorkflowSupported()).toBe(false);
+    expect(isProjectDecisionsWorkflowSupported({ projectProductWorkflowVersion: 1 })).toBe(false);
+    expect(isProjectDecisionsWorkflowSupported({ projectProductWorkflowVersion: 2 })).toBe(true);
+    expect(isProjectDesignWorkflowSupported({ projectProductWorkflowVersion: 2 })).toBe(false);
+    expect(isProjectDesignWorkflowSupported({ projectProductWorkflowVersion: 3 })).toBe(true);
     expect(
       isProjectWorkflowBoardEnabled({
         settings: { workflowsEnabled: false },
@@ -482,7 +610,7 @@ describe("workflowBoard helpers", () => {
       workflowBoardCardNextAction(
         makeSummary({ cardId: WorkflowCardId.make("m3-7"), nextAction: "ready_for_ship" }),
       ),
-    ).toBe("Review for delivery");
+    ).toBe("Review for acceptance");
     expect(
       workflowBoardCardNextAction(
         makeSummary({
@@ -543,7 +671,7 @@ describe("workflowBoard helpers", () => {
       workflowBoardCardNextAction(
         makeSummary({ cardId: WorkflowCardId.make("m3-18"), nextAction: "git_actions" }),
       ),
-    ).toBe("Select Git delivery actions");
+    ).toBe("Select Git actions");
     expect(
       workflowBoardCardNextAction(
         makeSummary({
@@ -915,21 +1043,19 @@ describe("workflowBoard helpers", () => {
 
     expect(workflowBoardLatestStageRun(detail, "review")?.id).toBe("sr-rev");
     expect(isWorkflowBoardCardShipped(detail)).toBe(false);
-    expect(
-      isWorkflowBoardCardShipped(
-        makeSummary({
-          cardId: WorkflowCardId.make("c-shipped"),
-          status: "completed",
-          deliveryStatus: "shipped",
-        }),
-      ),
-    ).toBe(true);
+    const completed = makeSummary({
+      cardId: WorkflowCardId.make("c-shipped"),
+      status: "completed",
+    });
+    expect(isWorkflowBoardCardShipped({ ...completed, deliveryStatus: "shipped" })).toBe(true);
+    expect(isWorkflowBoardCardShipped({ ...completed, deliveryStatus: "blocked" })).toBe(false);
+    expect(isWorkflowBoardCardShipped(completed)).toBe(true);
 
-    expect(workflowBoardDeliveryStatusLabel("pending")).toBe("Delivery pending");
-    expect(workflowBoardDeliveryStatusLabel("blocked")).toBe("Ship blocked");
-    expect(workflowBoardDeliveryStatusLabel("ready")).toBe("Ready to ship");
-    expect(workflowBoardDeliveryStatusLabel("shipped")).toBe("Shipped");
-    expect(workflowBoardDeliveryStatusLabel("valid")).toBe("Shipped");
+    expect(workflowBoardDeliveryStatusLabel("pending")).toBe("Acceptance pending");
+    expect(workflowBoardDeliveryStatusLabel("blocked")).toBe("Acceptance blocked");
+    expect(workflowBoardDeliveryStatusLabel("ready")).toBe("Ready for acceptance");
+    expect(workflowBoardDeliveryStatusLabel("shipped")).toBe("Change accepted");
+    expect(workflowBoardDeliveryStatusLabel("valid")).toBe("Change accepted");
     expect(workflowBoardDeliveryStatusLabel("stale")).toBe("Stale");
     expect(workflowBoardDeliveryStatusLabel("superseded")).toBe("Superseded");
     expect(workflowBoardDeliveryStatusLabel("historical")).toBe("Historical");
@@ -971,6 +1097,22 @@ describe("workflowBoard helpers", () => {
     ).toMatchObject({
       requiresReconciliation: true,
       detectedExternalEdits: [{ id: "ext-1" }],
+      workspaceGap: null,
+    });
+    expect(
+      workflowBoardRecoverySummary({
+        recoveryState: {
+          incompleteJournalCount: 0,
+          pendingJournalEntries: [],
+          externalEdits: [],
+          requiresReconciliation: false,
+          workspaceGap: "The bound workspace is missing.",
+        },
+      }),
+    ).toMatchObject({
+      requiresReconciliation: true,
+      detectedExternalEdits: [],
+      workspaceGap: "The bound workspace is missing.",
     });
 
     const statuses = workflowBoardTaskStatusMap(detail);
@@ -1351,6 +1493,41 @@ describe("workflowBoard helpers", () => {
     expect(collectPlanApprovalBlockers(planDetail)).toEqual([]);
     expect(canApproveWorkflowBoardPlan({ detail: planDetail, canOperate: true })).toBe(true);
     expect(canApproveWorkflowBoardPlan({ detail: planDetail, canOperate: false })).toBe(false);
+    const catalogOnly: WorkflowCardDetail = {
+      ...planDetail,
+      plan: {
+        ...planDetail.plan!,
+        acMappings: [],
+        acceptanceMethodCatalog: [
+          {
+            criterionId: "AC-1",
+            methods: [
+              {
+                id: "manual-option",
+                kind: "manual",
+                taskIds: [],
+                mapping: {
+                  criterionId: "AC-1",
+                  method: "manual",
+                  acceptanceProcedure: {
+                    id: "inspect",
+                    procedure: "Inspect behavior",
+                    expectedObservation: { kind: "observation", text: "Expected result" },
+                    phase: "preDelivery",
+                    boundary: "real",
+                    fixtures: [],
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    expect(collectPlanApprovalBlockers(catalogOnly)).toEqual([]);
+    expect(canApproveWorkflowBoardPlan({ detail: catalogOnly, canOperate: true })).toBe(true);
+    expect(catalogOnly.plan?.acMappings).toEqual([]);
+
     expect(
       collectPlanApprovalBlockers({
         ...planDetail,

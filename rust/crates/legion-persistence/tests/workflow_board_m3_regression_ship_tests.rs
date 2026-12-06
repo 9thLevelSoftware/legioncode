@@ -75,6 +75,9 @@ fn ship_test_card(
     let accepted = record_manual_acceptance(
         conn,
         &RecordManualAcceptanceInput {
+            expected_procedure_digest: None,
+            boundary: None,
+            applicability_observation: None,
             card_id,
             revision_id: &format!("r-ac-{card_id}"),
             expected_revision: reviewed.planning.card_detail.card.revision,
@@ -119,6 +122,7 @@ fn direct_update_plan_and_spec_clear_shipped_and_paused_state_probe_98() -> Test
     let ship_rev = ship_test_card(conn, "card-98-plan", t)?;
     let cmd = vec!["cargo".to_owned(), "test".to_owned()];
     let new_tasks = [TaskContractInput {
+        parent_id: None,
         task_id: "TSK-NEW",
         title: "Follow-up task",
         depends_on: &[],
@@ -139,6 +143,7 @@ fn direct_update_plan_and_spec_clear_shipped_and_paused_state_probe_98() -> Test
     }];
     let new_acs = [
         AcMappingInput {
+            acceptance_procedure: None,
             criterion_id: "AC-01",
             method: "automated",
             check_ids: &["chk-1"],
@@ -148,6 +153,7 @@ fn direct_update_plan_and_spec_clear_shipped_and_paused_state_probe_98() -> Test
             external_source: None,
         },
         AcMappingInput {
+            acceptance_procedure: None,
             criterion_id: "AC-02",
             method: "manual",
             check_ids: &[],
@@ -272,6 +278,7 @@ fn verify_shipped_update_spec(conn: &rusqlite::Connection, t: &str) -> TestResul
     let retried = retry_step(
         conn,
         &RetryStepInput {
+            change_disposition: None,
             card_id: "card-98-spec",
             revision_id: "r-98s-retry",
             expected_revision: app_plan.card_detail.card.revision,

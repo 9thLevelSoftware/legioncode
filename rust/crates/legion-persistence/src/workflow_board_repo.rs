@@ -1,15 +1,26 @@
 //! Durable SQLite repositories for Project Workflow Board cards, revisions, approvals,
 //! stage runs, and deliverable write-journal recovery (`BUILD_MIGRATION_HEAD = 114`).
 
+mod acceptance_procedures;
 mod blocker_status;
 pub mod board_queries;
 pub mod card_runtime_sync;
 pub mod cards;
 pub mod challenge;
 mod challenge_validation;
+mod change_disposition;
+pub mod check_observation;
+pub mod check_source_captures;
+pub mod cli_adoption;
 pub mod cli_import;
 mod cli_import_helpers;
 mod cli_import_policies;
+pub mod decision_delegation;
+pub mod decision_followup;
+pub mod decision_graph;
+pub mod decision_probe;
+pub mod decision_queries;
+pub mod decision_revision;
 pub mod execution_actions;
 mod execution_check_sync;
 pub mod execution_checks;
@@ -23,7 +34,8 @@ pub mod execution_tasks;
 pub mod execution_violations;
 pub mod exploration;
 pub mod invalidation;
-mod invalidation_digests;
+pub(crate) mod invalidation_digests;
+pub mod method_catalog;
 pub mod plan_approve;
 pub mod plan_readiness;
 pub mod plan_repo;
@@ -32,12 +44,17 @@ mod plan_task_writes;
 pub mod plan_validation;
 mod plan_writes;
 pub mod planning_queries;
+pub(crate) mod product_decision_dependencies;
+pub mod product_governance;
+pub mod review_remediation;
+pub mod review_source_captures;
 mod ship_acceptance;
 pub mod ship_blockers;
 pub mod ship_repo;
 pub mod spec_approvals;
 pub mod stage_runs;
 pub mod stage_start;
+pub mod testing_order;
 pub mod types;
 pub mod types_m2;
 pub mod types_m3;
@@ -72,6 +89,7 @@ pub use execution_tasks::{
     claim_or_start_task, effective_execute_plan_approval, verify_task_claim_preconditions,
 };
 pub use execution_violations::resolve_contract_violation;
+pub use execution_violations::validate_task_dag_ready;
 pub use exploration::explore_step;
 pub use invalidation::seed_exploration_decisions;
 pub use plan_readiness::validate_spec_approval_m2_readiness;
@@ -95,8 +113,8 @@ pub use types_m2::*;
 pub use types_m3::*;
 pub use types_m4::*;
 pub use write_journal::{
-    commit_journal, list_incomplete_journal_entries, mark_file_written, rollback_journal,
-    stage_write,
+    commit_journal, latest_journal_projection_digest, list_incomplete_journal_entries,
+    mark_file_written, note_journal_conflict, rollback_journal, stage_write,
 };
 
 /// Errors produced by [`workflow_board_repo`](self) persistence operations.
@@ -267,3 +285,31 @@ pub(crate) fn require_non_empty<'a>(
     }
     Ok(trimmed)
 }
+
+pub mod cli_adoption_receipts;
+
+pub mod cli_adoption_comparison_mapping;
+pub mod cli_adoption_decision_mapping;
+pub mod cli_adoption_plan_mapping;
+pub mod cli_adoption_spec_mapping;
+pub mod cli_adoption_strategy;
+pub mod delivery_commit_proofs;
+
+mod cli_adoption_assurance;
+pub mod cli_adoption_assurance_method;
+pub mod cli_adoption_integration_source;
+pub mod cli_adoption_method_completion;
+
+pub mod cli_component_assurance;
+pub mod component_assurance_evidence;
+
+pub mod cli_verification_output;
+pub mod planned_check_claims;
+
+pub mod cli_source_reconciliation;
+
+pub mod cli_source_revision;
+
+pub mod cli_source_return;
+
+pub mod cli_original_source_restoration;

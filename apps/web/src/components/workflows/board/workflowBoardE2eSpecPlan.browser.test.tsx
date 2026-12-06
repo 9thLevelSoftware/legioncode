@@ -6,7 +6,9 @@ import {
   WorkflowBoardArtifactKey,
   type WorkflowBoardAcEvidenceMapping,
   type WorkflowBoardApprovalReceipt,
+  type WorkflowBoardChallengeStepInput,
   type WorkflowBoardExploreAction,
+  type WorkflowBoardExploreStepInput,
   type WorkflowBoardPlannedCheck,
   type WorkflowBoardUpdatePlanInput,
   type WorkflowBoardTaskContract,
@@ -39,6 +41,7 @@ import { render } from "../../../../test/render";
 import { withDesktopViewport } from "./workflowBoardE2eHarness";
 import {
   BOARD_AT,
+  boardRequestError,
   installWorkflowBoardFixtures,
   makeBoardCardDetail,
   type WorkflowBoardFixtureStore,
@@ -607,6 +610,80 @@ function createStatefulBoardSpecPlanEnv(seedCards: ReadonlyArray<TestCardSeed> =
     return persist(card);
   });
 
+  stub.on("workflowBoard.exploreStep", (input) => {
+    const payload = input as WorkflowBoardExploreStepInput;
+    const card = cards.get(payload.cardId);
+    if (!card) throw boardRequestError("card_not_found", `Card ${payload.cardId} not found`);
+    if (payload.expectedRevision !== card.revision) {
+      throw boardRequestError("revision_conflict", "The decision state changed.");
+    }
+    if (payload.action === "pause" || payload.action === "resume") {
+      card.explorationPaused = payload.action === "pause";
+    }
+    for (const entry of payload.answers ?? []) {
+      const decision = card.decisions?.find((item) => item.id === entry.decisionId);
+      const action = entry.action ?? entry.choice;
+      if (!decision || !action) throw boardRequestError("invalid_input", "Unknown decision.");
+      decision.lastAction = action;
+      if (action === "edit") {
+        if (!entry.answer?.trim()) {
+          throw boardRequestError("invalid_input", "Decision answer cannot be blank.");
+        }
+        decision.status = "resolved";
+        decision.answer = entry.answer;
+      }
+    }
+    card.revision += 1;
+    return persist(card);
+  });
+
+  stub.on("workflowBoard.challengeStep", (input) => {
+    const payload = input as WorkflowBoardChallengeStepInput;
+    const card = cards.get(payload.cardId);
+    if (!card) throw boardRequestError("card_not_found", `Card ${payload.cardId} not found`);
+    if (payload.expectedRevision !== card.revision) {
+      throw boardRequestError("revision_conflict", "The challenge changed.");
+    }
+    if (payload.action === "resolve") {
+      for (const response of payload.answers ?? []) {
+        if (typeof response === "string")
+          throw boardRequestError("invalid_input", "Invalid concern.");
+        const concern = card.concerns?.find((item) => item.id === response.concernId);
+        if (!concern) throw boardRequestError("invalid_input", "Unknown concern.");
+        concern.disposition = response.disposition;
+        if (response.response !== undefined) concern.answer = response.response;
+        if (response.reason !== undefined) concern.reason = response.reason;
+      }
+    }
+    if (payload.action === "manualFallback") {
+      const [a, b, c] = payload.answers ?? [];
+      if (
+        payload.acknowledgementToken !== "I acknowledge" ||
+        typeof a !== "string" ||
+        typeof b !== "string" ||
+        typeof c !== "string"
+      ) {
+        throw boardRequestError(
+          "invalid_input",
+          "Exact acknowledgement and three answers required.",
+        );
+      }
+      card.manualAnswers = [a, b, c];
+      card.challengeAutomationFailed = false;
+    }
+    if (payload.action === "synthesize") {
+      if ((card.synthesisCount ?? 0) >= 1) {
+        throw boardRequestError("invalid_input", "Maximum one synthesis pass.");
+      }
+      card.synthesisCount = 1;
+    }
+    if (payload.action === "complete" || payload.action === "start") {
+      card.challengeCompleted = payload.action === "complete";
+    }
+    card.revision += 1;
+    return persist(card);
+  });
+
   stub.on("workflowBoard.approveSpec", (input) => {
     const { cardId } = input as { readonly cardId: string };
     const card = cards.get(cardId);
@@ -1113,6 +1190,196 @@ describe("workflowBoardE2eSpecPlan (F4–F12)", () => {
     });
   });
 
+  it("[F5-T1-01] guided exploration round renders <=3 dependency-ready decisions with Explain, Recommend, Edit, Unsure, and Pause", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f5-round",
+        title: "Exploration Round Card",
+        assistanceMode: "guided",
+        decisions: [
+          { id: "DEC-1", prompt: "DEC-1 Storage mode", status: "unresolved" },
+          { id: "DEC-2", prompt: "DEC-2 Concurrency model", status: "unresolved" },
+          { id: "DEC-3", prompt: "DEC-3 Audit trail", status: "unresolved" },
+          { id: "DEC-4", prompt: "DEC-4 Deferred round 2", status: "unresolved" },
+          { id: "DEC-5", prompt: "DEC-5 Deferred round 2", status: "unresolved" },
+        ],
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Exploration Round Card",
+      stageTab: "Spec",
+    });
+
+    await expect.element(page.getByText("DEC-1 Storage mode")).toBeVisible();
+    await expect.element(page.getByText("DEC-2 Concurrency model")).toBeVisible();
+    await expect.element(page.getByText("DEC-3 Audit trail")).toBeVisible();
+    expect(page.getByText("DEC-4 Deferred round 2").elements()).toHaveLength(0);
+    expect(page.getByText("DEC-5 Deferred round 2").elements()).toHaveLength(0);
+
+    for (const label of ["Explain", "Recommend", "Edit", "Unsure", "Pause"]) {
+      await expect
+        .element(page.getByRole("button", { name: new RegExp(label, "i") }).first())
+        .toBeVisible();
+    }
+  });
+
+  it("[F5-T1-02] Explain and Recommend inform without resolving decision while Edit resolves with exact answer", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f5-actions",
+        title: "Decision Actions Card",
+        assistanceMode: "guided",
+        decisions: [
+          {
+            id: "DEC-1",
+            prompt: "DEC-1 Journal mode",
+            status: "unresolved",
+            explanation: "WAL allows concurrent readers.",
+            recommendation: "Use SQLite WAL mode",
+          },
+        ],
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Decision Actions Card",
+      stageTab: "Spec",
+    });
+
+    const exploration = page.getByRole("region", { name: "Guided exploration" });
+    for (const [label, action] of [
+      ["Explain", "explain"],
+      ["Recommend", "recommend"],
+    ] as const) {
+      await exploration.getByRole("button", { name: label, exact: true }).click();
+      await exploration.getByRole("button", { name: "Submit round answers" }).click();
+      await vi.waitFor(() => {
+        expect(env.cards.get("card-f5-actions")?.decisions?.[0]).toMatchObject({
+          lastAction: action,
+          status: "unresolved",
+        });
+      });
+      await expect
+        .element(exploration.getByRole("button", { name: "Submit round answers" }))
+        .toBeEnabled();
+    }
+    await exploration.getByRole("button", { name: "Edit", exact: true }).click();
+    await exploration.getByLabelText("Answer for DEC-1").fill("Use SQLite WAL mode");
+    await exploration.getByRole("button", { name: "Submit round answers" }).click();
+    await expect.element(exploration.getByText(/Resolved decisions/)).toBeVisible();
+    await expect.element(exploration.getByText(/: Use SQLite WAL mode/)).toBeVisible();
+    expect(env.cards.get("card-f5-actions")?.decisions?.[0]?.answer).toBe("Use SQLite WAL mode");
+  });
+
+  it("[F5-T1-03] Pause preserves partial exploration progress and Resume displays exact remaining unresolved decisions", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f5-pause",
+        title: "Pause Resume Card",
+        assistanceMode: "guided",
+        decisions: [
+          { id: "DEC-1", prompt: "DEC-1 Engine", status: "unresolved" },
+          { id: "DEC-2", prompt: "DEC-2 Retention", status: "unresolved" },
+          { id: "DEC-3", prompt: "DEC-3 Lock policy", status: "unresolved" },
+        ],
+      },
+    ]);
+
+    {
+      await using _screen = await openBoardAndSelectCard(env.stub, {
+        cardTitle: "Pause Resume Card",
+        stageTab: "Spec",
+      });
+      await page
+        .getByRole("region", { name: "Guided exploration" })
+        .getByRole("button", { name: "Edit", exact: true })
+        .first()
+        .click();
+      await userEvent.fill(page.getByLabelText("Answer for DEC-1"), "Keep SQLite");
+      await userEvent.click(page.getByRole("button", { name: "Submit round answers" }));
+      const exploration = page.getByRole("region", { name: "Guided exploration" });
+      await expect.element(exploration.getByText(/: Keep SQLite/)).toBeVisible();
+      await exploration.getByRole("button", { name: "Pause", exact: true }).click();
+      await expect
+        .element(exploration.getByRole("button", { name: "Resume exploration" }))
+        .toBeEnabled();
+      expect(env.cards.get("card-f5-pause")?.explorationPaused).toBe(true);
+    }
+
+    await using _reopened = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Pause Resume Card",
+      stageTab: "Spec",
+    });
+    await userEvent.click(page.getByRole("button", { name: "Resume exploration" }));
+    await expect.element(page.getByText(/: Keep SQLite/)).toBeVisible();
+    await expect.element(page.getByText("DEC-2 Retention")).toBeVisible();
+    await expect.element(page.getByText("DEC-3 Lock policy")).toBeVisible();
+  });
+
+  it("[F5-T2-03] rejects empty or whitespace Edit answer inline while keeping decision unresolved", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f5-blank",
+        title: "Blank Answer Guard Card",
+        assistanceMode: "guided",
+        decisions: [{ id: "DEC-1", prompt: "DEC-1 Blank check", status: "unresolved" }],
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Blank Answer Guard Card",
+      stageTab: "Spec",
+    });
+
+    await page
+      .getByRole("region", { name: "Guided exploration" })
+      .getByRole("button", { name: "Edit", exact: true })
+      .first()
+      .click();
+    await userEvent.fill(page.getByLabelText("Answer for DEC-1"), "   ");
+    await userEvent.click(page.getByRole("button", { name: "Submit round answers" }));
+
+    await expect
+      .element(page.getByText("Enter an answer for decision DEC-1 before submitting."))
+      .toBeVisible();
+    expect(env.stub.callsTo("workflowBoard.exploreStep")).toHaveLength(0);
+    expect(env.cards.get("card-f5-blank")?.decisions?.[0]?.status).toBe("unresolved");
+  });
+
+  it("[F6-T1-01] opt-in Spec wireframe preview renders HtmlRenderFrame without allow-same-origin", async () => {
+    using blobPage = makeBlobPage(
+      "<!doctype html><html><body><main>Spec Mockup</main></body></html>",
+    );
+    resetAssetMock(blobPage.url);
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f6-optin",
+        title: "Wireframe Opt-In Card",
+        wireframesIndex: "wireframes/index.html",
+        artifacts: {
+          "spec.md": "# Wireframe Opt-In",
+          "wireframes/index.html":
+            "<!doctype html><html><body><main>Spec Mockup</main></body></html>",
+        },
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Wireframe Opt-In Card",
+      stageTab: "Spec",
+    });
+
+    const previewToggle = page.getByRole("button", { name: /preview wireframe|show wireframe/i });
+    if (previewToggle.elements().length > 0) {
+      await userEvent.click(previewToggle.first());
+    }
+    const iframe = await vi.waitFor(() => {
+      const el = document.querySelector("iframe");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const sandboxAttr = iframe.getAttribute("sandbox");
+    expect(sandboxAttr).toContain("allow-scripts");
+    expect(sandboxAttr).not.toContain("allow-same-origin");
+  });
+
   it("[F6-T1-02] non-UI feature skips wireframes (wireframesIndex: null) and allows Spec approval cleanly", async () => {
     using env = createStatefulBoardSpecPlanEnv([
       {
@@ -1142,6 +1409,189 @@ describe("workflowBoardE2eSpecPlan (F4–F12)", () => {
           .first(),
       )
       .toBeVisible();
+  });
+
+  it("[F7-T1-01] bounded challenge displays 1-3 concerns with answer, dismiss-with-reason, and accept-risk dispositions", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f7-concerns",
+        title: "Bounded Challenge Card",
+        concerns: [
+          { id: "CON-1", summary: "CON-1 Rollback missing", disposition: "unresolved" },
+          { id: "CON-2", summary: "CON-2 Legacy API parity", disposition: "unresolved" },
+          { id: "CON-3", summary: "CON-3 Latency budget", disposition: "unresolved" },
+        ],
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Bounded Challenge Card",
+      stageTab: "Spec",
+    });
+
+    await expect.element(page.getByText("CON-1 Rollback missing")).toBeVisible();
+    await expect.element(page.getByText("CON-2 Legacy API parity")).toBeVisible();
+    await expect.element(page.getByText("CON-3 Latency budget")).toBeVisible();
+
+    for (const [id, label] of [
+      ["CON-1", "Answer"],
+      ["CON-2", "Dismiss"],
+      ["CON-3", "Accept risk"],
+    ] as const) {
+      await page.getByRole("combobox", { name: `Disposition for ${id}` }).click();
+      await page.getByRole("option", { name: label, exact: true }).click();
+    }
+    await page.getByLabelText("Answer for CON-1").fill("Keep pre-edit snapshot");
+    await page.getByLabelText("Dismissal reason for CON-2").fill("Out of scope for M2");
+    await page.getByRole("button", { name: "Save challenge responses" }).click();
+    await vi.waitFor(() => {
+      expect(env.cards.get("card-f7-concerns")?.concerns).toMatchObject([
+        { disposition: "answer", answer: "Keep pre-edit snapshot" },
+        { disposition: "dismiss", reason: "Out of scope for M2" },
+        { disposition: "accept-risk" },
+      ]);
+    });
+  });
+
+  it("[F7-T1-02] single synthesis pass preserves verbatim human answer text and shows diff without auto-approving", async () => {
+    const verbatim = "Verbatim constraint: preserve SQLite FK.";
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f7-synth",
+        title: "Synthesis Pass Card",
+        synthesisCount: 0,
+        concerns: [
+          {
+            id: "CON-1",
+            summary: "FK constraint",
+            disposition: "answer",
+            answer: verbatim,
+          },
+        ],
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Synthesis Pass Card",
+      stageTab: "Spec",
+    });
+
+    const synthesizeBtn = page.getByRole("button", { name: /synthesize/i });
+    await userEvent.click(synthesizeBtn);
+    await vi.waitFor(() => {
+      expect(
+        env.stub.calls.some(
+          (c) =>
+            c.method === "workflowBoard.challengeStep" &&
+            (c.input as { readonly action?: string }).action === "synthesize",
+        ),
+      ).toBe(true);
+    });
+    await expect.element(page.getByLabelText("Answer for CON-1")).toHaveValue(verbatim);
+    await expect
+      .element(
+        page.getByText("Challenge synthesis complete while preserving verbatim human answers."),
+      )
+      .toBeVisible();
+    await expect.element(synthesizeBtn).toBeDisabled();
+    expect(env.cards.get("card-f7-synth")?.specApproval?.status).not.toBe("valid");
+  });
+
+  it("[F7-T1-03] zero-concern challenge completes directly and permits Approve Spec", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f7-zero",
+        title: "Zero Concern Card",
+        challengeCompleted: false,
+        concerns: [],
+        acceptanceCriteria: [{ id: "AC-01", text: "Direct clean path" }],
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Zero Concern Card",
+      stageTab: "Spec",
+    });
+
+    const approve = page.getByRole("button", { name: "Approve spec", exact: true });
+    await expect.element(approve).toBeDisabled();
+    await page.getByRole("button", { name: "Complete challenge" }).click();
+    await expect.element(approve).toBeEnabled();
+    await userEvent.click(page.getByRole("button", { name: "Approve spec", exact: true }));
+    await vi.waitFor(() => {
+      expect(env.stub.calls.some((c) => c.method === "workflowBoard.approveSpec")).toBe(true);
+    });
+    await expect
+      .element(
+        page
+          .getByRole("region", { name: "Card workspace" })
+          .getByText("Spec approved", { exact: true })
+          .first(),
+      )
+      .toBeVisible();
+  });
+
+  it("[F7-T1-04] challenge automation failure renders 3-question manual fallback gated by exact 'I acknowledge'", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f7-fallback",
+        title: "Manual Fallback Card",
+        challengeAutomationFailed: true,
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Manual Fallback Card",
+      stageTab: "Spec",
+    });
+
+    const challenge = page.getByRole("region", { name: "Bounded challenge" });
+    await challenge.getByRole("button", { name: "Manual fallback", exact: true }).click();
+    await challenge.getByRole("textbox", { name: /^1\./ }).fill("Answer 1");
+    await challenge.getByRole("textbox", { name: /^2\./ }).fill("Answer 2");
+    await challenge.getByRole("textbox", { name: /^3\./ }).fill("Answer 3");
+    const ackInput = challenge.getByRole("textbox", { name: /Type I acknowledge/ });
+    const submitBtn = challenge.getByRole("button", { name: "Submit manual fallback" });
+    await ackInput.fill("i acknowledge");
+    await expect.element(submitBtn).toBeDisabled();
+    expect(
+      env.stub.calls.some(
+        (c) =>
+          c.method === "workflowBoard.challengeStep" &&
+          (c.input as { readonly action?: string }).action === "manualFallback",
+      ),
+    ).toBe(false);
+
+    await userEvent.fill(ackInput, "I acknowledge");
+    await userEvent.click(submitBtn);
+    await vi.waitFor(() => {
+      expect(
+        env.stub.calls.some(
+          (c) =>
+            c.method === "workflowBoard.challengeStep" &&
+            (c.input as { readonly acknowledgementToken?: string }).acknowledgementToken ===
+              "I acknowledge",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it("[F7-T2-05] unresolved challenge concern blocks Approve Spec and highlights remaining concern", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f7-block",
+        title: "Unresolved Concern Card",
+        concerns: [
+          { id: "CON-1", summary: "CON-1 Resolved", disposition: "answer", answer: "Handled" },
+          { id: "CON-2", summary: "CON-2 Must Resolve", disposition: "unresolved" },
+        ],
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Unresolved Concern Card",
+      stageTab: "Spec",
+    });
+
+    await expect.element(page.getByText("CON-2 Must Resolve")).toBeVisible();
+    const approveBtn = page.getByRole("button", { name: "Approve spec", exact: true });
+    await expect.element(approveBtn).toBeDisabled();
+    expect(env.cards.get("card-f7-block")?.specApproval?.status).not.toBe("valid");
   });
 
   it("[F8-T1-01] Approve Spec dispatches workflowBoard.approveSpec and renders approved revision and digest badge", async () => {
@@ -1219,7 +1669,75 @@ describe("workflowBoardE2eSpecPlan (F4–F12)", () => {
       .toBeVisible();
   });
 
-  it("[F9-T1-05] Plan-only contract edit flips Plan approval badge to Stale while keeping Spec Approved badge valid", async () => {
+  it("[F9-T1-01] Plan tab renders all 6 design lenses with explicit Applicable/Not-Applicable and rationale controls", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f9-lenses",
+        title: "Six Lenses Card",
+        stage: "plan",
+        specApproval: { status: "valid", specDigest: "sha256:spec-1" },
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Six Lenses Card",
+      stageTab: "Plan",
+    });
+
+    for (const lensName of [
+      "UX",
+      "Functional",
+      "Architecture",
+      "Quality",
+      "Infrastructure",
+      "Delivery",
+    ]) {
+      const applicable = page.getByRole("button", { name: `${lensName} applicable`, exact: true });
+      const notApplicable = page.getByRole("button", {
+        name: `${lensName} not applicable`,
+        exact: true,
+      });
+      await expect.element(applicable).toBeVisible();
+      await expect.element(notApplicable).toBeVisible();
+      await applicable.click();
+      await expect.element(page.getByLabelText(`${lensName} summary`)).toBeVisible();
+      await notApplicable.click();
+      await expect.element(page.getByLabelText(`${lensName} non-applicable reason`)).toBeVisible();
+    }
+  });
+
+  it("[F9-T1-02] marking UX lens Not-Applicable with reason passes backend Plan lens check", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f9-ux-na",
+        title: "UX Non-Applicable Card",
+        stage: "plan",
+        specApproval: { status: "valid", specDigest: "sha256:spec-1" },
+        lenses: defaultSixLenses(true),
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "UX Non-Applicable Card",
+      stageTab: "Plan",
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "UX not applicable", exact: true }));
+    await userEvent.fill(page.getByLabelText("UX non-applicable reason"), "Backend-only service");
+    await userEvent.click(page.getByRole("button", { name: /save plan|save lenses/i }).first());
+
+    await vi.waitFor(() => {
+      expect(
+        env.stub.calls.some((c) => {
+          if (c.method !== "workflowBoard.updatePlan") return false;
+          const lenses = (c.input as { readonly lenses?: ReadonlyArray<TestLensSeed> }).lenses;
+          const ux = lenses?.find((l) => l.lens === "ux");
+          return ux?.applicable === false && ux.reason === "Backend-only service";
+        }),
+      ).toBe(true);
+    });
+    expect(page.getByRole("alert").elements()).toHaveLength(0);
+  });
+
+  it("[F9-T1-05] Plan-only lens edit flips Plan approval badge to Stale while keeping Spec Approved badge valid", async () => {
     using env = createStatefulBoardSpecPlanEnv([
       {
         cardId: "card-f9-plan-only",
@@ -1235,8 +1753,7 @@ describe("workflowBoardE2eSpecPlan (F4–F12)", () => {
       stageTab: "Plan",
     });
 
-    await page.getByRole("combobox", { name: "Task granularity" }).click();
-    await page.getByRole("option", { name: "Fine", exact: true }).click();
+    await userEvent.fill(page.getByLabelText("Quality summary"), "Updated Quality lens coverage");
     await userEvent.click(page.getByRole("button", { name: /save plan/i }).first());
 
     await vi.waitFor(() => {
@@ -1252,6 +1769,166 @@ describe("workflowBoardE2eSpecPlan (F4–F12)", () => {
       )
       .toBeVisible();
     await expect.element(page.getByText("Plan approval is stale", { exact: true })).toBeVisible();
+  });
+
+  it("[F9-T2-03] blocks Approve Plan in UI while any of the 6 lenses remains undecided or incomplete", async () => {
+    const incompleteLenses = defaultSixLenses(true);
+    incompleteLenses[5] = { lens: "delivery", applicable: null };
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f9-incomplete",
+        title: "Undecided Delivery Lens Card",
+        stage: "plan",
+        specApproval: { status: "valid", specDigest: "sha256:spec-1" },
+        lenses: incompleteLenses,
+        selectedAlternativeId: "alt-a",
+        selectionRationale: "Alt A",
+        acMappings: [{ criterionId: "AC-01", method: "automated", command: ["pnpm", "test"] }],
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Undecided Delivery Lens Card",
+      stageTab: "Plan",
+    });
+
+    const approveBtn = page.getByRole("button", { name: "Approve plan", exact: true });
+    await expect.element(approveBtn).toBeDisabled();
+    expect(env.cards.get("card-f9-incomplete")?.planApproval?.status).not.toBe("valid");
+  });
+
+  it("[F10-T1-01] displays 2 materially different design alternatives and persists selection plus rationale", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f10-alt",
+        title: "Design Comparison Card",
+        stage: "plan",
+        specApproval: { status: "valid", specDigest: "sha256:spec-1" },
+        lenses: defaultSixLenses(true),
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Design Comparison Card",
+      stageTab: "Plan",
+    });
+
+    await expect
+      .element(page.getByLabelText("Alternative 1 title"))
+      .toHaveValue("Transactional ledger");
+    await expect
+      .element(page.getByLabelText("Alternative 2 title"))
+      .toHaveValue("Sidecar snapshot");
+
+    await page.getByRole("button", { name: "Select alternative", exact: true }).first().click();
+    await page.getByLabelText("Selection rationale").fill("Matches R2 durability");
+    await userEvent.click(page.getByRole("button", { name: /save plan|save selection/i }).first());
+
+    await vi.waitFor(() => {
+      expect(
+        env.stub.calls.some((c) => {
+          if (c.method !== "workflowBoard.updatePlan") return false;
+          const p = c.input as {
+            readonly selectedAlternativeId?: string;
+            readonly selectionRationale?: string;
+          };
+          return (
+            p.selectedAlternativeId === "alt-a" && p.selectionRationale === "Matches R2 durability"
+          );
+        }),
+      ).toBe(true);
+    });
+  });
+
+  it("[F10-T1-02] allows single comparison revision on explicit human feedback before selection", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f10-rev",
+        title: "Comparison Revision Card",
+        stage: "plan",
+        specApproval: { status: "valid", specDigest: "sha256:spec-1" },
+        alternativesRevisionCount: 0,
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Comparison Revision Card",
+      stageTab: "Plan",
+    });
+
+    await userEvent.fill(page.getByLabelText(/feedback/i), "Clarify Windows locks");
+    await page.getByRole("button", { name: "Save plan", exact: true }).click();
+
+    await vi.waitFor(() => {
+      expect(
+        env.stub.calls.some(
+          (c) =>
+            c.method === "workflowBoard.updatePlan" &&
+            (c.input as { readonly reviseAlternativesFeedback?: string })
+              .reviseAlternativesFeedback === "Clarify Windows locks",
+        ),
+      ).toBe(true);
+    });
+    await expect
+      .element(page.getByLabelText("Alternative 1 summary"))
+      .toHaveValue("SQLite ledger with revision checks. (Revised for: Clarify Windows locks)");
+    await expect.element(page.getByLabelText(/Revise alternatives feedback/)).toBeDisabled();
+  });
+
+  it("[F10-T1-05] selecting a design option with rationale unlocks Plan task generation and Approve Plan progression", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f10-unlock",
+        title: "Unlock Plan Progression Card",
+        stage: "plan",
+        specApproval: { status: "valid", specDigest: "sha256:spec-1" },
+        lenses: defaultSixLenses(true),
+        selectedAlternativeId: null,
+        acMappings: [{ criterionId: "AC-01", method: "automated", command: ["pnpm", "test"] }],
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Unlock Plan Progression Card",
+      stageTab: "Plan",
+    });
+
+    const approveBtn = page.getByRole("button", { name: "Approve plan", exact: true });
+    await expect.element(approveBtn).toBeDisabled();
+
+    await userEvent.click(
+      page.getByRole("button", { name: "Select alternative", exact: true }).first(),
+    );
+    await userEvent.fill(page.getByLabelText("Selection rationale"), "SQLite durability");
+    await userEvent.click(page.getByRole("button", { name: /save plan|save selection/i }).first());
+
+    await expect.element(approveBtn).toBeEnabled();
+  });
+
+  it("[F10-T2-04] blocks Approve Plan in UI and highlights unresolved design comparison when unselected", async () => {
+    using env = createStatefulBoardSpecPlanEnv([
+      {
+        cardId: "card-f10-unselected",
+        title: "Unselected Alternative Card",
+        stage: "plan",
+        specApproval: { status: "valid", specDigest: "sha256:spec-1" },
+        lenses: defaultSixLenses(true),
+        selectedAlternativeId: null,
+        acMappings: [{ criterionId: "AC-01", method: "automated", command: ["pnpm", "test"] }],
+      },
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Unselected Alternative Card",
+      stageTab: "Plan",
+    });
+
+    await expect
+      .element(
+        page.getByText(
+          "Provide 2 distinct alternatives, pick one, and record the selection rationale.",
+          { exact: true },
+        ),
+      )
+      .toBeVisible();
+    const approveBtn = page.getByRole("button", { name: "Approve plan", exact: true });
+    await expect.element(approveBtn).toBeDisabled();
+    expect(env.cards.get("card-f10-unselected")?.planApproval?.status).not.toBe("valid");
   });
 
   it("[F11-T1-01] switches planning strategy and granularity controls and shows mandatory rationale input for custom", async () => {

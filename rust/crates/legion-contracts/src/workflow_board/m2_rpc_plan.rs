@@ -27,6 +27,16 @@ use super::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardUpdatePlanInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_preventive_controls: Option<Vec<super::WorkflowBoardRequiredPreventiveControl>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusive_resources: Option<Vec<super::WorkflowBoardExclusiveResource>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub immutable_check_candidates: Option<Vec<super::WorkflowBoardImmutableCheckCandidate>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparation_artifacts: Option<Vec<super::WorkflowBoardPreparationArtifact>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_method_catalog: Option<Vec<super::AcceptanceMethodCatalogEntry>>,
     /// Target workflow card identifier.
     pub card_id: WorkflowCardId,
     /// Expected current card revision (`>= 1`).
@@ -70,6 +80,12 @@ pub struct WorkflowBoardUpdatePlanInput {
 }
 
 fn validate_update_plan_input(input: &WorkflowBoardUpdatePlanInput) -> Result<(), String> {
+    if let Some(controls) = &input.required_preventive_controls {
+        super::validate_required_preventive_controls(controls, input.checks.as_deref())?;
+    }
+    if let Some(resources) = &input.exclusive_resources {
+        super::validate_workflow_board_resources(resources, input.tasks.as_deref())?;
+    }
     validate_opt_lenses(input.lenses.as_deref())?;
     validate_opt_alternatives(input.alternatives.as_deref())?;
     if let Some(ref tasks) = input.tasks {
@@ -142,6 +158,20 @@ impl<'de> Deserialize<'de> for WorkflowBoardUpdatePlanInput {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Raw {
+            #[serde(
+                default,
+                deserialize_with = "super::deserialize_required_preventive_controls"
+            )]
+            required_preventive_controls:
+                Option<Vec<super::WorkflowBoardRequiredPreventiveControl>>,
+            #[serde(default, deserialize_with = "super::deserialize_present_some")]
+            exclusive_resources: Option<Vec<super::WorkflowBoardExclusiveResource>>,
+            #[serde(default, deserialize_with = "super::deserialize_present_some")]
+            immutable_check_candidates: Option<Vec<super::WorkflowBoardImmutableCheckCandidate>>,
+            #[serde(default, deserialize_with = "super::deserialize_present_some")]
+            preparation_artifacts: Option<Vec<super::WorkflowBoardPreparationArtifact>>,
+            #[serde(default, deserialize_with = "super::deserialize_present_some")]
+            acceptance_method_catalog: Option<Vec<super::AcceptanceMethodCatalogEntry>>,
             card_id: WorkflowCardId,
             #[serde(deserialize_with = "deserialize_positive_revision")]
             expected_revision: u64,
@@ -172,6 +202,11 @@ impl<'de> Deserialize<'de> for WorkflowBoardUpdatePlanInput {
         }
         let raw = Raw::deserialize(deserializer)?;
         let out = Self {
+            required_preventive_controls: raw.required_preventive_controls,
+            exclusive_resources: raw.exclusive_resources,
+            immutable_check_candidates: raw.immutable_check_candidates,
+            preparation_artifacts: raw.preparation_artifacts,
+            acceptance_method_catalog: raw.acceptance_method_catalog,
             card_id: raw.card_id,
             expected_revision: raw.expected_revision,
             lenses: raw.lenses,

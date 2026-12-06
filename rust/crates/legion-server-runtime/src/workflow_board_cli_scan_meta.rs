@@ -26,10 +26,12 @@ pub(crate) struct ScannedDecision {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ScannedExecutionState {
+    pub spec_digest: Option<String>,
+    pub plan_digest: Option<String>,
+    pub executed_at: Option<String>,
     pub spec_id: Option<String>,
     pub status: Option<String>,
     pub blocker: Option<String>,
-    pub updated_at: Option<String>,
     pub missing_log_relpath: Option<String>,
 }
 
@@ -246,10 +248,12 @@ pub(crate) fn parse_execution_state(
     let Some(val) = exec_val else {
         return (
             ScannedExecutionState {
+                spec_digest: None,
+                plan_digest: None,
+                executed_at: None,
                 spec_id: None,
                 status: None,
                 blocker: None,
-                updated_at: None,
                 missing_log_relpath: None,
             },
             None,
@@ -266,7 +270,8 @@ pub(crate) fn parse_execution_state(
     let spec_id = str_field("specId");
     let status = str_field("status");
     let blocker = str_field("blocker");
-    let updated_at = str_field("updatedAt");
+    let updated_at = str_field("updatedAt")
+        .filter(|value| crate::workflow_board_cli_scan_tasks::valid_timestamp(value));
 
     let (failed_command, missing_log_relpath) = blocker
         .as_deref()
@@ -292,12 +297,13 @@ pub(crate) fn parse_execution_state(
     });
 
     let receipt = Some(WorkflowBoardCliImportHistoricalReceipt {
+        execution_evidence: None,
         id: "hist-exec-1".to_owned(),
         kind: WorkflowBoardCliImportHistoricalReceiptKind::Execution,
         status: WorkflowBoardCliImportHistoricalStatus::Historical,
         source_path: format!("{cli_rel}/workflow/execution.yaml"),
         recorded_at: updated_at.clone(),
-        recorded_by: Some("legion-cli".to_owned()),
+        recorded_by: None,
         summary: blocker.clone().unwrap_or_else(|| {
             format!(
                 "Historical CLI execution status: {}",
@@ -309,10 +315,13 @@ pub(crate) fn parse_execution_state(
 
     (
         ScannedExecutionState {
+            spec_digest: crate::workflow_board_cli_scan_tasks::fingerprint(val, "specFingerprint"),
+            plan_digest: crate::workflow_board_cli_scan_tasks::fingerprint(val, "planFingerprint"),
+            executed_at: str_field("executedAt")
+                .filter(|value| crate::workflow_board_cli_scan_tasks::valid_timestamp(value)),
             spec_id,
             status,
             blocker,
-            updated_at,
             missing_log_relpath,
         },
         missing_note,

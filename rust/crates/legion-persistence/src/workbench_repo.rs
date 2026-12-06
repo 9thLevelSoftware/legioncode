@@ -1,4 +1,4 @@
-//! Durable SQLite repositories for the Four-Layer Harness & Loop Workbench (`BUILD_MIGRATION_HEAD = 115`).
+//! Durable SQLite repositories for the Four-Layer Harness & Loop Workbench (`BUILD_MIGRATION_HEAD = 162`).
 //!
 //! Covers workspace autonomy modes & human policy overrides (`workbench_project_modes`),
 //! scoped context pack snapshots (`workbench_context_packs`), runtime qualification receipts
@@ -126,7 +126,7 @@ impl Drop for WriteTx<'_> {
     }
 }
 
-/// Ensures all Migration 115 Workbench tables and indexes exist on `conn`.
+/// Ensures all Migration 162 Workbench tables and indexes exist on `conn`.
 pub fn ensure_workbench_schema(conn: &Connection) -> Result<(), WorkbenchRepoError> {
     crate::sqlite::schema_workbench::apply_workbench_schema(conn).map_err(|source| {
         WorkbenchRepoError::Sqlite {

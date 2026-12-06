@@ -17,6 +17,7 @@ use super::workflow_board_m2_support::replay_model;
 
 pub fn make_task(id: &str, allowed: &str) -> WorkflowBoardTaskContract {
     WorkflowBoardTaskContract {
+        parent_id: None,
         id: None,
         task_id: id.to_owned(),
         title: format!("Task {id}"),
@@ -26,8 +27,10 @@ pub fn make_task(id: &str, allowed: &str) -> WorkflowBoardTaskContract {
         files_allowed: vec![allowed.to_owned()],
         files_forbidden: None,
         expected_artifacts: None,
+        required_outputs: None,
         verification_commands: Some(vec![vec!["git".to_owned(), "status".to_owned()]]),
         testing_method: WorkflowBoardTaskTestingMethod::TestFirst,
+        testing_intent: None,
         testing_limitations: None,
         status: None,
     }
@@ -39,6 +42,11 @@ pub fn make_plan_input(
     tasks: Vec<WorkflowBoardTaskContract>,
 ) -> WorkflowBoardUpdatePlanInput {
     WorkflowBoardUpdatePlanInput {
+        required_preventive_controls: None,
+        exclusive_resources: None,
+        immutable_check_candidates: None,
+        preparation_artifacts: None,
+        acceptance_method_catalog: None,
         card_id: cid,
         expected_revision: rev,
         lenses: Some(vec![
@@ -103,6 +111,7 @@ pub fn make_plan_input(
         tasks: Some(tasks),
         checks: None,
         ac_mappings: Some(vec![WorkflowBoardAcEvidenceMapping {
+            acceptance_procedure: None,
             criterion_id: "AC-01".to_owned(),
             method: WorkflowBoardEvidenceMethod::Automated,
             check_ids: None,
@@ -138,6 +147,8 @@ pub async fn setup_spec_approved_card(
     let cid = created.summary.card_id;
     let updated = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
+            preparation_obligations: None,
+            brownfield_context: None,
             card_id: cid.clone(),
             expected_revision: created.summary.revision,
             title: None,
@@ -145,6 +156,9 @@ pub async fn setup_spec_approved_card(
             intake_goal: None,
             input_paths: None,
             acceptance_criteria: Some(vec![WorkflowBoardAcceptanceCriterion {
+                kind: None,
+                priority: None,
+                not_applicable_when: None,
                 id: "AC-01".to_owned(),
                 text: "Verified".to_owned(),
             }]),

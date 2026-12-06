@@ -220,6 +220,21 @@ pub fn return_for_revision(
     input: &ReturnForRevisionInput<'_>,
     now_iso: &str,
 ) -> Result<CardPlanningDetail, WorkflowBoardRepoError> {
+    super::cli_source_return::require_explicit_route(conn, input.card_id, input.target_stage)?;
+    return_for_revision_inner(conn, input, now_iso)
+}
+pub(super) fn return_reviewed_source_for_revision(
+    conn: &Connection,
+    input: &ReturnForRevisionInput<'_>,
+    now_iso: &str,
+) -> Result<CardPlanningDetail, WorkflowBoardRepoError> {
+    return_for_revision_inner(conn, input, now_iso)
+}
+fn return_for_revision_inner(
+    conn: &Connection,
+    input: &ReturnForRevisionInput<'_>,
+    now_iso: &str,
+) -> Result<CardPlanningDetail, WorkflowBoardRepoError> {
     let card_id = require_non_empty(input.card_id, "card_id")?;
     let revision_id = require_non_empty(input.revision_id, "revision_id")?;
     let target = require_non_empty(input.target_stage, "target_stage")?;

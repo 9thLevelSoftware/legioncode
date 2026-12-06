@@ -94,6 +94,36 @@ pub fn update_spec(
     input: &UpdateSpecInput<'_>,
     now_iso: &str,
 ) -> Result<CardDetail, WorkflowBoardRepoError> {
+    update_spec_inner(conn, input, now_iso, false)
+}
+pub(super) fn update_spec_for_source_custody(
+    conn: &Connection,
+    input: &UpdateSpecInput<'_>,
+    now_iso: &str,
+) -> Result<CardDetail, WorkflowBoardRepoError> {
+    update_spec_inner(conn, input, now_iso, true)
+}
+fn load_expected_spec_card(
+    conn: &Connection,
+    card_id: &str,
+    expected_revision: i64,
+) -> Result<super::types::CardRow, WorkflowBoardRepoError> {
+    let existing = load_card_row(conn, card_id)?;
+    if existing.revision != expected_revision {
+        return Err(WorkflowBoardRepoError::RevisionConflict {
+            card_id: card_id.into(),
+            expected_revision,
+            actual_revision: existing.revision,
+        });
+    }
+    Ok(existing)
+}
+fn update_spec_inner(
+    conn: &Connection,
+    input: &UpdateSpecInput<'_>,
+    now_iso: &str,
+    source_custody: bool,
+) -> Result<CardDetail, WorkflowBoardRepoError> {
     let card_id = require_non_empty(input.card_id, "card_id")?;
     let revision_id = require_non_empty(input.revision_id, "revision_id")?;
     let now = require_non_empty(now_iso, "now_iso")?;
@@ -104,14 +134,7 @@ pub fn update_spec(
     }
 
     let tx = WriteTx::begin(conn)?;
-    let existing = load_card_row(conn, card_id)?;
-    if existing.revision != input.expected_revision {
-        return Err(WorkflowBoardRepoError::RevisionConflict {
-            card_id: card_id.to_owned(),
-            expected_revision: input.expected_revision,
-            actual_revision: existing.revision,
-        });
-    }
+    let existing = load_expected_spec_card(conn, card_id, input.expected_revision)?;
 
     let next = compute_next_spec_state(&existing, input)?;
     if !next.changed {
@@ -120,6 +143,9 @@ pub fn update_spec(
         return Ok(detail);
     }
 
+    if existing.stage != "spec" && !source_custody {
+        super::cli_source_return::require_explicit_route(conn, card_id, "spec")?;
+    }
     let next_revision = existing.revision + 1;
     let regressing = existing.stage != "spec";
     let next_stage = if regressing {
@@ -238,7 +264,36 @@ fn supersede_and_insert_spec_approval(
         operation: "insert_spec_approval",
         source,
     })?;
+    super::decision_graph::bind_approval(conn, input.card_id.trim(), input.approval_id.trim())?;
+    super::cli_adoption_spec_mapping::bind_approval(
+        conn,
+        input.card_id.trim(),
+        input.approval_id.trim(),
+    )?;
     Ok(())
+}
+
+fn approval_spec_digest(
+    current: Option<&str>,
+    expected: Option<&str>,
+) -> Result<String, WorkflowBoardRepoError> {
+    let digest = current
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            WorkflowBoardRepoError::PreconditionFailed(
+                "cannot approve spec without a non-empty spec_digest".to_owned(),
+            )
+        })?;
+    if let Some(expected) = expected {
+        let expected = require_non_empty(expected, "expected_spec_digest")?;
+        if expected != digest {
+            return Err(WorkflowBoardRepoError::PreconditionFailed(format!(
+                "spec digest mismatch: expected '{expected}', actual '{digest}'"
+            )));
+        }
+    }
+    Ok(digest.to_owned())
 }
 
 /// Approves the current card spec with strict `expected_revision` CAS protection and digest binding.
@@ -283,26 +338,8 @@ pub fn approve_spec(
         )));
     }
 
-    let spec_digest = existing
-        .spec_digest
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            WorkflowBoardRepoError::PreconditionFailed(
-                "cannot approve spec without a non-empty spec_digest".to_owned(),
-            )
-        })?
-        .to_owned();
-
-    if let Some(expected_digest) = input.expected_spec_digest {
-        let trimmed = require_non_empty(expected_digest, "expected_spec_digest")?;
-        if trimmed != spec_digest {
-            return Err(WorkflowBoardRepoError::PreconditionFailed(format!(
-                "spec digest mismatch: expected '{trimmed}', actual '{spec_digest}'"
-            )));
-        }
-    }
+    let spec_digest =
+        approval_spec_digest(existing.spec_digest.as_deref(), input.expected_spec_digest)?;
 
     let next_revision = existing.revision + 1;
     validate_spec_approval_m2_readiness(conn, card_id, &existing.spec_json)?;

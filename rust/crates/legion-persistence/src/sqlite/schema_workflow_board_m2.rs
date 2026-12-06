@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS workflow_board_decisions (
   round_index INTEGER,
   prompt TEXT NOT NULL DEFAULT '',
   recommendation TEXT,
+  followup_json TEXT,
   depends_on_json TEXT NOT NULL DEFAULT '[]',
   last_action TEXT CHECK (last_action IS NULL OR last_action IN ('explain', 'recommend', 'edit', 'unsure', 'pause', 'resume')),
   status TEXT NOT NULL DEFAULT 'unresolved' CHECK (status IN ('unresolved', 'resolved', 'accepted', 'rejected', 'superseded')),

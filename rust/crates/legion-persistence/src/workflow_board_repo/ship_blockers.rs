@@ -26,15 +26,77 @@ fn push_blocker(
 }
 
 /// Evaluates all Ship gate blockers deterministically with UI fix pointers (`stage`, `tab`, `target_id`).
-pub(crate) fn compute_ship_blockers_from_detail(detail: &CardExecutionDetail) -> Vec<ShipBlocker> {
+pub(crate) fn compute_ship_blockers_from_detail(
+    conn: &Connection,
+    detail: &CardExecutionDetail,
+) -> Result<Vec<ShipBlocker>, WorkflowBoardRepoError> {
     let mut blockers = Vec::new();
-    append_gate_and_task_blockers(detail, &mut blockers);
+    let card = &detail.planning.card_detail.card;
+    let assurance_bound =
+        super::component_assurance_evidence::has_bound_source(conn, &card.card_id)?;
+    append_gate_and_task_blockers(detail, assurance_bound, &mut blockers);
     append_check_blockers(detail, &mut blockers);
     append_review_and_ac_blockers(detail, &mut blockers);
-    blockers
+    for (finding, reason) in super::review_remediation::pending(conn, &card.card_id)? {
+        if !blockers.iter().any(|b| {
+            b.kind == "review_unresolved" && b.target_id.as_deref() == Some(finding.as_str())
+        }) {
+            push_blocker(
+                &mut blockers,
+                format!("blocker-remediation-{finding}"),
+                "review_unresolved",
+                reason,
+                "execute",
+                "review",
+                Some(&finding),
+            );
+        }
+    }
+    for binding in super::cli_component_assurance::current_bindings(conn, &card.card_id)? {
+        let criterion = &binding.input.subject.criterion_id;
+        if !super::component_assurance_evidence::is_assurance_criterion(
+            conn,
+            &card.card_id,
+            criterion,
+        )? {
+            continue;
+        }
+        let observation = detail
+            .planning
+            .ac_evidence
+            .iter()
+            .find(|evidence| &evidence.criterion_id == criterion);
+        if match observation {
+            Some(evidence) => {
+                super::component_assurance_evidence::current_pass(conn, card, &binding, evidence)?
+                    .is_none()
+            }
+            None => true,
+        } && !blockers
+            .iter()
+            .any(|blocker| blocker.id == format!("blocker-ac-{criterion}"))
+        {
+            push_blocker(
+                &mut blockers,
+                format!("blocker-ac-{criterion}"),
+                "ac_unverified",
+                format!(
+                    "Acceptance criterion {criterion} requires a current trusted component result"
+                ),
+                "ship",
+                "acceptance",
+                Some(criterion),
+            );
+        }
+    }
+    Ok(blockers)
 }
 
-fn append_gate_and_task_blockers(detail: &CardExecutionDetail, blockers: &mut Vec<ShipBlocker>) {
+fn append_gate_and_task_blockers(
+    detail: &CardExecutionDetail,
+    assurance_bound: bool,
+    blockers: &mut Vec<ShipBlocker>,
+) {
     let cd = &detail.planning.card_detail;
     if !cd
         .approvals
@@ -108,11 +170,15 @@ fn append_gate_and_task_blockers(detail: &CardExecutionDetail, blockers: &mut Ve
             None,
         );
     }
-    append_policy_blockers(detail, blockers);
+    append_policy_blockers(detail, assurance_bound, blockers);
     append_violation_and_task_blockers(detail, blockers);
 }
 
-fn append_policy_blockers(detail: &CardExecutionDetail, blockers: &mut Vec<ShipBlocker>) {
+fn append_policy_blockers(
+    detail: &CardExecutionDetail,
+    assurance_bound: bool,
+    blockers: &mut Vec<ShipBlocker>,
+) {
     let Some(ref cli) = detail.cli_import else {
         return;
     };
@@ -128,6 +194,9 @@ fn append_policy_blockers(detail: &CardExecutionDetail, blockers: &mut Vec<ShipB
             .and_then(serde_json::Value::as_str)
             .unwrap_or("unsupported");
         if blocks
+            && !(assurance_bound
+                && p["category"] == "assurance"
+                && p["key"] == "workflow.assurance")
             && status != "acknowledged"
             && let Some(key) = p.get("key").and_then(serde_json::Value::as_str)
         {
@@ -314,11 +383,28 @@ fn append_review_and_ac_blockers(detail: &CardExecutionDetail, blockers: &mut Ve
         }
     }
 
+    append_ac_blockers(detail, current_snap, blockers);
+}
+
+fn append_ac_blockers(
+    detail: &CardExecutionDetail,
+    current_snap: Option<&str>,
+    blockers: &mut Vec<ShipBlocker>,
+) {
     for ac in &detail.planning.ac_evidence {
         let snap_mismatch =
             current_snap.is_some() && ac.product_snapshot_digest.as_deref() != current_snap;
-        if !matches!(ac.status.as_str(), "pass" | "not_applicable") || snap_mismatch {
-            let msg = if snap_mismatch {
+        let procedure_current = super::acceptance_procedures::evidence_current(ac);
+        if !matches!(ac.status.as_str(), "pass" | "not_applicable")
+            || snap_mismatch
+            || !procedure_current
+        {
+            let msg = if !procedure_current {
+                format!(
+                    "Acceptance criterion {} requires current evidence for its exact prepared procedure",
+                    ac.criterion_id
+                )
+            } else if snap_mismatch {
                 format!(
                     "Acceptance criterion {} is bound to an older snapshot",
                     ac.criterion_id

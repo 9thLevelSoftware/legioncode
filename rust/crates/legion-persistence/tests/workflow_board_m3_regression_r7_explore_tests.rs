@@ -270,6 +270,9 @@ fn explore_step_rejects_non_regressing_calls_on_shipped_and_completed_cards() ->
     let accepted = record_manual_acceptance(
         conn,
         &RecordManualAcceptanceInput {
+            expected_procedure_digest: None,
+            boundary: None,
+            applicability_observation: None,
             card_id: "card-124c-ship",
             revision_id: "r-124c-ac",
             expected_revision: reviewed.planning.card_detail.card.revision,

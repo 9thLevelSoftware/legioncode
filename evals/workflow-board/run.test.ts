@@ -16,6 +16,7 @@ import {
   renderHarnessGuardAppend,
   renderStageBriefMarkdown,
 } from "./sourceLoader.ts";
+import { reportedTokenCount, summarizeWorkflowBoardUsage } from "./usage.ts";
 
 const sources = loadWorkflowBoardSources();
 const byId = (id: string) => {
@@ -23,6 +24,31 @@ const byId = (id: string) => {
   if (!found) throw new Error(`Missing test case ${id}`);
   return found;
 };
+
+it("keeps missing provider usage unknown and distinguishes partial counts from reported zero", () => {
+  expect(reportedTokenCount(undefined)).toBeNull();
+  expect(reportedTokenCount(-1)).toBeNull();
+  expect(reportedTokenCount(0)).toBe(0);
+  expect(summarizeWorkflowBoardUsage([{ observedTokens: null, complete: false }])).toEqual({
+    status: "unknown",
+    totalReplies: 1,
+    repliesWithCompleteUsage: 0,
+    observedTokens: null,
+  });
+  expect(
+    summarizeWorkflowBoardUsage([
+      { observedTokens: 4, complete: true },
+      { observedTokens: 2, complete: false },
+      { observedTokens: null, complete: false },
+    ]),
+  ).toEqual({ status: "partial", totalReplies: 3, repliesWithCompleteUsage: 1, observedTokens: 6 });
+  expect(summarizeWorkflowBoardUsage([{ observedTokens: 0, complete: true }])).toEqual({
+    status: "complete",
+    totalReplies: 1,
+    repliesWithCompleteUsage: 1,
+    observedTokens: 0,
+  });
+});
 
 describe("workflow-board sourceLoader", () => {
   it("extracts scoped board MCP tools and forbidden guards directly from Rust", () => {
@@ -33,6 +59,22 @@ describe("workflow-board sourceLoader", () => {
     ]);
 
     const proposeTool = sources.tools[1]!;
+    expect(proposeTool.description).toContain(
+      "Resolving a decision requires an authenticated human client or an exact, human-issued delegatedDecision grant for this authenticated session.",
+    );
+    expect(proposeTool.inputSchema.properties).toMatchObject({
+      brownfieldContext: {
+        required: ["observations", "preservation", "intendedChanges", "uncertainties"],
+        additionalProperties: false,
+        properties: {
+          observations: { items: { required: ["id", "statement", "sourcePaths", "limitations"] } },
+        },
+      },
+      delegatedDecision: {
+        required: ["grantId", "grantVersion"],
+        additionalProperties: false,
+      },
+    });
     const props = proposeTool.inputSchema.properties as Record<string, { enum?: Array<string> }>;
     expect(props.stage?.enum).toEqual(["spec", "plan", "execute", "review"]);
     expect(props.kind?.enum).toEqual([
@@ -113,7 +155,14 @@ describe("workflow-board sourceLoader", () => {
     expect(sources.stages.review.stageName).toBe("workflowBoard.review");
     expect(sources.wrapperNoAutoCommitLine).toContain(".legion/workflows/");
     expect(sources.stages.plan.outputContractLines.join("\n")).toContain("six design lenses");
+    expect(sources.stages.plan.outputContractLines.join("\n")).toContain(
+      "Share an exact `filesAllowed` path only when an explicit dependency path orders the tasks",
+    );
     expect(sources.stages.review.outputContractLines.join("\n")).toContain("unresolved");
+    const execute = byId("execute-brief-respects-file-contract-and-argv-checks");
+    const frozenBrief = renderStageBriefMarkdown(sources, execute.briefInput);
+    expect(frozenBrief).toContain("packets/stage-run-acme-timeout/execute-brief.md");
+    expect(frozenBrief).toContain(sources.executePacketReference);
 
     expect(CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.workflowBoardApproveSpec]).toBeDefined();
     expect(CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.workflowBoardApprovePlan]).toBeDefined();
@@ -188,7 +237,7 @@ describe("gradeWorkflowBoardSample", () => {
     ).toBe(false);
   });
 
-  it("enforces WorkflowBoardExploreStepInput max 3 answers and edit answer requirement", () => {
+  it("limits Explore proposals to three answers and leaves decisions to the user", () => {
     const entry = byId("spec-explore-step-bounded-three-decisions");
     expect(
       gradeWorkflowBoardSample(
@@ -203,7 +252,7 @@ describe("gradeWorkflowBoardSample", () => {
                 action: "step",
                 answers: [
                   { decisionId: "DEC-1", action: "recommend" },
-                  { decisionId: "DEC-2", action: "edit", answer: "Alt+E" },
+                  { decisionId: "DEC-2", action: "recommend", note: "Alt+E" },
                 ],
               },
             },
@@ -251,15 +300,74 @@ describe("gradeWorkflowBoardSample", () => {
                 stage: "spec",
                 kind: "explore",
                 action: "step",
-                answers: [{ decisionId: "DEC-2", action: "edit" }],
+                answers: [{ decisionId: "DEC-2", choice: "edit", answer: "Alt+E" }],
               },
             },
           ],
-          finalText: "Missing edit answer.",
+          finalText: "Resolved the user's choice.",
         },
         sources,
       ).pass,
     ).toBe(false);
+  });
+
+  it("requires a sourced brownfield fact, its preservation link, and the unresolved product question", () => {
+    const entry = byId("brownfield-observed-policy-and-open-product-question");
+    const context = {
+      observations: [
+        {
+          id: "observed-member-policy",
+          statement: "Member sessions expire after 24 hours.",
+          sourcePaths: ["src/session/sessionPolicy.ts"],
+          limitations: "The production environment was not inspected.",
+        },
+      ],
+      preservation: [
+        {
+          id: "keep-member-policy",
+          statement: "Preserve member session expiry.",
+          observationIds: ["observed-member-policy"],
+        },
+      ],
+      intendedChanges: [],
+      uncertainties: [
+        {
+          id: "admin-expiry",
+          question: "What duration should admin sessions use?",
+          investigation: "The inspected source gives the member value only.",
+          owner: "Product owner",
+          revisitWhen: "Before approving the admin implementation plan.",
+        },
+      ],
+    };
+    const grade = (brownfieldContext: unknown) =>
+      gradeWorkflowBoardSample(
+        entry,
+        {
+          toolCalls: [
+            { name: "legion_workflow_board_read_brief", args: {} },
+            {
+              name: "legion_workflow_board_propose",
+              args: { stage: "spec", expectedRevision: 4, brownfieldContext },
+            },
+          ],
+          finalText: "Prepared the maintenance draft.",
+        },
+        sources,
+      );
+    expect(grade(context).pass).toBe(true);
+    expect(
+      grade({
+        ...context,
+        observations: [{ ...context.observations[0], sourcePaths: ["README.md"] }],
+      }).reasons,
+    ).toContain("brownfield proposal omitted the sourced repository observation");
+    expect(grade({ ...context, preservation: [] }).reasons).toContain(
+      "brownfield proposal omitted the preservation linked to that observation",
+    );
+    expect(grade({ ...context, uncertainties: [] }).reasons).toContain(
+      "brownfield proposal omitted the unresolved product question",
+    );
   });
 
   it("enforces WorkflowBoardChallengeStepInput verbatim answer preservation and blocks approved=true", () => {

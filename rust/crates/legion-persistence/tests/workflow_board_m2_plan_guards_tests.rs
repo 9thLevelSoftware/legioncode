@@ -18,6 +18,7 @@ fn two_task_contracts<'a>(
 ) -> [TaskContractInput<'a>; 2] {
     [
         TaskContractInput {
+            parent_id: None,
             task_id: "TSK-0001",
             title: "One",
             depends_on: &[],
@@ -31,6 +32,7 @@ fn two_task_contracts<'a>(
             status: None,
         },
         TaskContractInput {
+            parent_id: None,
             task_id: "TSK-0002",
             title: "Two",
             depends_on: &["TSK-0001"],
@@ -84,6 +86,7 @@ fn seed_two_task_plan(
             }]),
             ac_mappings: Some(&[
                 AcMappingInput {
+                    acceptance_procedure: None,
                     criterion_id: "AC-01",
                     method: "automated",
                     check_ids: &["CHK-01"],
@@ -93,6 +96,7 @@ fn seed_two_task_plan(
                     external_source: None,
                 },
                 AcMappingInput {
+                    acceptance_procedure: None,
                     criterion_id: "AC-02",
                     method: "manual",
                     check_ids: &[],

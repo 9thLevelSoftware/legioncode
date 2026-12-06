@@ -28,7 +28,7 @@ use crate::workflow_board_fs::{
 use crate::workflow_board_hydration_m3::load_hydrated_card_detail;
 use crate::workflow_board_journal::{JournaledWriteSpec, execute_journaled_writes};
 use crate::workflow_board_locks::acquire_card_lock;
-use crate::workflow_board_recovery::reconcile_incomplete_write_journal;
+use crate::workflow_board_recovery::reconcile_write_journal;
 use crate::workflow_board_render::{parse_stored_spec_fields, render_card_json};
 use crate::workflow_board_snapshot::{
     clear_deliverable_stale_if_clean, compute_product_snapshot_digest, reconcile_card_and_snapshot,
@@ -140,7 +140,14 @@ pub(crate) async fn resume_card_impl(
 
     let mut reconciled_count = 0_u64;
     if input.reconcile_interrupted.unwrap_or(false) {
-        let j_rep = reconcile_incomplete_write_journal(&conn, &now_iso)?;
+        let j_rep = reconcile_write_journal(&conn, Some(card_id), &now_iso)?;
+        if j_rep.conflicts > 0 {
+            notify_project(&cur_card.project_id);
+            return Err(WorkflowBoardRequestError::new(
+                WorkflowBoardRequestErrorCode::ExternalEditDetected,
+                "This card has conflicting artifact edits. Review its pending journal entries before resuming.",
+            ));
+        }
         reconciled_count += u64::try_from(j_rep.committed + j_rep.rolled_back).unwrap_or(0);
         let snap = compute_product_snapshot_digest(&ws_root);
         for act in current
@@ -204,6 +211,7 @@ pub(crate) async fn retry_step_impl(
 ) -> Result<WorkflowBoardRetryStepResult, WorkflowBoardRequestError> {
     let card_id = validate_safe_card_id(input.card_id.as_str())?;
     let step_str = enum_as_str(&input.step_kind).unwrap_or_else(|| "task".to_owned());
+    let change_disposition = input.change_disposition.as_ref().and_then(enum_as_str);
     let expected_rev_i64 = parse_expected_rev(input.expected_revision)?;
 
     let (ws_root, project_id) = {
@@ -217,11 +225,26 @@ pub(crate) async fn retry_step_impl(
             input.expected_revision,
         )?;
         let ws_root = resolve_card_workspace_root(&conn, &current.planning.card_detail.card)?;
+        if input.step_kind == WorkflowBoardRetryStepKind::Check
+            && let Some(check) = input.target_id.as_deref()
+        {
+            crate::workflow_board_assurance::require_planned_check_controls(
+                &conn, card_id, check, &ws_root,
+            )?;
+        }
+        if input.step_kind == WorkflowBoardRetryStepKind::Check
+            && let Some(checkout) = ws_root
+                .to_str()
+                .and_then(crate::workflow_board_execute_admission::checkout_identity)
+        {
+            crate::workflow_board_execute_admission::check_checkout_is_unfenced(&conn, &checkout)?;
+        }
         let card_dir = ensure_confined_card_dir(&ws_root, card_id)?;
         let rev_id = format!("rev-{}", Uuid::new_v4().simple());
         let updated = retry_step(
             &conn,
             &RetryStepInput {
+                change_disposition: change_disposition.as_deref(),
                 card_id,
                 revision_id: &rev_id,
                 expected_revision: expected_rev_i64,

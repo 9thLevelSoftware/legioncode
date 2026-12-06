@@ -572,7 +572,11 @@ export function mobilePlanApprovalBlockerMessage(
     case "granularity_missing":
       return resolve(msg("Choose a task granularity."));
     case "tasks_incomplete":
-      return resolve(msg("Add at least one valid task with exclusive file ownership."));
+      return resolve(
+        msg(
+          "Add at least one valid task with allowed files. To share a file, list the same exact path and order the tasks through dependencies.",
+        ),
+      );
     case "checks_invalid":
       return resolve(msg("Fix invalid argv check commands."));
     case "ac_mappings_incomplete":

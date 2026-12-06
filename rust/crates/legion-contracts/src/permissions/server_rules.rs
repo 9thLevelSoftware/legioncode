@@ -48,12 +48,49 @@ pub fn requires_human_client_caller(method: &WsMethod) -> bool {
         method.as_str(),
         "workflowBoard.approveSpec"
             | "workflowBoard.approvePlan"
+            | "workflowBoard.selectAcceptanceMethod"
             | "workflowBoard.approveDelivery"
             | "workflowBoard.returnForRevision"
             | "workflowBoard.resolveFinding"
+            | "workflowBoard.qualifyReviewFinding"
+            | "workflowBoard.authorizeStageDraft"
+            | "workflowBoard.getStageDraftAuthorization"
+            | "workflowBoard.revokeStageDraftAuthorization"
             | "workflowBoard.recordManualAcceptance"
             | "workflowBoard.ship"
             | "workflowBoard.applyCliImport"
+            | "workflowBoard.adoptAssessedCliDraft"
+            | "workflowBoard.selectCliComparisonOption"
+            | "workflowBoard.adoptCliDecisionGraph"
+            | "workflowBoard.confirmCliSpecMapping"
+            | "workflowBoard.confirmCliPlanMapping"
+            | "workflowBoard.bindCliComponentAssurance"
+            | "workflowBoard.bindCliComponentAssuranceSet"
+            | "workflowBoard.runCliComponentAssurance"
+            | "workflowBoard.runCliVerificationOutput"
+            | "workflowBoard.runLocalDelivery"
+            | "workflowBoard.reconcileLocalDelivery"
+            | "workflowBoard.acceptCliTitleReconciliation"
+            | "workflowBoard.proposeCliTitleSourceRevision"
+            | "workflowBoard.reviewCliTitleSourceRevision"
+            | "workflowBoard.returnCliSourceForRevision"
+            | "workflowBoard.acceptCliOriginalSourceRestoration"
+            | "workflowBoard.completeCliMethodCatalog"
+            | "workflowBoard.applyProductCommand"
+            | "workflowBoard.applyDesignCommand"
+            | "workflowBoard.manageDecisionDelegation"
+            | "workflowBoard.runDecisionInvestigationProbe"
+            | "workflowBoard.proposeDecisionRevision"
+            | "workflowBoard.acceptDecisionRevision"
+            | "workflowBoard.withdrawDecisionRevision"
+            | "workflowBoard.recordDecisionFollowup"
+            | "workflowBoard.setDecisionGraph"
+            | "workflowBoard.getDecisionDelegations"
+            | "workflowBoard.applyReleaseCommand"
+            | "workflowBoard.runReleaseNativeCheck"
+            | "workflowBoard.advanceIntegrationRef"
+            | "workflowBoard.reconcileIntegrationRef"
+            | "workflowBoard.applyExecutionObjectiveCommand"
             | "workbench.setAutonomyMode"
             | "workbench.updateHarnessPolicy"
             | "workbench.resolveLesson"
@@ -81,12 +118,15 @@ pub fn auth_scope_required_response(required_permission: EnvironmentScope) -> Va
     })
 }
 
+/// Client-only authorization failure for WebSocket and stage proposal callers.
+pub const CLIENT_ONLY_REQUIRED_MESSAGE: &str = "This action requires an authenticated human client session; thread and agent tokens are not permitted.";
+
 /// Builds the `EnvironmentAuthorizationError` JSON payload when an agent token calls a human-only RPC.
 #[must_use]
 pub fn client_only_required_response() -> Value {
     json!({
         "_tag": "EnvironmentAuthorizationError",
-        "message": "This action requires an authenticated human client session; thread and agent tokens are not permitted.",
+        "message": CLIENT_ONLY_REQUIRED_MESSAGE,
         "requiredScope": EnvironmentScope::OrchestrationOperate.as_str(),
         "requiredPermission": "client:interactive",
     })
@@ -117,6 +157,13 @@ pub fn server_required_scopes_for_rpc(
     };
 
     let mut scopes = eval_base_server_scopes(effective, input)?;
+    if matches!(
+        effective,
+        WsMethod::WorkflowBoardRunDecisionInvestigationProbe
+    ) {
+        scopes.push(EnvironmentScope::FilesystemRead);
+    }
+
     if sends_provider_sign_out_prompt(effective, input)
         && !scopes.contains(&EnvironmentScope::ProvidersManage)
     {
@@ -176,6 +223,11 @@ fn eval_base_server_scopes(
         }
         WsMethod::ProjectsMutate => eval_projects_mutate(input),
         WsMethod::OrchestrationDispatchCommand => eval_dispatch_command(input),
+        WsMethod::WorkflowBoardAdvanceIntegrationRef
+        | WsMethod::WorkflowBoardReconcileIntegrationRef => Ok(vec![
+            EnvironmentScope::SourceControlWrite,
+            EnvironmentScope::OrchestrationOperate,
+        ]),
         WsMethod::GitPreparePullRequestThread => {
             if let Some(payload) = input {
                 return eval_git_prepare_pr_thread(payload);

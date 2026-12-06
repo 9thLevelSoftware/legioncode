@@ -5,11 +5,13 @@ use std::collections::HashSet;
 
 use legion_contracts::ids::ProjectId;
 use legion_contracts::workflow_board::{
-    WorkflowBoardChallengeConcern, WorkflowBoardChallengeManualFallback,
-    WorkflowBoardChallengeReceipt, WorkflowBoardExplorationDecision,
+    WorkflowBoardChallengeConcern, WorkflowBoardChallengeDisposition,
+    WorkflowBoardChallengeManualFallback, WorkflowBoardChallengeReceipt,
+    WorkflowBoardChallengeStatus, WorkflowBoardExplorationDecision,
     WorkflowBoardExplorationDecisionStatus, WorkflowBoardExplorationState,
     WorkflowBoardSpecDocument, WorkflowCardDetail,
 };
+use legion_persistence::workflow_board_repo::types::CardRow;
 use legion_persistence::workflow_board_repo::types_m2::CardPlanningDetail;
 use legion_workflows::sha256_prefixed;
 use serde_json::Value;
@@ -18,7 +20,7 @@ use crate::workflow_board_hydration::{
     build_card_summary, to_approval_receipt, to_revision_entry, to_stage_run_link,
 };
 use crate::workflow_board_hydration_plan::hydrate_plan_document;
-use crate::workflow_board_render::parse_stored_spec_fields;
+use crate::workflow_board_render::{StoredSpecFields, parse_stored_spec_fields};
 use crate::workflow_board_types::{
     internal, parse_enum, parse_opt_enum, parse_opt_model_selection, parse_workspace_strategy,
 };
@@ -65,34 +67,31 @@ pub(crate) fn to_card_detail_from_planning(
 
     let exploration = hydrate_exploration(planning, card.status.as_str())?;
     let challenge_receipt = hydrate_challenge_receipt(planning)?;
-    let plan = hydrate_plan_document(planning)?;
+    let mut plan = hydrate_plan_document(planning)?;
+    let operational_mappings =
+        crate::workflow_board_hydration_plan::hydrate_ac_mappings(planning, plan.as_ref())?;
     let unpacked = unpack_plan_fields(plan.as_ref());
+    let cli_import: Option<legion_contracts::workflow_board::WorkflowBoardCliImportProvenance> =
+        card.import_provenance_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok());
+    preserve_adopted_task_contracts(card, cli_import.as_ref(), plan.as_mut());
+    let spec_document = hydrate_spec_document(card, &spec_fields)?;
 
     Ok(WorkflowCardDetail {
+        cli_adoption_review: None,
+        acceptance_method_catalog_identity:
+            legion_persistence::workflow_board_repo::method_catalog::identity(planning)
+                .map_err(|error| internal(error.to_string()))?,
+        acceptance_method_selections: None,
+        assurance_profiles: None,
+        stage_usage: None,
         summary,
         workspace_strategy: parse_workspace_strategy(&card.workspace_strategy_json)?,
         model_selection: parse_opt_model_selection(card.model_selection_json.as_deref())?,
         runtime_mode: parse_opt_enum(card.runtime_mode.as_deref(), "runtime_mode")?,
         interaction_mode: parse_opt_enum(card.interaction_mode.as_deref(), "interaction_mode")?,
-        spec: WorkflowBoardSpecDocument {
-            title: card.title.clone(),
-            brief: card.brief.clone(),
-            source_type: parse_enum(&card.source_type, "source_type")?,
-            assistance_mode: parse_enum(&card.assistance_mode, "assistance_mode")?,
-            acceptance_criteria: spec_fields.acceptance_criteria,
-            constraints: spec_fields.constraints,
-            source_refs: spec_fields.source_refs,
-            wireframes_index: spec_fields.wireframes_index.clone(),
-            spec_digest: card.spec_digest.clone(),
-            updated_at: card.updated_at.clone(),
-            intake_goal: parse_opt_enum(card.intake_goal.as_deref(), "intake_goal")?,
-            brief_path: card.brief_path.clone(),
-            brief_digest: card.brief_digest.clone(),
-            source_digest: spec_fields.source_digest,
-            source_input_digests: spec_fields.source_input_digests,
-            intake_analysis: spec_fields.intake_analysis,
-            wireframes_digest: card.wireframes_digest.clone(),
-        },
+        spec: spec_document,
         spec_approval,
         stage_runs,
         revisions: revisions.clone(),
@@ -115,7 +114,7 @@ pub(crate) fn to_card_detail_from_planning(
         granularity: unpacked.8,
         tasks: unpacked.9,
         checks: unpacked.10,
-        ac_mappings: unpacked.11,
+        ac_mappings: operational_mappings,
         history: revisions,
         task_executions: Vec::new(),
         file_contract_reports: Vec::new(),
@@ -126,10 +125,61 @@ pub(crate) fn to_card_detail_from_planning(
         delivery_receipt: None,
         recovery_state: None,
         amendments: Vec::new(),
-        cli_import: card
-            .import_provenance_json
-            .as_deref()
-            .and_then(|raw| serde_json::from_str(raw).ok()),
+        cli_import,
+    })
+}
+
+fn preserve_adopted_task_contracts(
+    card: &CardRow,
+    import: Option<&legion_contracts::workflow_board::WorkflowBoardCliImportProvenance>,
+    plan: Option<&mut legion_contracts::workflow_board::WorkflowBoardPlanDocument>,
+) {
+    if import.is_some_and(|record| record.adoption.is_some())
+        && let Some(plan) = plan
+        && let Some(raw) = card.plan_json.as_deref()
+        && let Ok(document) =
+            serde_json::from_str::<legion_contracts::workflow_board::WorkflowBoardPlanDocument>(raw)
+    {
+        // The Plan retains authored bindings. Card tasks separately project current progress.
+        plan.tasks = document.tasks;
+    }
+}
+
+fn hydrate_spec_document(
+    card: &CardRow,
+    fields: &StoredSpecFields,
+) -> Result<WorkflowBoardSpecDocument, legion_contracts::workflow_board::WorkflowBoardRequestError>
+{
+    Ok(WorkflowBoardSpecDocument {
+        preparation_obligations: fields.preparation_obligations.clone(),
+        brownfield_context: fields.brownfield_context.clone(),
+        title: card.title.clone(),
+        brief: card.brief.clone(),
+        source_type: parse_enum(&card.source_type, "source_type")?,
+        assistance_mode: parse_enum(&card.assistance_mode, "assistance_mode")?,
+        acceptance_criteria: fields.acceptance_criteria.clone(),
+        constraints: fields.constraints.clone(),
+        source_refs: fields.source_refs.clone(),
+        wireframes_index: fields.wireframes_index.clone(),
+        spec_digest: card.spec_digest.clone(),
+        updated_at: card.updated_at.clone(),
+        intake_goal: parse_opt_enum(
+            card.intake_goal.as_deref().map(|goal| {
+                if goal == "maintenance" {
+                    "change"
+                } else {
+                    goal
+                }
+            }),
+            "intake_goal",
+        )?,
+        maintenance_intake: (card.intake_goal.as_deref() == Some("maintenance")).then_some(true),
+        brief_path: card.brief_path.clone(),
+        brief_digest: card.brief_digest.clone(),
+        source_digest: fields.source_digest.clone(),
+        source_input_digests: fields.source_input_digests.clone(),
+        intake_analysis: fields.intake_analysis.clone(),
+        wireframes_digest: card.wireframes_digest.clone(),
     })
 }
 
@@ -208,20 +258,8 @@ fn hydrate_exploration(
         }
         let deps: Vec<String> = serde_json::from_str(&d.depends_on_json).unwrap_or_default();
         let dep_ready = deps.iter().all(|dep| resolved_ids.contains(dep.as_str()));
-        if d.round_index.is_some()
-            || is_resolved(d.status.as_str())
-            || (dep_ready && decisions.len() < 3)
-        {
-            decisions.push(WorkflowBoardExplorationDecision {
-                id: d.decision_id.clone(),
-                prompt: d.prompt.clone(),
-                status,
-                last_action: parse_opt_enum(d.last_action.as_deref(), "explore_action")?,
-                answer: d.answer.clone(),
-                explanation: d.rationale.clone(),
-                recommendation: d.recommendation.clone(),
-                updated_at: d.updated_at.clone(),
-            });
+        if d.round_index.is_some() || is_resolved(d.status.as_str()) || dep_ready {
+            decisions.push(hydrate_decision(d)?);
         }
     }
 
@@ -242,6 +280,38 @@ fn hydrate_exploration(
         decisions,
         interview_digest,
     }))
+}
+
+pub(crate) fn hydrate_decision(
+    decision: &legion_persistence::workflow_board_repo::types_m2::DecisionRow,
+) -> Result<
+    WorkflowBoardExplorationDecision,
+    legion_contracts::workflow_board::WorkflowBoardRequestError,
+> {
+    Ok(WorkflowBoardExplorationDecision {
+        followup: decision
+            .followup_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| internal(error.to_string()))?,
+        id: decision.decision_id.clone(),
+        prompt: decision.prompt.clone(),
+        status: if matches!(decision.status.as_str(), "resolved" | "accepted") {
+            WorkflowBoardExplorationDecisionStatus::Resolved
+        } else {
+            WorkflowBoardExplorationDecisionStatus::Unresolved
+        },
+        last_action: parse_opt_enum(decision.last_action.as_deref(), "explore_action")?,
+        answer: decision.answer.clone(),
+        explanation: decision.rationale.clone(),
+        recommendation: decision.recommendation.clone(),
+        updated_at: decision.updated_at.clone(),
+        depends_on: Some(
+            serde_json::from_str(&decision.depends_on_json)
+                .map_err(|error| internal(error.to_string()))?,
+        ),
+    })
 }
 
 fn hydrate_challenge_receipt(
@@ -275,8 +345,16 @@ fn hydrate_challenge_receipt(
         let t = s.trim();
         (!t.is_empty()).then(|| t.to_owned())
     };
+    let mut status = parse_enum(&ch.status, "challenge_status")?;
+    if status == WorkflowBoardChallengeStatus::Synthesized
+        && concerns
+            .iter()
+            .any(|concern| concern.disposition == WorkflowBoardChallengeDisposition::Unresolved)
+    {
+        status = WorkflowBoardChallengeStatus::InProgress;
+    }
     Ok(Some(WorkflowBoardChallengeReceipt {
-        status: parse_enum(&ch.status, "challenge_status")?,
+        status,
         concerns,
         synthesis_count: u64::try_from(ch.synthesis_count.max(0)).unwrap_or(0),
         spec_digest: opt_trim(&ch.spec_digest),

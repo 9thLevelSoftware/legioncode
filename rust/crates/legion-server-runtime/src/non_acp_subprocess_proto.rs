@@ -1,6 +1,6 @@
 //! Protocol encoders, line-reader threads, and approval replies for non-ACP subprocess providers.
 
-use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Write};
+use std::io::{PipeWriter, Write};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use legion_contracts::orchestration::ProviderApprovalDecision;
@@ -21,7 +21,6 @@ use legion_providers::non_acp::cursor_and_pi::{
     build_pi_prompt_command, parse_cursor_sidecar_line, parse_pi_json_line,
 };
 use serde_json::Value;
-use tokio::sync::mpsc;
 
 use crate::error::ServerRuntimeError;
 
@@ -36,13 +35,6 @@ pub enum NonAcpSubprocessKind {
     CursorSidecar,
     /// Pi coding agent CLI `--mode json` / RPC stdin-stdout protocol.
     PiCli,
-}
-
-#[derive(Debug)]
-pub(crate) enum LineIoEvent {
-    Line(String),
-    Eof,
-    Error(String),
 }
 
 #[derive(Debug, Clone)]
@@ -80,34 +72,6 @@ impl ChildLineWriter {
             let _ = guard.take();
         }
     }
-}
-
-pub(crate) fn spawn_line_reader(stdout: PipeReader) -> mpsc::UnboundedReceiver<LineIoEvent> {
-    let (tx, rx) = mpsc::unbounded_channel();
-    std::thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        let mut buf = String::new();
-        loop {
-            buf.clear();
-            match reader.read_line(&mut buf) {
-                Ok(0) => {
-                    let _ = tx.send(LineIoEvent::Eof);
-                    return;
-                }
-                Ok(_) => {
-                    let trimmed = buf.trim_end_matches(['\r', '\n']).to_owned();
-                    if tx.send(LineIoEvent::Line(trimmed)).is_err() {
-                        return;
-                    }
-                }
-                Err(err) => {
-                    let _ = tx.send(LineIoEvent::Error(err.to_string()));
-                    return;
-                }
-            }
-        }
-    });
-    rx
 }
 
 pub(crate) fn write_initial_prompt(
@@ -287,3 +251,11 @@ pub(crate) fn send_interrupt_frame(
         }
     }
 }
+
+#[path = "non_acp_subprocess_output.rs"]
+mod output;
+pub(crate) use output::{LineIoEvent, LineReceiver, spawn_line_reader};
+
+#[cfg(test)]
+#[path = "non_acp_subprocess_output_tests.rs"]
+mod output_tests;

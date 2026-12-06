@@ -14,16 +14,139 @@ use std::path::Path;
 
 use legion_contracts::orchestration::PatchValue;
 use legion_contracts::workflow_board::{
-    WorkflowBoardApprovePlanInput, WorkflowBoardCardStatus, WorkflowBoardExploreAction,
-    WorkflowBoardExploreAnswerInput, WorkflowBoardExploreStepAction, WorkflowBoardExploreStepInput,
-    WorkflowBoardGetCardInput, WorkflowBoardRequestErrorCode, WorkflowBoardReturnForRevisionInput,
-    WorkflowBoardReturnTargetStage, WorkflowBoardStage,
+    WorkflowBoardApprovalStatus, WorkflowBoardApprovePlanInput, WorkflowBoardApprovePlanResult,
+    WorkflowBoardApproveSpecInput, WorkflowBoardCardStatus, WorkflowBoardExplorationDecisionStatus,
+    WorkflowBoardExploreAction, WorkflowBoardExploreAnswerInput, WorkflowBoardExploreStepAction,
+    WorkflowBoardExploreStepInput, WorkflowBoardGetCardInput, WorkflowBoardRequestErrorCode,
+    WorkflowBoardReturnForRevisionInput, WorkflowBoardReturnTargetStage, WorkflowBoardStage,
 };
 use legion_persistence::workflow_board_repo::types_m3::RecordExternalActionInput;
 use legion_persistence::workflow_board_repo::{get_card_planning_detail, record_external_action};
 use plan_helpers::{make_plan_input, make_task, setup_spec_approved_card};
 use serde_json::Value;
 use workflow_board_m2_support::{TestResult, setup_m2_board};
+
+#[tokio::test]
+async fn existing_decision_advice_preserves_approved_work() -> TestResult {
+    let (_tmp, orch, board, repo_str) = setup_m2_board()?;
+    let (card_id, spec_revision) = setup_spec_approved_card(&board, PatchValue::Null).await?;
+    let accepted_answer = "Keep the storage format";
+    let request = |revision, action, answer: Option<&str>| WorkflowBoardExploreStepInput {
+        card_id: card_id.clone(),
+        expected_revision: revision,
+        action: Some(WorkflowBoardExploreStepAction::Step),
+        continue_round: Some(true),
+        answers: Some(vec![WorkflowBoardExploreAnswerInput {
+            decision_id: "DEC-STORAGE".to_owned(),
+            action: Some(action),
+            choice: None,
+            answer: answer.map(str::to_owned),
+            note: None,
+        }]),
+    };
+    let chosen = board
+        .explore_step(&request(
+            spec_revision,
+            WorkflowBoardExploreAction::Edit,
+            Some(accepted_answer),
+        ))
+        .await?;
+    {
+        let conn = orch.sink().db().lock().map_err(|_| "db lock")?;
+        conn.execute(
+            "UPDATE workflow_board_decisions SET status = 'accepted' WHERE card_id = ?1",
+            [card_id.as_str()],
+        )?;
+    }
+    let planned = approve_explored_card_plan(&board, &card_id, chosen.revision).await?;
+    let mut revision = planned.revision;
+    for (action, answer) in [
+        (
+            WorkflowBoardExploreAction::Explain,
+            Some("Existing data can still be read"),
+        ),
+        (
+            WorkflowBoardExploreAction::Recommend,
+            Some("Consider a sidecar"),
+        ),
+        (WorkflowBoardExploreAction::Unsure, None),
+        (WorkflowBoardExploreAction::Edit, Some(accepted_answer)),
+    ] {
+        let advised = board
+            .explore_step(&request(revision, action, answer))
+            .await?;
+        assert_eq!(advised.card.summary.stage, planned.card.summary.stage);
+        assert_eq!(
+            advised.card.summary.spec_approval_status,
+            Some(WorkflowBoardApprovalStatus::Valid)
+        );
+        assert_eq!(
+            advised.card.summary.plan_approval_status,
+            Some(WorkflowBoardApprovalStatus::Valid)
+        );
+        assert_eq!(
+            advised.decisions[0].answer.as_deref(),
+            Some(accepted_answer)
+        );
+        assert_eq!(
+            advised.decisions[0].status,
+            WorkflowBoardExplorationDecisionStatus::Resolved
+        );
+        revision = advised.revision;
+    }
+    let mut pause = request(revision, WorkflowBoardExploreAction::Recommend, None);
+    pause.action = Some(WorkflowBoardExploreStepAction::Pause);
+    let error = board
+        .explore_step(&pause)
+        .await
+        .expect_err("advice does not authorize pausing Execute");
+    assert_eq!(
+        error.code,
+        WorkflowBoardRequestErrorCode::InvalidStageTransition
+    );
+    let card_path = Path::new(&repo_str)
+        .join(".legion/workflows")
+        .join(card_id.as_str())
+        .join("card.json");
+    let card_json: Value = serde_json::from_str(&fs::read_to_string(card_path)?)?;
+    assert_eq!(card_json["stage"], "execute");
+    Ok(())
+}
+
+async fn approve_explored_card_plan(
+    board: &legion_server_runtime::ProjectWorkflowBoardService,
+    card_id: &legion_contracts::ids::WorkflowCardId,
+    revision: u64,
+) -> Result<WorkflowBoardApprovePlanResult, Box<dyn std::error::Error>> {
+    let approved = board
+        .approve_spec(
+            &WorkflowBoardApproveSpecInput {
+                card_id: card_id.clone(),
+                expected_revision: revision,
+                expected_digest: None,
+            },
+            "client",
+        )
+        .await?;
+    let planned = board
+        .update_plan(&make_plan_input(
+            card_id.clone(),
+            approved.revision,
+            vec![make_task("TSK-1", "README.md")],
+        ))
+        .await?;
+    Ok(board
+        .approve_plan(
+            &WorkflowBoardApprovePlanInput {
+                card_id: card_id.clone(),
+                expected_revision: planned.revision,
+                expected_spec_digest: None,
+                expected_plan_digest: None,
+            },
+            "client",
+        )
+        .await?)
+}
 
 #[tokio::test]
 async fn carry_forward_approve_plan_syncs_card_json_and_explore_regression_guards() -> TestResult {
@@ -152,6 +275,60 @@ async fn verify_already_stale_spec_explore_regression(
         })
         .await?;
     assert_eq!(regressed.card.summary.stage, WorkflowBoardStage::Spec);
+    let decision = regressed
+        .decisions
+        .iter()
+        .find(|decision| decision.id == "DEC-CF-1")
+        .ok_or("missing explored decision")?;
+    assert_eq!(
+        decision.status,
+        WorkflowBoardExplorationDecisionStatus::Unresolved
+    );
+    assert_eq!(decision.answer, None);
+    assert!(decision.recommendation.is_some());
+
+    let chosen_answer = "Keep the accepted scope unchanged";
+    let resolved = board
+        .explore_step(&WorkflowBoardExploreStepInput {
+            card_id: cid.clone(),
+            expected_revision: regressed.revision,
+            action: Some(WorkflowBoardExploreStepAction::Step),
+            continue_round: Some(true),
+            answers: Some(vec![WorkflowBoardExploreAnswerInput {
+                decision_id: "DEC-CF-1".to_owned(),
+                action: Some(WorkflowBoardExploreAction::Edit),
+                choice: None,
+                answer: Some(chosen_answer.to_owned()),
+                note: None,
+            }]),
+        })
+        .await?;
+    let recommended_again = board
+        .explore_step(&WorkflowBoardExploreStepInput {
+            card_id: cid.clone(),
+            expected_revision: resolved.revision,
+            action: Some(WorkflowBoardExploreStepAction::Step),
+            continue_round: Some(true),
+            answers: Some(vec![WorkflowBoardExploreAnswerInput {
+                decision_id: "DEC-CF-1".to_owned(),
+                action: Some(WorkflowBoardExploreAction::Recommend),
+                choice: None,
+                answer: None,
+                note: None,
+            }]),
+        })
+        .await?;
+    let decision = recommended_again
+        .decisions
+        .iter()
+        .find(|decision| decision.id == "DEC-CF-1")
+        .ok_or("missing re-recommended decision")?;
+    assert_eq!(
+        decision.status,
+        WorkflowBoardExplorationDecisionStatus::Resolved
+    );
+    assert_eq!(decision.answer.as_deref(), Some(chosen_answer));
+
     let card_json_after: Value = serde_json::from_str(&fs::read_to_string(card_json_path)?)?;
     assert_eq!(card_json_after["stage"], "spec");
     assert_eq!(card_json_after["status"], "blocked");

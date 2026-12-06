@@ -39,6 +39,8 @@ pub(crate) struct WorktreeBaseline {
     pub dirty_digests: BTreeMap<String, Option<String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub verification_input_digests: BTreeMap<String, Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_outputs: Option<crate::workflow_board_required_outputs::RequiredOutputCapture>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,10 +64,13 @@ pub(crate) fn capture_worktree_baseline(ws_root: &Path) -> WorktreeBaseline {
         head_oid,
         dirty_digests: dirty,
         verification_input_digests,
+        required_outputs: None,
     }
 }
 
 pub(crate) fn save_task_baseline(
+    conn: &rusqlite::Connection,
+    card_id: &str,
     card_dir: &Path,
     stage_run_id: &str,
     baseline: &WorktreeBaseline,
@@ -75,7 +80,24 @@ pub(crate) fn save_task_baseline(
         .join(format!("{stage_run_id}.json"));
     let safe = ensure_confined_deliverable_target(card_dir, &target, true)?;
     let bytes = serde_json::to_vec_pretty(baseline).map_err(|e| internal(e.to_string()))?;
-    fs::write(&safe, bytes).map_err(|e| internal(format!("Failed writing task baseline: {e}")))
+    if baseline.required_outputs.is_some() {
+        let writes = [crate::workflow_board_journal::JournaledWriteSpec {
+            key: format!("baselines/{stage_run_id}.json"),
+            expected_digest: sha256_prefixed(&bytes),
+            bytes,
+            revision: None,
+        }];
+        crate::workflow_board_journal::execute_journaled_writes(
+            conn,
+            card_id,
+            card_dir,
+            &writes,
+            &utc_now_iso(),
+            |_| Ok(()),
+        )
+    } else {
+        fs::write(&safe, bytes).map_err(|e| internal(format!("Failed writing task baseline: {e}")))
+    }
 }
 
 pub(crate) fn load_task_baseline(card_dir: &Path, stage_run_id: &str) -> Option<WorktreeBaseline> {

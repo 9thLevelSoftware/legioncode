@@ -14,6 +14,7 @@ use crate::journal::JournalEntryStatus;
 use crate::js_specs::{JsDriveResult, JsPassBackend, JsSuspendedOp, terminal_outcome_from_control};
 use crate::js_step_forge::parse_agent_opts;
 use crate::js_step_ops::{CachedStepOp, apply_step_ops, execute_step_async, run_js_step_attempt};
+use crate::stage_goal_loop::GoalLoopOptions;
 use crate::traits::{BoxFuture, PullRequestAddress, PullRequestUntil};
 
 /// [`WorkflowBodyDriver`] backed by any [`JsPassBackend`] (Boa or external Node/Deno/Bun).
@@ -235,12 +236,11 @@ async fn execute_top_op(
             pr,
             until,
             timeout_ms,
-        } => {
-            let addr: PullRequestAddress =
-                serde_json::from_value(pr).map_err(|e| PassControl::Fault(e.to_string()))?;
-            let until_cond: PullRequestUntil =
-                serde_json::from_value(until).map_err(|e| PassControl::Fault(e.to_string()))?;
-            let _ = ctx.pull_requests_wait(&name, addr, until_cond, timeout_ms)?;
+        } => execute_pr_wait_op(ctx, &name, pr, until, timeout_ms),
+        JsSuspendedOp::GoalLoop { name, opts } => {
+            let goal_opts: GoalLoopOptions =
+                serde_json::from_value(opts).map_err(|e| PassControl::Fault(e.to_string()))?;
+            let _ = ctx.goal_loop(&name, &goal_opts).await?;
             Ok(())
         }
         JsSuspendedOp::StepAsync { op, payload, .. } => {
@@ -258,6 +258,21 @@ struct StepOpArgs<'a> {
     retry: crate::js_specs::JsRetry,
     schema: Option<&'a Map<String, Value>>,
     capture_error: bool,
+}
+
+fn execute_pr_wait_op(
+    ctx: &mut ReplayContext,
+    name: &str,
+    pr: Value,
+    until: Value,
+    timeout_ms: Option<i64>,
+) -> Result<(), PassControl> {
+    let addr: PullRequestAddress =
+        serde_json::from_value(pr).map_err(|e| PassControl::Fault(e.to_string()))?;
+    let until_cond: PullRequestUntil =
+        serde_json::from_value(until).map_err(|e| PassControl::Fault(e.to_string()))?;
+    let _ = ctx.pull_requests_wait(name, addr, until_cond, timeout_ms)?;
+    Ok(())
 }
 
 fn execute_wait_op(

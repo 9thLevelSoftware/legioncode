@@ -31,7 +31,10 @@ import {
   ServerProvider,
   ServerSettings,
   WorkflowBoardNonGitArtifactKey,
+  WorkflowBoardPlanAlternativesPair,
   type WorkflowBoardCardSummary,
+  type WorkflowBoardPlanAlternative,
+  type WorkflowBoardPlanLensEntry,
   type WorkflowBoardReturnTargetStage,
   WorkflowBoardSafeInputPath,
   WorkflowBoardStage,
@@ -45,6 +48,8 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { isWorkbenchLayer, type WorkbenchLayer } from "../workbench/workbench.logic";
+import { readWorkflowPane, type WorkflowPaneState } from "../workflows/workflowPane.logic";
 
 import {
   getDefaultProviderInstanceModel,
@@ -58,7 +63,6 @@ import type {
 } from "../../sidebarProjectGrouping";
 
 export {
-  WORKFLOW_BOARD_PLAN_LENSES,
   canApproveWorkflowBoardPlan,
   canApproveWorkflowBoardSpec,
   collectDownstreamInvalidationStates,
@@ -77,11 +81,15 @@ export {
 
 export type WorkflowBoardTab = "overview" | WorkflowBoardStage;
 
-export interface WorkflowBoardSearch {
+export interface WorkflowBoardSearch extends WorkflowPaneState {
   readonly env?: string;
   readonly projectId?: ProjectId;
   readonly card?: string;
   readonly stage?: WorkflowBoardStage;
+  readonly layer?: WorkbenchLayer;
+  readonly run?: string;
+  readonly definitions?: boolean;
+  readonly file?: string;
 }
 
 const VALID_STAGES = new Set<WorkflowBoardStage>(["spec", "plan", "execute", "ship"]);
@@ -102,6 +110,15 @@ export function parseWorkflowBoardSearch(raw: Record<string, unknown>): Workflow
       ? { card: raw.card.trim().slice(0, 200) }
       : {}),
     ...(isWorkflowBoardStage(raw.stage) ? { stage: raw.stage } : {}),
+    ...(isWorkbenchLayer(raw.layer) ? { layer: raw.layer } : {}),
+    ...(typeof raw.run === "string" && raw.run.trim() !== ""
+      ? { run: raw.run.trim().slice(0, 200) }
+      : {}),
+    ...readWorkflowPane(raw.pane, raw.tab),
+    ...(raw.definitions === true || raw.definitions === "true" ? { definitions: true } : {}),
+    ...(typeof raw.file === "string" && raw.file.trim() !== ""
+      ? { file: raw.file.trim().slice(0, 200) }
+      : {}),
   };
 }
 
@@ -515,16 +532,88 @@ export function resolveCrossColumnTransition(
   return null;
 }
 
-export function isManualChallengeFallbackValid(input: {
-  readonly acknowledgementToken: string;
-  readonly answers: readonly [string, string, string];
-  readonly unresolvedConcernCount: number;
-}): boolean {
-  return (
-    input.acknowledgementToken === "I acknowledge" &&
-    input.unresolvedConcernCount === 0 &&
-    input.answers.every((answer) => answer.trim().length > 0)
-  );
+const isValidPlanAlternativesPair = Schema.is(WorkflowBoardPlanAlternativesPair);
+
+function compactContractDefaultAlternatives(
+  resolve: MessageResolver = m,
+): readonly [WorkflowBoardPlanAlternative, WorkflowBoardPlanAlternative] {
+  return [
+    {
+      id: "compact-direct",
+      title: resolve(msg("Scoped incremental contract")),
+      summary: resolve(
+        msg("Execute scoped tasks directly within allowed paths and verify via argv checks."),
+      ),
+      tradeoffs: resolve(msg("Fast iteration; relies on strict path and check boundaries.")),
+    },
+    {
+      id: "phased-rollout",
+      title: resolve(msg("Multi-stage phased migration")),
+      summary: resolve(msg("Split work across expand-and-contract compatibility stages.")),
+      tradeoffs: resolve(msg("Higher coordination overhead for bounded changes.")),
+    },
+  ];
+}
+
+export function buildCompactControlContractLenses(
+  existingLenses: ReadonlyArray<WorkflowBoardPlanLensEntry>,
+  resolve: MessageResolver = m,
+): ReadonlyArray<WorkflowBoardPlanLensEntry> {
+  const defaultSummary = resolve(msg("Scoped by compact control contract."));
+  return WORKFLOW_BOARD_PLAN_LENSES.map((lens) => {
+    const existing = existingLenses.find((entry) => entry.lens === lens);
+    if (
+      existing !== undefined &&
+      ((existing.applicable === true && (existing.summary?.trim().length ?? 0) > 0) ||
+        (existing.applicable === false && (existing.reason?.trim().length ?? 0) > 0))
+    ) {
+      return existing;
+    }
+    return {
+      lens,
+      applicable: true,
+      summary: defaultSummary,
+      reason: null,
+    };
+  });
+}
+
+export function buildCompactControlContractAlternatives(
+  input: {
+    readonly alternatives: ReadonlyArray<WorkflowBoardPlanAlternative>;
+    readonly selectedAlternativeId: string | null;
+    readonly selectionRationale: string;
+  },
+  resolve: MessageResolver = m,
+): {
+  readonly alternatives: ReadonlyArray<WorkflowBoardPlanAlternative>;
+  readonly selectedAlternativeId: string;
+  readonly selectionRationale: string;
+} {
+  const trimmedRationale = input.selectionRationale.trim();
+  if (isValidPlanAlternativesPair(input.alternatives)) {
+    const trimmedSelected = input.selectedAlternativeId?.trim() ?? "";
+    const matchingSelected = input.alternatives.some((alt) => alt.id.trim() === trimmedSelected)
+      ? trimmedSelected
+      : input.alternatives[0]!.id.trim();
+    return {
+      alternatives: input.alternatives,
+      selectedAlternativeId: matchingSelected,
+      selectionRationale:
+        trimmedRationale.length > 0
+          ? trimmedRationale
+          : resolve(msg("Selected compact control contract approach.")),
+    };
+  }
+  const defaults = compactContractDefaultAlternatives(resolve);
+  return {
+    alternatives: defaults,
+    selectedAlternativeId: defaults[0].id,
+    selectionRationale:
+      trimmedRationale.length > 0
+        ? trimmedRationale
+        : resolve(msg("Scoped incremental contract matches compact control boundaries.")),
+  };
 }
 
 export function parseSpecListLines(text: string): ReadonlyArray<string> {
@@ -532,6 +621,38 @@ export function parseSpecListLines(text: string): ReadonlyArray<string> {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
+}
+
+const NON_GOAL_PREFIX_RE = /^non-goal\s*:\s*(.+)$/i;
+
+export function splitConstraintsAndNonGoals(items: ReadonlyArray<string>): {
+  readonly constraints: ReadonlyArray<string>;
+  readonly nonGoals: ReadonlyArray<string>;
+} {
+  const constraints: string[] = [];
+  const nonGoals: string[] = [];
+  for (const raw of items) {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) continue;
+    const match = NON_GOAL_PREFIX_RE.exec(trimmed);
+    if (match?.[1]) {
+      nonGoals.push(match[1].trim());
+    } else {
+      constraints.push(trimmed);
+    }
+  }
+  return { constraints, nonGoals };
+}
+
+export function mergeConstraintsAndNonGoals(
+  constraintsText: string,
+  nonGoalsText: string,
+): ReadonlyArray<string> {
+  const constraints = parseSpecListLines(constraintsText);
+  const nonGoals = parseSpecListLines(nonGoalsText).map((line) =>
+    NON_GOAL_PREFIX_RE.test(line) ? line : `Non-goal: ${line}`,
+  );
+  return [...constraints, ...nonGoals];
 }
 
 export function parseAcceptanceCriteriaLines(

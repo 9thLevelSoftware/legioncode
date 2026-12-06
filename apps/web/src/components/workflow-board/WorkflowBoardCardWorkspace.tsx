@@ -24,6 +24,7 @@ import {
   type ServerProvider,
   type ServerSettings,
   type ThreadId,
+  type WorkflowBoardArtifactKey,
   type WorkflowBoardCardSummary,
   type WorkflowBoardFixPointer,
   type WorkflowBoardStage,
@@ -38,6 +39,7 @@ import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { workflowBoard } from "../../state/workflowBoard";
+import ChatMarkdown from "../ChatMarkdown";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -52,14 +54,11 @@ import {
   validReturnTargetStages,
   type WorkflowBoardCrossColumnTransition,
 } from "./workflowBoard.logic";
-import { WorkflowBoardChallengePanel } from "./WorkflowBoardChallengePanel";
 import { WorkflowBoardExecutePanel } from "./WorkflowBoardExecutePanel";
-import { WorkflowBoardExplorationWizard } from "./WorkflowBoardExplorationWizard";
 import { WorkflowBoardLaunchControls } from "./WorkflowBoardLaunchControls";
 import { WorkflowBoardPlanEditor } from "./WorkflowBoardPlanEditor";
 import { WorkflowBoardShipPanel } from "./WorkflowBoardShipPanel";
 import { WorkflowBoardSpecEditor } from "./WorkflowBoardSpecEditor";
-import { WorkflowBoardWireframePreview } from "./WorkflowBoardWireframePreview";
 
 type WorkspaceSubTab = "spec" | "plan" | "execute" | "ship" | "history";
 
@@ -113,6 +112,93 @@ function findPointerTargetElement(
     root.querySelector<HTMLElement>(`[data-execute-section="${request.section}"]`) ??
     root.querySelector<HTMLElement>(`[data-ship-section="${request.section}"]`) ??
     root.querySelector<HTMLElement>(`[data-workspace-section="${request.section}"]`)
+  );
+}
+
+function isMarkdownArtifactKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  return lower.endsWith(".md") || lower.endsWith(".markdown");
+}
+
+function CardWorkspaceArtifactPreview(props: {
+  readonly environmentId: EnvironmentId;
+  readonly workspaceRoot: string;
+  readonly card: WorkflowCardDetail;
+  readonly canReadBoard: boolean;
+}) {
+  const { card } = props;
+  const [selectedKey, setSelectedKey] = useState<WorkflowBoardArtifactKey | null>(null);
+  const activeKey =
+    selectedKey !== null && card.artifactKeys.includes(selectedKey) ? selectedKey : null;
+
+  const artifactQuery = useEnvironmentQuery(
+    props.canReadBoard && activeKey !== null
+      ? workflowBoard.artifact({
+          environmentId: props.environmentId,
+          input: { cardId: card.cardId, key: activeKey },
+        })
+      : null,
+  );
+
+  if (card.artifactKeys.length === 0) return null;
+
+  return (
+    <section
+      aria-labelledby="workspace-artifacts-heading"
+      className="flex flex-col gap-2.5 rounded-lg border bg-card p-3.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="workspace-artifacts-heading" className="text-xs font-semibold text-foreground">
+          <T>Workspace artifacts</T>
+        </h3>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {card.artifactKeys.map((key) => {
+            const selected = activeKey === key;
+            return (
+              <Button
+                key={key}
+                type="button"
+                size="xs"
+                variant={selected ? "secondary" : "outline"}
+                aria-pressed={selected}
+                onClick={() => setSelectedKey(selected ? null : key)}
+              >
+                <span className="font-mono">{key}</span>
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+
+      {activeKey !== null ? (
+        artifactQuery.error !== null ? (
+          <Alert variant="error" role="alert">
+            <AlertDescription>
+              <p>{artifactQuery.error}</p>
+              <Button size="xs" variant="outline" onClick={artifactQuery.refresh}>
+                <T>Retry</T>
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : artifactQuery.data === null ? (
+          <p className="text-xs text-muted-foreground" role="status">
+            <T>Loading artifact preview…</T>
+          </p>
+        ) : isMarkdownArtifactKey(activeKey) ? (
+          <div className="rounded-md border bg-background p-3">
+            <ChatMarkdown
+              text={artifactQuery.data.content}
+              cwd={props.workspaceRoot}
+              environmentId={props.environmentId}
+            />
+          </div>
+        ) : (
+          <pre className="max-h-72 overflow-auto rounded-md border bg-muted/30 p-3 font-mono text-xs text-foreground">
+            {artifactQuery.data.content}
+          </pre>
+        )
+      ) : null}
+    </section>
   );
 }
 
@@ -835,25 +921,11 @@ export function WorkflowBoardCardWorkspace(props: {
                   onWorkspaceStrategyChange={setWorkspaceStrategy}
                 />
 
-                <WorkflowBoardExplorationWizard
+                <CardWorkspaceArtifactPreview
                   environmentId={props.environmentId}
+                  workspaceRoot={props.workspaceRoot}
                   card={card}
-                  onActionError={setActionError}
-                  onActionNotice={setActionNotice}
-                />
-
-                <WorkflowBoardWireframePreview
-                  environmentId={props.environmentId}
-                  card={card}
-                  onActionError={setActionError}
-                  onActionNotice={setActionNotice}
-                />
-
-                <WorkflowBoardChallengePanel
-                  environmentId={props.environmentId}
-                  card={card}
-                  onActionError={setActionError}
-                  onActionNotice={setActionNotice}
+                  canReadBoard={canReadBoard}
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
@@ -862,8 +934,8 @@ export function WorkflowBoardCardWorkspace(props: {
                       <T>Spec is approved. You can advance to the Plan stage.</T>
                     ) : (
                       <T>
-                        Resolve exploration decisions and complete bounded challenge to approve the
-                        spec.
+                        Add at least one acceptance criterion and save the spec contract before
+                        approving.
                       </T>
                     )}
                   </span>

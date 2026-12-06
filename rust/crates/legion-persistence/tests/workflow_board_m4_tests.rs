@@ -180,7 +180,7 @@ fn run_import<'a>(
 
 #[test]
 fn cli_import_idempotency_ownership_policy_ack_and_ship_blockers() -> TestResult {
-    assert_eq!(BUILD_MIGRATION_HEAD, 114);
+    assert_eq!(BUILD_MIGRATION_HEAD, 115);
     let store = SqliteStore::open_in_memory()?;
     let conn = store.connection();
 

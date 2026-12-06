@@ -73,6 +73,7 @@ export * from "./workflowBoard.ts";
 export * from "./workflowBoardM3.ts";
 export * from "./workflowBoardM4.ts";
 export * from "./workflowBoardPlanning.ts";
+export * from "./workbench.ts";
 export * from "./worktreeMcp.ts";
 export * from "./resourceTelemetry.ts";
 export * from "./rpc.ts";

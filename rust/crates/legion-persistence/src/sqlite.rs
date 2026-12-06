@@ -11,12 +11,14 @@ mod migrations_v111;
 mod migrations_v112;
 mod migrations_v113;
 mod migrations_v114;
+mod migrations_v115;
 pub(crate) mod schema;
 mod schema_feature_tables;
 mod schema_migrations;
 mod schema_v2_indexes;
 mod schema_v2_tables;
 mod schema_v2_triggers;
+pub(crate) mod schema_workbench;
 pub(crate) mod schema_workflow_board;
 pub(crate) mod schema_workflow_board_m2;
 pub(crate) mod schema_workflow_board_m3;
@@ -36,7 +38,7 @@ pub use schema_v2_triggers::{JAVASCRIPT_TRIM_WHITESPACE, deferred_command_messag
 pub const WAL_SIZE_LIMIT_BYTES: i64 = 128 * 1024 * 1024;
 
 /// Latest migration ID known to this build (`Migrations.ts:233`).
-pub const BUILD_MIGRATION_HEAD: i64 = 114;
+pub const BUILD_MIGRATION_HEAD: i64 = 115;
 
 /// Primary SQLite error codes indicating database file corruption or a non-SQLite file.
 ///
@@ -272,6 +274,8 @@ impl SqliteStore {
             migrations_v113::apply(&self.conn)
                 .map_err(|err| map_sqlite_error(display_path, err))?;
             migrations_v114::apply(&self.conn)
+                .map_err(|err| map_sqlite_error(display_path, err))?;
+            migrations_v115::apply(&self.conn)
                 .map_err(|err| map_sqlite_error(display_path, err))?;
         }
         self.drop_planner_statistics()

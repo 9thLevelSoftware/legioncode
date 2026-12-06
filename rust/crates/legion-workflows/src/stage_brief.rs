@@ -14,6 +14,10 @@ use crate::stage_brief_render::{
     append_ac_section, append_code_list_section, append_list_section, append_plan_m2_context,
     assist_label, granularity_label, opt_non_empty, render_spec_brief_markdown, strategy_label,
 };
+pub use crate::stage_brief_sensors::{
+    MAX_DIAGNOSTICS_PER_SENSOR, SensorDiagnostic, SensorFailureLog, SensorToolKind,
+    extract_sensor_diagnostics, format_sensor_diagnostics_markdown, format_sensor_fix_prompt,
+};
 
 /// Challenge concern summary embedded in [`PlanBriefInput`].
 #[derive(Debug, Clone, PartialEq, Eq)]

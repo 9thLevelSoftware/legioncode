@@ -6,6 +6,10 @@ use crate::ids::{ProviderDriverKind, ProviderInstanceId};
 
 use super::{EnvironmentScope, GuardEvalError, WsMethod};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive static permission table mirroring CLIENT_GUARDED_RPC_SCOPES"
+)]
 pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope> {
     match method {
         WsMethod::ProviderAuthRemoveMethod
@@ -30,7 +34,11 @@ pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope
         | WsMethod::WorkflowBoardSubscribe
         | WsMethod::WorkflowBoardGetCard
         | WsMethod::WorkflowBoardGetArtifact
-        | WsMethod::WorkflowBoardGetCardDiff => Some(EnvironmentScope::OrchestrationRead),
+        | WsMethod::WorkflowBoardGetCardDiff
+        | WsMethod::WorkbenchGetContextPack
+        | WsMethod::WorkbenchGetHarnessHealth
+        | WsMethod::WorkbenchListLessons
+        | WsMethod::WorkbenchListArchives => Some(EnvironmentScope::OrchestrationRead),
         WsMethod::PullRequestsRunAction
         | WsMethod::PullRequestsUpdate
         | WsMethod::PullRequestsComment
@@ -93,6 +101,14 @@ pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope
         | WsMethod::WorkflowBoardApproveDelivery
         | WsMethod::WorkflowBoardPreviewCliImport
         | WsMethod::WorkflowBoardApplyCliImport
+        | WsMethod::WorkbenchRefreshContextPack
+        | WsMethod::WorkbenchSetAutonomyMode
+        | WsMethod::WorkbenchUpdateHarnessPolicy
+        | WsMethod::WorkbenchQualifyRuntime
+        | WsMethod::WorkbenchProposeLesson
+        | WsMethod::WorkbenchResolveLesson
+        | WsMethod::WorkbenchArchiveRun
+        | WsMethod::WorkbenchImportHermesYaml
         | WsMethod::AgentFeedbackAnswerRequest => Some(EnvironmentScope::OrchestrationOperate),
         WsMethod::ProjectsWriteFile => Some(EnvironmentScope::FilesystemWrite),
         WsMethod::GuestShareCreate

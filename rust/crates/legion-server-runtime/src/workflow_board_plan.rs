@@ -86,6 +86,9 @@ pub(crate) async fn update_plan_impl(
     let updated = clear_deliverable_stale_if_clean_and_reload(&conn, card_id, updated, &now_iso)?;
 
     cleanup_obsolete_task_files(&card_dir, &updated.tasks);
+    crate::protected_inputs::refresh_plan_verification_manifest(
+        &ws_root, &card_dir, &updated, &now_iso,
+    );
     notify_project(&updated.card_detail.card.project_id);
     let keys = enumerate_artifact_keys(&ws_root, card_id);
     let detail = to_card_detail_from_planning(&updated, keys)?;
@@ -181,6 +184,9 @@ pub(crate) async fn approve_plan_impl(
         .ok_or_else(|| internal("Newly recorded plan approval receipt missing"))?;
 
     cleanup_obsolete_task_files(&card_dir, &updated.tasks);
+    crate::protected_inputs::refresh_plan_verification_manifest(
+        &ws_root, &card_dir, &updated, &now_iso,
+    );
     notify_project(&updated.card_detail.card.project_id);
     let keys = enumerate_artifact_keys(&ws_root, card_id);
     let detail = to_card_detail_from_planning(&updated, keys)?;

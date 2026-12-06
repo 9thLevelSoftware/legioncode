@@ -31,27 +31,63 @@ use queries::{
 
 /// Metadata returned for `tools/list` on `/mcp`.
 pub(super) fn list_tools_json(state: &AppState, caller: &McpCallerContext) -> Value {
+    use legion_contracts::workbench::AutonomyMode;
+
     let prefix = ACTIVE_BRAND.mcp_tool_prefix;
     let name = |suffix: &str| format!("{prefix}{suffix}");
+    let (explicit_mode, has_bound_stage) =
+        super::mcp_workbench::resolve_caller_autonomy_scope(state, caller, None);
+    let fb_on = read_feedback_mode(state) != FeedbackMode::Off;
+
+    if explicit_mode == Some(AutonomyMode::Manual) {
+        return json!({ "tools": [] });
+    }
+    if explicit_mode == Some(AutonomyMode::Assist) {
+        let mut ro_tools = vec![
+            json!({ "name": name("project_list"), "description": format!("List active {} projects.", ACTIVE_BRAND.product_name), "inputSchema": { "type": "object" } }),
+            json!({ "name": name("thread_list"), "description": "List threads in a project.", "inputSchema": { "type": "object" } }),
+            json!({ "name": name("thread_read"), "description": "Read a thread and its messages.", "inputSchema": { "type": "object" } }),
+        ];
+        if has_bound_stage
+            && let Some(brief_tool) = super::mcp_workflow_board::list_board_tools(&name)
+                .into_iter()
+                .next()
+        {
+            ro_tools.push(brief_tool);
+        }
+        ro_tools.extend(super::mcp_workbench::list_workbench_tools(&name, true));
+        return json!({ "tools": ro_tools });
+    }
+
     let mut tools = vec![
         json!({ "name": name("project_list"), "description": format!("List active {} projects.", ACTIVE_BRAND.product_name), "inputSchema": { "type": "object" } }),
         json!({ "name": name("thread_list"), "description": "List threads in a project.", "inputSchema": { "type": "object" } }),
         json!({ "name": name("thread_read"), "description": "Read a thread and its messages.", "inputSchema": { "type": "object" } }),
-        json!({ "name": name("thread_launch"), "description": "Create a new top-level thread.", "inputSchema": { "type": "object" } }),
-        json!({ "name": name("thread_send"), "description": "Send a message to a thread.", "inputSchema": { "type": "object" } }),
-        json!({ "name": name("submit_output"), "description": "Submit a schema-checked JSON result for the active run.", "inputSchema": { "type": "object" } }),
-        json!({ "name": name("thread_wait"), "description": "Wait for a thread run to settle.", "inputSchema": { "type": "object" } }),
     ];
+    let stage_scoped_only = matches!(
+        explicit_mode,
+        Some(AutonomyMode::Delegate | AutonomyMode::Automate)
+    ) && has_bound_stage;
+    if !stage_scoped_only {
+        tools.push(json!({ "name": name("thread_launch"), "description": "Create a new top-level thread.", "inputSchema": { "type": "object" } }));
+        tools.push(json!({ "name": name("thread_send"), "description": "Send a message to a thread.", "inputSchema": { "type": "object" } }));
+    }
+    tools.push(json!({ "name": name("submit_output"), "description": "Submit a schema-checked JSON result for the active run.", "inputSchema": { "type": "object" } }));
+    if !stage_scoped_only {
+        tools.push(json!({ "name": name("thread_wait"), "description": "Wait for a thread run to settle.", "inputSchema": { "type": "object" } }));
+    }
+
     if caller.shows_outside_only() {
         tools.push(json!({
             "name": name("workflow"),
             "description": "Durable workflow runs on this server (start, list, read, questions, hooks, store, signal, resume, cancel).",
             "inputSchema": { "type": "object" }
         }));
-    } else {
+    } else if explicit_mode.is_none() || has_bound_stage {
         tools.extend(super::mcp_workflow_board::list_board_tools(&name));
     }
-    if read_feedback_mode(state) != FeedbackMode::Off {
+    tools.extend(super::mcp_workbench::list_workbench_tools(&name, false));
+    if fb_on {
         tools.push(json!({
             "name": name("feedback"),
             "description": "Record local feedback for a tool or command when agent feedback is enabled.",
@@ -69,26 +105,41 @@ pub(super) async fn call_tool(
     args: &Value,
 ) -> Value {
     let canonical = canonical_mcp_tool_suffix(name);
-    let outcome = match canonical {
-        "project_list" => with_db(state, |conn| project_list(conn, args)),
-        "thread_list" => with_db(state, |conn| thread_list(conn, args)),
-        "thread_read" => match required_str(args, "threadId") {
-            Ok(tid) => with_db(state, |conn| thread_read(conn, tid, args)),
-            Err(err) => Err(err),
-        },
-        "thread_launch" => thread_launch(state, args).await,
-        "thread_send" => thread_send(state, args).await,
-        "submit_output" => submit_output(state, args).await,
-        "thread_wait" => thread_wait(state, caller, args).await,
-        "workflow" => workflow_tool(state, caller, args).await,
-        "feedback" => feedback_tool(state, caller, args),
-        "workflow_board_read_brief" => {
-            super::mcp_workflow_board::handle_read_brief(state, caller, args)
+    let outcome = if let Err(denied) =
+        super::mcp_workbench::enforce_autonomy_tool_access(state, caller, canonical, args)
+    {
+        Err(denied)
+    } else {
+        match canonical {
+            "project_list" => with_db(state, |conn| project_list(conn, args)),
+            "thread_list" => with_db(state, |conn| thread_list(conn, args)),
+            "thread_read" => match required_str(args, "threadId") {
+                Ok(tid) => with_db(state, |conn| thread_read(conn, tid, args)),
+                Err(err) => Err(err),
+            },
+            "thread_launch" => thread_launch(state, args).await,
+            "thread_send" => thread_send(state, args).await,
+            "submit_output" => submit_output(state, args).await,
+            "thread_wait" => thread_wait(state, caller, args).await,
+            "workflow" => workflow_tool(state, caller, args).await,
+            "feedback" => feedback_tool(state, caller, args),
+            "workflow_board_read_brief" => {
+                super::mcp_workflow_board::handle_read_brief(state, caller, args)
+            }
+            "workflow_board_propose" => {
+                super::mcp_workflow_board_propose::handle_propose(state, caller, args).await
+            }
+            "workbench_read_context_pack" => {
+                super::mcp_workbench::handle_read_context_pack(state, caller, args)
+            }
+            "workbench_propose_lesson" => {
+                super::mcp_workbench::handle_propose_lesson(state, caller, args)
+            }
+            "workbench_report_sensor" => {
+                super::mcp_workbench::handle_report_sensor(state, caller, args)
+            }
+            _ => Err(format!("Unknown MCP tool `{name}`.")),
         }
-        "workflow_board_propose" => {
-            super::mcp_workflow_board_propose::handle_propose(state, caller, args).await
-        }
-        _ => Err(format!("Unknown MCP tool `{name}`.")),
     };
 
     match outcome {

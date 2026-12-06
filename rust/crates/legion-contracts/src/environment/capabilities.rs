@@ -340,4 +340,7 @@ pub struct EnvironmentCapabilities {
     /// Serves `workflowBoard.*` Project Workflow Board RPCs and subscriptions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_workflow_board: Option<bool>,
+    /// Serves `workbench.*` Four-Layer Harness & Loop Workbench RPCs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_workbench: Option<bool>,
 }

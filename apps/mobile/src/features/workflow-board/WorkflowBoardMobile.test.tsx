@@ -5,12 +5,15 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   WorkflowBoardApprovalId,
   WorkflowBoardArtifactKey,
   WorkflowBoardNonGitArtifactKey,
   WorkflowBoardRequestError,
   WorkflowCardId,
+  type ContextPackReport,
+  type HarnessHealthReport,
   type ProjectWorkflowBoardSnapshot,
   type WorkflowCardDetail,
 } from "@legioncode/contracts";
@@ -48,6 +51,8 @@ const { Children, mocks } = vi.hoisted(() => ({
     cardFailure: null as unknown,
     cardDiffData: null as unknown,
     artifactData: null as unknown,
+    harnessHealthData: null as HarnessHealthReport | null,
+    contextPackData: null as ContextPackReport | null,
     navigationDispatch: vi.fn(),
     openSettings: vi.fn(),
     startOpeningEnvironmentThread: vi.fn(),
@@ -158,6 +163,12 @@ vi.mock("../../state/workflowBoard", () => ({
     cardDetail: () => ({ kind: "cardDetail" }),
     artifact: () => ({ kind: "artifact" }),
     cardDiff: () => ({ kind: "cardDiff" }),
+    harnessHealth: Object.assign(() => ({ kind: "harnessHealth" }), {
+      permissionAtom: () => ({ kind: "read" }),
+    }),
+    contextPack: Object.assign(() => ({ kind: "contextPack" }), {
+      permissionAtom: () => ({ kind: "read" }),
+    }),
     approveSpec: { kind: "approveSpec", permissionAtom: () => ({ kind: "operate" }) },
     approvePlan: { kind: "approvePlan", permissionAtom: () => ({ kind: "operate" }) },
     approveDelivery: { kind: "approveDelivery", permissionAtom: () => ({ kind: "operate" }) },
@@ -216,6 +227,28 @@ vi.mock("../../state/query", () => ({
         failure: null,
         isPending: false,
         isSuccess: mocks.cardDiffData !== null,
+        refresh: vi.fn(),
+      };
+    }
+    if (atom.kind === "harnessHealth") {
+      return {
+        data: mocks.harnessHealthData,
+        successResult: null,
+        error: null,
+        failure: null,
+        isPending: false,
+        isSuccess: mocks.harnessHealthData !== null,
+        refresh: vi.fn(),
+      };
+    }
+    if (atom.kind === "contextPack") {
+      return {
+        data: mocks.contextPackData,
+        successResult: null,
+        error: null,
+        failure: null,
+        isPending: false,
+        isSuccess: mocks.contextPackData !== null,
         refresh: vi.fn(),
       };
     }
@@ -525,6 +558,8 @@ beforeEach(() => {
   mocks.cardFailure = null;
   mocks.cardDiffData = null;
   mocks.artifactData = null;
+  mocks.harnessHealthData = null;
+  mocks.contextPackData = null;
   mocks.confirmAutoApprove = true;
   mocks.deferConfirm = false;
   mocks.pendingConfirmCallbacks = null;
@@ -876,8 +911,101 @@ describe("WorkflowBoard mobile screens", () => {
       },
     });
 
-    // Switch to Execute tab and retry failed task
+    // Switch to Execute tab and retry failed task + inspect read-only Harness readiness & gates
+    mocks.environments[0]!.serverConfig = {
+      settings: { ...DEFAULT_SERVER_SETTINGS, workflowsEnabled: true },
+      environment: { capabilities: { projectWorkflowBoard: true, harnessWorkbench: true } },
+    };
+    mocks.harnessHealthData = {
+      projectId: PROJ_1,
+      autonomyMode: "delegate",
+      harnessPresent: true,
+      policyOverrides: [],
+      canary: {
+        available: true,
+        initialized: true,
+        state: "healthy",
+        cliVersion: "0.4.0",
+        policyPath: ".harness/policy.json",
+        totalChecks: NonNegativeInt.make(3),
+        passedChecks: NonNegativeInt.make(3),
+        deniedIncidents: NonNegativeInt.make(0),
+        askedIncidents: NonNegativeInt.make(1),
+        checkedAt: IsoDateTime.make("2026-11-27T01:00:00.000Z"),
+        message: "ok",
+      },
+      qualifications: [
+        {
+          providerInstanceId: ProviderInstanceId.make("prov-codex"),
+          executablePath: "/usr/local/bin/codex",
+          runtimeVersion: "1.2.0",
+          binarySha256: "sha256:codex",
+          sandboxBackend: "bwrap",
+          status: "qualified",
+          verifiedAt: IsoDateTime.make("2026-11-27T01:00:00.000Z"),
+        },
+      ],
+      computationalSensors: [
+        {
+          sensorId: "tsgo",
+          label: "Effect TSGO",
+          kind: "computational",
+          status: "passed",
+          passCount: NonNegativeInt.make(2),
+          failCount: NonNegativeInt.make(0),
+          lastRunAt: IsoDateTime.make("2026-11-27T01:00:00.000Z"),
+          detail: "0 diagnostics",
+        },
+      ],
+      inferentialSensors: [
+        {
+          sensorId: "stage-review",
+          label: "Independent reviewer",
+          kind: "inferential",
+          status: "passed",
+          passCount: NonNegativeInt.make(1),
+          failCount: NonNegativeInt.make(0),
+          lastRunAt: IsoDateTime.make("2026-11-27T01:00:00.000Z"),
+          detail: "No open findings",
+        },
+      ],
+      activeHumanGates: ["auth", "permissions", "codify_promote"],
+      generatedAt: IsoDateTime.make("2026-11-27T01:00:00.000Z"),
+    };
+    mocks.contextPackData = {
+      repoMapPath: "AGENTS.md",
+      repoMapLines: NonNegativeInt.make(118),
+      repoMapWithinBudget: true,
+      skillsLoaded: ["test-legioncode-mobile"],
+      exposedMcpToolsCount: NonNegativeInt.make(4),
+      baselineDigest: "sha256:base",
+      staleSources: [],
+      poisoningWarnings: [],
+    };
+    act(() => {
+      root.render(
+        <WorkflowCardRouteScreen
+          route={{
+            params: { environmentId: ENV_1, projectId: PROJ_1, cardId: CARD_1 },
+          }}
+        />,
+      );
+    });
+    expect(container.textContent).toContain("Autonomy: Delegate");
+    expect(container.textContent).toContain("Qualification: Qualified (1/1)");
+    expect(container.textContent).toContain("Computational: 1/1 passed");
+    expect(container.textContent).toContain("Inferential: 1/1 passed");
+    expect(container.textContent).toContain("Context pack: 118 lines");
+    expect(container.textContent).toContain("Auth");
+    expect(container.textContent).toContain("Permissions");
+    expect(container.textContent).toContain("Delivery ship");
+    expect(container.textContent).toContain("Codify promote");
+    expect(container.textContent).not.toMatch(/import hermes yaml|edit policy\.json|import cli/i);
+
     clickButton("Execute");
+    expect(container.textContent).toContain("Dual sensor readiness");
+    expect(container.textContent).toContain("Effect TSGO");
+    expect(container.textContent).toContain("Independent reviewer");
     await act(async () => {
       clickButton("Retry task");
     });

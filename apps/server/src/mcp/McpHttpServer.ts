@@ -1444,7 +1444,12 @@ const layerDeferredListing = McpServer.visibility(
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (headers[MCP_TOOL_EXPOSURE_HEADER] !== "deferred" || providerSessionId === undefined) {
-        return target !== McpToolExposure.TOOL_SEARCH;
+        if (target === McpToolExposure.TOOL_SEARCH) return false;
+        const policy =
+          providerSessionId === undefined
+            ? undefined
+            : exposure.getSessionPolicy(providerSessionId);
+        return policy === undefined ? true : McpToolExposure.isToolAllowedForBudget(target, policy);
       }
       return exposure.isListed(providerSessionId, target);
     });

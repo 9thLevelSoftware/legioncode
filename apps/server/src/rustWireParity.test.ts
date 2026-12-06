@@ -462,7 +462,7 @@ it.live(
         const headRow = db
           .prepare("SELECT MAX(migration_id) AS head FROM effect_sql_migrations")
           .get() as { readonly head?: number } | undefined;
-        assert.strictEqual(headRow?.head, 114);
+        assert.strictEqual(headRow?.head, 115);
 
         const tables = new Set(
           (

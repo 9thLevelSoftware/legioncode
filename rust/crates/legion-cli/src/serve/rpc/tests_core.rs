@@ -48,6 +48,7 @@ pub(super) fn build_test_state() -> (TempDir, Arc<AppState>) {
         next_client_id: AtomicU64::new(1),
         live_clients: Mutex::new(HashSet::new()),
         output_windows: Mutex::new(OutputWindowRegistry::new()),
+        a2a_registry: crate::serve::a2a_adapter::LiveA2aRegistry::default(),
     });
     (temp, state)
 }
@@ -117,6 +118,7 @@ async fn server_probe_config_settings_and_keybindings_persist() {
         cfg["environment"]["capabilities"]["projectWorkflowBoard"],
         true
     );
+    assert_eq!(cfg["environment"]["capabilities"]["harnessWorkbench"], true);
     assert!(
         cfg["providers"]
             .as_array()

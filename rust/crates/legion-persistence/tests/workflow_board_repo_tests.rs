@@ -28,7 +28,7 @@ fn sample_create<'a>(card_id: &'a str, project_id: &'a str, title: &'a str) -> C
         model_selection_json: Some("{\"instanceId\":\"devReplay\",\"model\":\"dev-replay\"}"),
         runtime_mode: Some("auto-accept-edits"),
         interaction_mode: Some("plan"),
-        spec_json: "{\"constraints\":[\"No auto-commits\"]}",
+        spec_json: "{\"ac\":[\"AC-01\"],\"constraints\":[\"No auto-commits\"]}",
         spec_digest: Some("sha256:initial"),
         wireframes_digest: None,
     }
@@ -283,7 +283,7 @@ fn spec_update_stales_approvals_on_change_and_preserves_when_unchanged() -> Test
             brief: Some("Initial brief"),
             intake_goal: None,
             input_paths_json: None,
-            spec_json: Some("{\"constraints\":[\"No auto-commits\"]}"),
+            spec_json: Some("{\"ac\":[\"AC-01\"],\"constraints\":[\"No auto-commits\"]}"),
             spec_digest: Some("sha256:initial"),
             wireframes_digest: None,
             clear_wireframes_digest: false,

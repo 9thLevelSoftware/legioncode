@@ -7,9 +7,38 @@ pub(crate) const PRELUDE_DRIVER_JS: &str = r#"
   if (global.__legionDriverInstalled) return;
   global.__legionDriverInstalled = true;
 
-  const { driveIterator, validateSchema, stepAsyncOp, replayWaitOp, toMillis } = global.__legionInternal;
+  const { driveIterator, validateSchema, stepAsyncOp, replayWaitOp, replayJournalOp, toMillis } = global.__legionInternal;
   const BUILTINS = global.__legionSchemas;
+  function normalizeGoalOpts(opts) {
+    const out = Object.assign({}, opts || {});
+    if (typeof out.goalPrompt !== "string") {
+      out.goalPrompt = String(out.prompt || out.brief || "");
+    }
+    delete out.prompt;
+    delete out.brief;
+    const schema = out.returns || out.schema || out.outputSchema;
+    if (schema && schema.__schema) {
+      out.outputSchema = schema.__schema;
+      delete out.schema;
+      delete out.returns;
+    }
+    if (out.evaluatorSchema && out.evaluatorSchema.__schema) {
+      out.evaluatorSchema = out.evaluatorSchema.__schema;
+    }
+    if (out.timeout !== undefined) out.timeoutMs = toMillis(out.timeout);
+    return out;
+  }
   Object.assign(global.Legion, {
+    goal(name, opts) {
+      if (typeof name !== "string" || !name.trim()) {
+        throw new Error("goal() requires a non-empty step name");
+      }
+      const norm = normalizeGoalOpts(opts);
+      if (!norm.goalPrompt.trim()) {
+        throw new Error("goal('" + name + "') requires a non-empty goalPrompt / prompt");
+      }
+      return replayJournalOp("goal/" + name + "/terminal", "goalLoop", name, { opts: norm });
+    },
     Issue: BUILTINS.Issue,
     IssueDetail: BUILTINS.IssueDetail,
     PullRequest: BUILTINS.PullRequest,

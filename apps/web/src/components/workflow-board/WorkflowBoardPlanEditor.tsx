@@ -7,8 +7,6 @@ import {
   PositiveInt,
   WorkflowBoardAcEvidenceMappingsArray,
   WorkflowBoardArtifactKey,
-  WorkflowBoardPlanAlternativesPair,
-  WorkflowBoardPlanLensesArray,
   WorkflowBoardTaskContractsArray,
   type EnvironmentId,
   type ModelSelection,
@@ -18,8 +16,6 @@ import {
   type ServerSettings,
   type ThreadId,
   type WorkflowBoardAcEvidenceMapping,
-  type WorkflowBoardPlanAlternative,
-  type WorkflowBoardPlanLensEntry,
   type WorkflowBoardPlanningStrategy,
   type WorkflowBoardStrategyMetadata,
   type WorkflowBoardTaskContract,
@@ -43,7 +39,8 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import {
-  WORKFLOW_BOARD_PLAN_LENSES,
+  buildCompactControlContractAlternatives,
+  buildCompactControlContractLenses,
   canApproveWorkflowBoardPlan,
   canStartWorkflowBoardPlan,
   collectPlanApprovalBlockers,
@@ -61,23 +58,14 @@ import {
   type DraftPlannedCheck,
 } from "./WorkflowBoardChecksAndAcMapper";
 import { WorkflowBoardLaunchControls } from "./WorkflowBoardLaunchControls";
-import { WorkflowBoardPlanAlternatives } from "./WorkflowBoardPlanAlternatives";
-import { WorkflowBoardPlanLenses } from "./WorkflowBoardPlanLenses";
 import { WorkflowBoardTaskDagEditor } from "./WorkflowBoardTaskDagEditor";
 
 const PLAN_BRIEF_KEY = WorkflowBoardArtifactKey.make("plan-brief.md");
-const isValidPlanLensesArray = Schema.is(WorkflowBoardPlanLensesArray);
-const isValidPlanAlternativesPair = Schema.is(WorkflowBoardPlanAlternativesPair);
 const isValidTaskContractsArray = Schema.is(WorkflowBoardTaskContractsArray);
 const isValidAcEvidenceMappingsArray = Schema.is(WorkflowBoardAcEvidenceMappingsArray);
 
 interface PlanDraftState {
   readonly baseRevision: number;
-  readonly lenses: ReadonlyArray<WorkflowBoardPlanLensEntry>;
-  readonly alternatives: ReadonlyArray<WorkflowBoardPlanAlternative>;
-  readonly selectedAlternativeId: string | null;
-  readonly selectionRationale: string;
-  readonly reviseAlternativesFeedback: string;
   readonly strategy: WorkflowBoardPlanningStrategy;
   readonly strategyRationale: string;
   readonly strategyMetadata: WorkflowBoardStrategyMetadata;
@@ -89,23 +77,8 @@ interface PlanDraftState {
 
 function buildPlanDraft(card: WorkflowCardDetail): PlanDraftState {
   const plan = card.plan ?? null;
-  const existingLenses = plan?.lenses ?? card.lenses ?? [];
-  const fullLenses = WORKFLOW_BOARD_PLAN_LENSES.map(
-    (lens) =>
-      existingLenses.find((entry) => entry.lens === lens) ?? {
-        lens,
-        applicable: null,
-        summary: null,
-        reason: null,
-      },
-  );
   return {
     baseRevision: card.revision,
-    lenses: fullLenses,
-    alternatives: plan?.alternatives ?? card.alternatives ?? [],
-    selectedAlternativeId: plan?.selectedAlternativeId ?? card.selectedAlternativeId ?? null,
-    selectionRationale: plan?.selectionRationale ?? card.selectionRationale ?? "",
-    reviseAlternativesFeedback: "",
     strategy: plan?.strategy ?? card.strategy ?? "outcomes",
     strategyRationale: plan?.strategyRationale ?? card.strategyRationale ?? "",
     strategyMetadata: plan?.strategyMetadata ?? card.strategyMetadata ?? {},
@@ -212,7 +185,16 @@ export function WorkflowBoardPlanEditor(props: {
     detail: card,
     canOperate: canApprovePlan,
   });
-  const blockers = collectPlanApprovalBlockers(card);
+  const rawBlockers = collectPlanApprovalBlockers(card);
+  const blockers = [
+    ...new Set(
+      rawBlockers.map((code) =>
+        code === "lenses_incomplete" || code === "alternatives_incomplete"
+          ? "plan_not_saved"
+          : code,
+      ),
+    ),
+  ];
   const preservesSpec = isPlanOnlyEditPreservingSpecApproval(card);
 
   const strategyLabel = (strategy: WorkflowBoardPlanningStrategy): string => {
@@ -244,11 +226,9 @@ export function WorkflowBoardPlanEditor(props: {
       case "spec_not_approved":
         return gt("Approve the spec first.");
       case "plan_not_saved":
-        return gt("Save the plan to compute plan.md and design.md digests.");
       case "lenses_incomplete":
-        return gt("Decide all 6 design lenses with summaries or reasons.");
       case "alternatives_incomplete":
-        return gt("Provide 2 distinct alternatives, pick one, and record the selection rationale.");
+        return gt("Save the plan to compute plan.md and design.md digests.");
       case "strategy_incomplete":
         return gt("Complete required planning strategy fields.");
       case "granularity_missing":
@@ -267,33 +247,6 @@ export function WorkflowBoardPlanEditor(props: {
     props.onActionError(null);
     props.onActionNotice(null);
 
-    if (!isValidPlanLensesArray(activeDraft.lenses)) {
-      props.onActionError(gt("Complete every decided design lens with a summary or reason."));
-      return;
-    }
-    const hasPartialAlts = activeDraft.alternatives.length > 0;
-    if (hasPartialAlts && !isValidPlanAlternativesPair(activeDraft.alternatives)) {
-      props.onActionError(
-        gt("Provide two materially distinct alternatives with non-empty fields."),
-      );
-      return;
-    }
-    if (activeDraft.selectedAlternativeId !== null) {
-      const selectedTrimmed = activeDraft.selectedAlternativeId.trim();
-      const matchesAlternative =
-        activeDraft.alternatives.length === 2 &&
-        activeDraft.alternatives.some((alt) => alt.id.trim() === selectedTrimmed);
-      if (!matchesAlternative) {
-        props.onActionError(
-          gt("Selected alternative must match one of the two compared alternatives."),
-        );
-        return;
-      }
-      if (activeDraft.selectionRationale.trim() === "") {
-        props.onActionError(gt("Selection rationale is required when selecting an alternative."));
-        return;
-      }
-    }
     if (
       !isPlanStrategyValid({
         strategy: activeDraft.strategy,
@@ -322,7 +275,12 @@ export function WorkflowBoardPlanEditor(props: {
       return;
     }
 
-    const trimmedFeedback = activeDraft.reviseAlternativesFeedback.trim();
+    const lenses = buildCompactControlContractLenses(card.plan?.lenses ?? card.lenses ?? []);
+    const altDefaults = buildCompactControlContractAlternatives({
+      alternatives: card.plan?.alternatives ?? card.alternatives ?? [],
+      selectedAlternativeId: card.plan?.selectedAlternativeId ?? card.selectedAlternativeId ?? null,
+      selectionRationale: card.plan?.selectionRationale ?? card.selectionRationale ?? "",
+    });
     const strategyMeta = activeDraft.strategyMetadata;
     const strategyPayload =
       activeDraft.strategy === "risk-first"
@@ -360,15 +318,10 @@ export function WorkflowBoardPlanEditor(props: {
       input: {
         cardId: card.cardId,
         expectedRevision: PositiveInt.make(card.revision),
-        lenses: activeDraft.lenses,
-        ...(activeDraft.alternatives.length === 2
-          ? { alternatives: activeDraft.alternatives }
-          : {}),
-        selectedAlternativeId: activeDraft.selectedAlternativeId,
-        ...(activeDraft.selectedAlternativeId !== null
-          ? { selectionRationale: activeDraft.selectionRationale.trim() }
-          : {}),
-        ...(trimmedFeedback !== "" ? { reviseAlternativesFeedback: trimmedFeedback } : {}),
+        lenses,
+        alternatives: altDefaults.alternatives,
+        selectedAlternativeId: altDefaults.selectedAlternativeId,
+        selectionRationale: altDefaults.selectionRationale,
         ...strategyPayload,
         granularity: activeDraft.granularity,
         tasks: activeDraft.tasks,
@@ -649,31 +602,6 @@ export function WorkflowBoardPlanEditor(props: {
             </Button>
           </div>
         </div>
-
-        <WorkflowBoardPlanLenses
-          lenses={activeDraft.lenses}
-          disabled={!canUpdatePlan || savingPlan}
-          onChange={(lenses) => updateDraftField({ lenses })}
-        />
-
-        <WorkflowBoardPlanAlternatives
-          alternatives={activeDraft.alternatives}
-          alternativesRevisionCount={
-            card.plan?.alternativesRevisionCount ?? card.alternativesRevisionCount ?? 0
-          }
-          selectedAlternativeId={activeDraft.selectedAlternativeId}
-          selectionRationale={activeDraft.selectionRationale}
-          reviseAlternativesFeedback={activeDraft.reviseAlternativesFeedback}
-          disabled={!canUpdatePlan || savingPlan}
-          onAlternativesChange={(alternatives) => updateDraftField({ alternatives })}
-          onSelectAlternative={(selectedAlternativeId) =>
-            updateDraftField({ selectedAlternativeId })
-          }
-          onRationaleChange={(selectionRationale) => updateDraftField({ selectionRationale })}
-          onReviseFeedbackChange={(reviseAlternativesFeedback) =>
-            updateDraftField({ reviseAlternativesFeedback })
-          }
-        />
 
         <div className="grid gap-3 border-t pt-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">

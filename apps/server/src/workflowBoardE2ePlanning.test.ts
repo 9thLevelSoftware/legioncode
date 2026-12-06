@@ -269,6 +269,61 @@ function validAcMappings() {
   ];
 }
 
+async function withLegacyCapabilityAbsentWsClient(
+  run: (client: WorkflowBoardRpcClient) => Promise<void>,
+): Promise<void> {
+  const wss = new NodeWS.WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise<void>((resolve) => wss.once("listening", () => resolve()));
+  const addr = wss.address();
+  if (!addr || typeof addr === "string") {
+    wss.close();
+    throw new Error("Expected numeric WebSocketServer port");
+  }
+  wss.on("connection", (ws) => {
+    ws.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString("utf8")) as {
+        readonly _tag: string;
+        readonly id?: string;
+        readonly tag?: string;
+      };
+      if (msg._tag !== "Request") return;
+      if (msg.tag === "server.probe") {
+        ws.send(
+          JSON.stringify({
+            _tag: "Exit",
+            requestId: msg.id,
+            exit: { _tag: "Success", value: { serverTime: "2026-12-02T00:00:00.000Z" } },
+          }),
+        );
+        return;
+      }
+      ws.send(
+        JSON.stringify({
+          _tag: "Exit",
+          requestId: msg.id,
+          exit: {
+            _tag: "Failure",
+            cause: [{ _tag: "Fail", error: { _tag: "UnsupportedRpcMethod", method: msg.tag } }],
+          },
+        }),
+      );
+    });
+  });
+
+  const clientWs = new NodeWS.WebSocket(`ws://127.0.0.1:${addr.port}`);
+  await new Promise<void>((resolve, reject) => {
+    clientWs.once("open", () => resolve());
+    clientWs.once("error", reject);
+  });
+  const client = new WorkflowBoardRpcClient(clientWs);
+  try {
+    await run(client);
+  } finally {
+    client.close();
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+  }
+}
+
 async function createSpecAndApprove(
   harness: WorkflowBoardE2eHarness,
   projectId: string,
@@ -283,7 +338,7 @@ async function createSpecAndApprove(
     title: `Feature ${suffix}`,
     brief: `Deliver feature ${suffix} safely with isolated persistence.`,
     sourceType: "idea",
-    assistanceMode: "balanced",
+    assistanceMode: "direct",
   });
 
   const updatedSpec = await harness.rpc.callUnary<{
@@ -301,20 +356,11 @@ async function createSpecAndApprove(
     wireframesIndex: options?.withWireframes ? "wireframes/index.html" : null,
   });
 
-  const challenged = await harness.rpc.callUnary<{
-    readonly revision: number;
-  }>("workflowBoard.challengeStep", {
-    cardId: created.cardId,
-    expectedRevision: updatedSpec.revision,
-    action: "complete",
-    concerns: [],
-  });
-
   const approved = await harness.rpc.callUnary<{
     readonly revision: number;
   }>("workflowBoard.approveSpec", {
     cardId: created.cardId,
-    expectedRevision: challenged.revision,
+    expectedRevision: updatedSpec.revision,
   });
 
   return { projectId, cardId: created.cardId, revision: approved.revision };
@@ -378,28 +424,48 @@ it.live(
 it.live(
   "[UNCOND-S-02] returns UnsupportedRpcMethod for workflowBoard.* when capability is absent without closing the WS connection",
   runUnconditionalServerTest(async (harness) => {
-    if (harness.environment.projectWorkflowBoard) {
+    const verifyLegacyUnsupportedClient = async (client: WorkflowBoardRpcClient) => {
+      await expectRpcFailure(
+        () => client.callUnary("workflowBoard.getCard", { cardId: "card-1" }),
+        "UnsupportedRpcMethod",
+      );
+      await expectRpcFailure(
+        () =>
+          client.callUnary("workflowBoard.createCard", {
+            projectId: "proj-1",
+            title: "Legacy check",
+          }),
+        "UnsupportedRpcMethod",
+      );
+
+      const sub = client.subscribe("workflowBoard.subscribe", { projectId: "proj-1" });
+      await expectRpcFailure(() => sub.nextChunk(), "UnsupportedRpcMethod");
+
+      const probe = await client.callUnary<{ readonly serverTime: string }>("server.probe", {});
+      assert.isString(probe.serverTime);
+    };
+
+    if (!harness.environment.projectWorkflowBoard) {
+      await verifyLegacyUnsupportedClient(harness.rpc);
       return;
     }
 
     await expectRpcFailure(
-      () => harness.rpc.callUnary("workflowBoard.getCard", { cardId: "card-1" }),
+      () => harness.rpc.callUnary("workflowBoard.legacyUnsupportedProbe", {}),
       "UnsupportedRpcMethod",
     );
-    await expectRpcFailure(
-      () =>
-        harness.rpc.callUnary("workflowBoard.createCard", {
-          projectId: "proj-1",
-          title: "Legacy check",
-        }),
-      "UnsupportedRpcMethod",
+    const liveUnsupportedSub = harness.rpc.subscribe(
+      "workflowBoard.legacyUnsupportedSubscribe",
+      {},
     );
+    await expectRpcFailure(() => liveUnsupportedSub.nextChunk(), "UnsupportedRpcMethod");
+    const liveProbe = await harness.rpc.callUnary<{ readonly serverTime: string }>(
+      "server.probe",
+      {},
+    );
+    assert.isString(liveProbe.serverTime);
 
-    const sub = harness.rpc.subscribe("workflowBoard.subscribe", { projectId: "proj-1" });
-    await expectRpcFailure(() => sub.nextChunk(), "UnsupportedRpcMethod");
-
-    const probe = await harness.rpc.callUnary<{ readonly serverTime: string }>("server.probe", {});
-    assert.isString(probe.serverTime);
+    await withLegacyCapabilityAbsentWsClient(verifyLegacyUnsupportedClient);
   }),
 );
 
@@ -886,264 +952,6 @@ it.live(
 );
 
 it.live(
-  "[F5-T1-04] workflowBoard.exploreStep enforces <=3 cap and requires explicit continueRound opt-in",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f5-t1-04",
-      "F5 Explore Project",
-      harness.workspaceDir,
-    );
-    const created = await harness.rpc.callUnary<{
-      readonly cardId: string;
-      readonly revision: number;
-    }>("workflowBoard.createCard", {
-      projectId,
-      title: "Guided exploration",
-      brief: "Feature requiring 5 design decisions",
-      sourceType: "idea",
-      assistanceMode: "guided",
-    });
-
-    const round1 = await harness.rpc.callUnary<{
-      readonly revision: number;
-      readonly pendingRoundPrompt?: boolean;
-      readonly roundIndex?: number;
-    }>("workflowBoard.exploreStep", {
-      cardId: created.cardId,
-      expectedRevision: created.revision,
-      answers: [
-        { decisionId: "DEC-1", action: "edit", answer: "Use SQLite WAL mode" },
-        { decisionId: "DEC-2", action: "edit", answer: "Keep single writer queue" },
-        { decisionId: "DEC-3", action: "edit", answer: "Validate JSON schema" },
-      ],
-    });
-    assert.isAbove(round1.revision, created.revision);
-    assert.strictEqual(round1.roundIndex, 1);
-    if (round1.pendingRoundPrompt !== undefined) {
-      assert.isTrue(round1.pendingRoundPrompt);
-    }
-
-    const beforeOptIn = await harness.rpc.callUnary<{
-      readonly exploration?: { readonly roundIndex?: number };
-    }>("workflowBoard.getCard", { cardId: created.cardId });
-    assert.notStrictEqual(beforeOptIn.exploration?.roundIndex, 2);
-
-    const round2 = await harness.rpc.callUnary<{
-      readonly revision: number;
-      readonly roundIndex?: number;
-    }>("workflowBoard.exploreStep", {
-      cardId: created.cardId,
-      expectedRevision: round1.revision,
-      continueRound: true,
-      answers: [
-        { decisionId: "DEC-4", action: "edit", answer: "Bind approvals to digest" },
-        { decisionId: "DEC-5", action: "edit", answer: "Journal artifact writes" },
-      ],
-    });
-    assert.isAbove(round2.revision, round1.revision);
-    assert.strictEqual(round2.roundIndex, 2);
-  }),
-);
-
-it.live(
-  "[F5-T2-01] blocks approveSpec when exploration decisions remain unresolved or marked unsure",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f5-t2-01",
-      "F5 Unsure Block Project",
-      harness.workspaceDir,
-    );
-    const created = await harness.rpc.callUnary<{
-      readonly cardId: string;
-      readonly revision: number;
-    }>("workflowBoard.createCard", {
-      projectId,
-      title: "Unsure decision",
-      brief: "Feature with unsure decision",
-      sourceType: "idea",
-      assistanceMode: "guided",
-    });
-
-    const specified = await harness.rpc.callUnary<{ readonly revision: number }>(
-      "workflowBoard.updateSpec",
-      {
-        cardId: created.cardId,
-        expectedRevision: created.revision,
-        acceptanceCriteria: [{ id: "AC-1", text: "Feature can be verified." }],
-      },
-    );
-
-    const explored = await harness.rpc.callUnary<{ readonly revision: number }>(
-      "workflowBoard.exploreStep",
-      {
-        cardId: created.cardId,
-        expectedRevision: specified.revision,
-        answers: [{ decisionId: "DEC-1", action: "unsure" }],
-      },
-    );
-
-    await expectRpcFailure(
-      () =>
-        harness.rpc.callUnary("workflowBoard.approveSpec", {
-          cardId: created.cardId,
-          expectedRevision: explored.revision,
-        }),
-      "exploration_unresolved",
-    );
-  }),
-);
-
-it.live(
-  "[F5-T2-02] rejects >3 decisions in exploreStep batch and keeps pause/explain/unsure unresolved",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f5-t2-02",
-      "F5 Cap Project",
-      harness.workspaceDir,
-    );
-    const created = await harness.rpc.callUnary<{
-      readonly cardId: string;
-      readonly revision: number;
-    }>("workflowBoard.createCard", {
-      projectId,
-      title: "Cap enforcement",
-      brief: "Test exploration round size cap",
-      sourceType: "idea",
-      assistanceMode: "guided",
-    });
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.exploreStep", {
-        cardId: created.cardId,
-        expectedRevision: created.revision,
-        answers: [
-          { decisionId: "D1", action: "edit", answer: "A" },
-          { decisionId: "D2", action: "edit", answer: "B" },
-          { decisionId: "D3", action: "edit", answer: "C" },
-          { decisionId: "D4", action: "edit", answer: "D" },
-        ],
-      }),
-    );
-
-    const paused = await harness.rpc.callUnary<{
-      readonly revision: number;
-      readonly exploration?: { readonly unresolvedIds?: ReadonlyArray<string> };
-    }>("workflowBoard.exploreStep", {
-      cardId: created.cardId,
-      expectedRevision: created.revision,
-      answers: [{ decisionId: "D1", action: "pause" }],
-    });
-    assert.isAbove(paused.revision, created.revision);
-    assert.include(paused.exploration?.unresolvedIds ?? [], "D1");
-
-    const afterExplainUnsure = await harness.rpc.callUnary<{
-      readonly revision: number;
-      readonly exploration?: { readonly unresolvedIds?: ReadonlyArray<string> };
-    }>("workflowBoard.exploreStep", {
-      cardId: created.cardId,
-      expectedRevision: paused.revision,
-      answers: [
-        { decisionId: "D2", action: "explain" },
-        { decisionId: "D3", action: "unsure" },
-      ],
-    });
-    assert.isAbove(afterExplainUnsure.revision, paused.revision);
-    assert.includeMembers(
-      [...(afterExplainUnsure.exploration?.unresolvedIds ?? [])],
-      ["D1", "D2", "D3"],
-    );
-  }),
-);
-
-it.live(
-  "[F5-T2-04] isolates exploration decisions from execution DAG tasks and challenge concern cap",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f5-t2-04",
-      "F5 Isolation Project",
-      harness.workspaceDir,
-    );
-    const created = await harness.rpc.callUnary<{
-      readonly cardId: string;
-      readonly revision: number;
-    }>("workflowBoard.createCard", {
-      projectId,
-      title: "Isolation check",
-      brief: "Decisions should not inject DAG tasks",
-      sourceType: "idea",
-      assistanceMode: "guided",
-    });
-
-    await harness.rpc.callUnary("workflowBoard.exploreStep", {
-      cardId: created.cardId,
-      expectedRevision: created.revision,
-      answers: [{ decisionId: "DEC-ISO-1", action: "edit", answer: "Resolved choice" }],
-    });
-
-    const detail = await harness.rpc.callUnary<{
-      readonly tasks?: ReadonlyArray<unknown>;
-      readonly maxChallengeConcerns?: number;
-    }>("workflowBoard.getCard", { cardId: created.cardId });
-    assert.strictEqual(detail.tasks?.length ?? 0, 0);
-    if (detail.maxChallengeConcerns !== undefined) {
-      assert.isAtMost(detail.maxChallengeConcerns, 3);
-    }
-  }),
-);
-
-it.live(
-  "[F5-T2-05] rejects concurrent exploreStep with stale expectedRevision without overwriting first answer",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f5-t2-05",
-      "F5 Concurrency Project",
-      harness.workspaceDir,
-    );
-    const created = await harness.rpc.callUnary<{
-      readonly cardId: string;
-      readonly revision: number;
-    }>("workflowBoard.createCard", {
-      projectId,
-      title: "Explore race",
-      brief: "Optimistic concurrency test",
-      sourceType: "idea",
-      assistanceMode: "guided",
-    });
-
-    const won = await harness.rpc.callUnary<{ readonly revision: number }>(
-      "workflowBoard.exploreStep",
-      {
-        cardId: created.cardId,
-        expectedRevision: created.revision,
-        answers: [{ decisionId: "DEC-1", action: "edit", answer: "Winner answer" }],
-      },
-    );
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.exploreStep", {
-        cardId: created.cardId,
-        expectedRevision: created.revision,
-        answers: [{ decisionId: "DEC-1", action: "edit", answer: "Loser answer" }],
-      }),
-    );
-
-    const detail = await harness.rpc.callUnary<{ readonly revision: number }>(
-      "workflowBoard.getCard",
-      { cardId: created.cardId },
-    );
-    assert.strictEqual(detail.revision, won.revision);
-    const serialized = JSON.stringify(detail);
-    assert.include(serialized, "Winner answer");
-    assert.notInclude(serialized, "Loser answer");
-  }),
-);
-
-it.live(
   "[F6-T1-04] getCard and getArtifact return wireframe HTML when enabled and wireframesIndex: null for non-UI cards",
   runPlanningTest(async (harness) => {
     const projectId = await registerProject(
@@ -1203,280 +1011,6 @@ it.live(
         key: "wireframes/../../secret.html",
       }),
     );
-  }),
-);
-
-it.live(
-  "[F7-T1-05] workflowBoard.challengeStep binds receipt to spec/interview digests and updates binding on synthesis",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f7-t1-05",
-      "F7 Challenge Project",
-      harness.workspaceDir,
-    );
-    const created = await harness.rpc.callUnary<{
-      readonly cardId: string;
-      readonly revision: number;
-    }>("workflowBoard.createCard", {
-      projectId,
-      title: "Challenge receipt test",
-      brief: "Verify challenge receipt binding",
-      sourceType: "idea",
-      assistanceMode: "balanced",
-    });
-
-    const specUpdated = await harness.rpc.callUnary<{
-      readonly revision: number;
-      readonly specDigest?: string;
-    }>("workflowBoard.updateSpec", {
-      cardId: created.cardId,
-      expectedRevision: created.revision,
-      acceptanceCriteria: [{ id: "AC-01", text: "Preserve pre-edit backup revision." }],
-      constraints: ["No auto-commits"],
-      sourceRefs: ["README.md"],
-    });
-
-    const challenged = await harness.rpc.callUnary<{
-      readonly revision: number;
-      readonly challengeReceipt?: {
-        readonly synthesisCount?: number;
-        readonly specDigest?: string;
-        readonly interviewDigest?: string;
-      };
-    }>("workflowBoard.challengeStep", {
-      cardId: created.cardId,
-      expectedRevision: specUpdated.revision,
-      action: "synthesize",
-      concerns: [
-        {
-          id: "CON-1",
-          summary: "Rollback path missing",
-          disposition: "answer",
-          answer: "Keep exact pre-edit backup revision.",
-        },
-      ],
-    });
-    assert.isAbove(challenged.revision, specUpdated.revision);
-    assert.isDefined(challenged.challengeReceipt);
-    assert.strictEqual(challenged.challengeReceipt?.synthesisCount, 1);
-    assert.isString(challenged.challengeReceipt?.specDigest);
-    assert.isString(challenged.challengeReceipt?.interviewDigest);
-
-    const detail = await harness.rpc.callUnary<{
-      readonly challengeReceipt?: {
-        readonly synthesisCount?: number;
-        readonly specDigest?: string;
-        readonly interviewDigest?: string;
-      };
-    }>("workflowBoard.getCard", { cardId: created.cardId });
-    assert.strictEqual(detail.challengeReceipt?.synthesisCount, 1);
-    assert.strictEqual(
-      detail.challengeReceipt?.specDigest,
-      challenged.challengeReceipt?.specDigest,
-    );
-    assert.strictEqual(
-      detail.challengeReceipt?.interviewDigest,
-      challenged.challengeReceipt?.interviewDigest,
-    );
-  }),
-);
-
-it.live(
-  "[F7-T2-01] rejects >3 challenge concerns and rejects dismissal without a non-empty reason",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f7-t2-01",
-      "F7 Validation Project",
-      harness.workspaceDir,
-    );
-    const created = await harness.rpc.callUnary<{
-      readonly cardId: string;
-      readonly revision: number;
-    }>("workflowBoard.createCard", {
-      projectId,
-      title: "Challenge bounds",
-      brief: "Test max 3 concerns and dismiss reason",
-      sourceType: "idea",
-      assistanceMode: "balanced",
-    });
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.challengeStep", {
-        cardId: created.cardId,
-        expectedRevision: created.revision,
-        action: "resolve",
-        concerns: [
-          { id: "C1", summary: "1", disposition: "answer", answer: "a" },
-          { id: "C2", summary: "2", disposition: "answer", answer: "b" },
-          { id: "C3", summary: "3", disposition: "answer", answer: "c" },
-          { id: "C4", summary: "4", disposition: "answer", answer: "d" },
-        ],
-      }),
-    );
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.challengeStep", {
-        cardId: created.cardId,
-        expectedRevision: created.revision,
-        action: "resolve",
-        concerns: [{ id: "C1", summary: "1", disposition: "dismiss", reason: "   " }],
-      }),
-    );
-  }),
-);
-
-it.live(
-  "[F7-T2-02] rejects 2nd synthesis pass and rejects synthesis that mutates verbatim human answers or sets approved",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f7-t2-02",
-      "F7 Synthesis Guard Project",
-      harness.workspaceDir,
-    );
-    const created = await harness.rpc.callUnary<{
-      readonly cardId: string;
-      readonly revision: number;
-    }>("workflowBoard.createCard", {
-      projectId,
-      title: "Synthesis limit",
-      brief: "Single synthesis pass guard",
-      sourceType: "idea",
-      assistanceMode: "balanced",
-    });
-
-    const firstSynth = await harness.rpc.callUnary<{ readonly revision: number }>(
-      "workflowBoard.challengeStep",
-      {
-        cardId: created.cardId,
-        expectedRevision: created.revision,
-        action: "synthesize",
-        concerns: [
-          {
-            id: "C1",
-            summary: "Scope check",
-            disposition: "answer",
-            answer: "Verbatim human constraint: preserve SQLite FK.",
-          },
-        ],
-      },
-    );
-
-    const detailAfterSynth = await harness.rpc.callUnary<{
-      readonly specApproval?: { readonly status: string };
-    }>("workflowBoard.getCard", { cardId: created.cardId });
-    assert.include(
-      JSON.stringify(detailAfterSynth),
-      "Verbatim human constraint: preserve SQLite FK.",
-    );
-    assert.notStrictEqual(detailAfterSynth.specApproval?.status, "valid");
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.challengeStep", {
-        cardId: created.cardId,
-        expectedRevision: firstSynth.revision,
-        action: "synthesize",
-        concerns: [],
-      }),
-    );
-
-    const guardedCard = await harness.rpc.callUnary<{
-      readonly cardId: string;
-      readonly revision: number;
-    }>("workflowBoard.createCard", {
-      projectId,
-      title: "Synthesis mutation guard",
-      brief: "Reject synthesis mutating human answer or setting approved",
-      sourceType: "idea",
-      assistanceMode: "balanced",
-    });
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.challengeStep", {
-        cardId: guardedCard.cardId,
-        expectedRevision: guardedCard.revision,
-        action: "synthesize",
-        approved: true,
-        concerns: [
-          {
-            id: "C1",
-            summary: "Auto-approve bypass attempt",
-            disposition: "answer",
-            answer: "Original human answer",
-            mutatedAnswer: "Rewritten answer",
-          },
-        ],
-      }),
-    );
-  }),
-);
-
-it.live(
-  "[F7-T2-03] rejects wrong manual fallback token and rejects fallback bypass when unresolved automated concern exists",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f7-t2-03",
-      "F7 Fallback Guard Project",
-      harness.workspaceDir,
-    );
-    const created = await harness.rpc.callUnary<{
-      readonly cardId: string;
-      readonly revision: number;
-    }>("workflowBoard.createCard", {
-      projectId,
-      title: "Manual fallback guard",
-      brief: "Exact I acknowledge check",
-      sourceType: "idea",
-      assistanceMode: "balanced",
-    });
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.challengeStep", {
-        cardId: created.cardId,
-        expectedRevision: created.revision,
-        action: "manualFallback",
-        acknowledgementToken: "i acknowledge",
-        answers: ["q1", "q2", "q3"],
-      }),
-    );
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.challengeStep", {
-        cardId: created.cardId,
-        expectedRevision: created.revision,
-        action: "manualFallback",
-        acknowledgementToken: "I acknowledge",
-        unresolvedConcernIds: ["C1"],
-        answers: ["q1", "q2", "q3"],
-      }),
-    );
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.challengeStep", {
-        cardId: created.cardId,
-        expectedRevision: created.revision,
-        action: "manualFallback",
-        acknowledgementToken: "I acknowledge",
-        unresolvedConcernIds: [],
-        answers: ["q1", "q2"],
-      }),
-    );
-
-    const acceptedFallback = await harness.rpc.callUnary<{ readonly revision: number }>(
-      "workflowBoard.challengeStep",
-      {
-        cardId: created.cardId,
-        expectedRevision: created.revision,
-        action: "manualFallback",
-        acknowledgementToken: "I acknowledge",
-        unresolvedConcernIds: [],
-        answers: ["q1", "q2", "q3"],
-      },
-    );
-    assert.isAbove(acceptedFallback.revision, created.revision);
   }),
 );
 
@@ -1554,15 +1088,6 @@ it.live(
         wireframesIndex: null,
       },
     );
-    const challenged = await harness.rpc.callUnary<{ readonly revision: number }>(
-      "workflowBoard.challengeStep",
-      {
-        cardId: created.cardId,
-        expectedRevision: updatedSpec.revision,
-        action: "complete",
-        concerns: [],
-      },
-    );
 
     const agentClient = await mintAgentWsClient(harness, "thread:agent-1", [
       "orchestration:read",
@@ -1573,7 +1098,7 @@ it.live(
         () =>
           agentClient.callUnary("workflowBoard.approveSpec", {
             cardId: created.cardId,
-            expectedRevision: challenged.revision,
+            expectedRevision: updatedSpec.revision,
           }),
         "EnvironmentAuthorizationError",
       );
@@ -1666,122 +1191,6 @@ it.live(
 );
 
 it.live(
-  "[F9-T1-03] workflowBoard.updatePlan persists 6 design lenses while preserving Spec approval validity",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f9-t1-03",
-      "F9 Lenses Project",
-      harness.workspaceDir,
-    );
-    const specCard = await createSpecAndApprove(harness, projectId, "F9-03");
-
-    const updated = await harness.rpc.callUnary<{
-      readonly specApproval?: { readonly status: string };
-      readonly lenses?: ReadonlyArray<{ readonly lens: string }>;
-    }>("workflowBoard.updatePlan", {
-      cardId: specCard.cardId,
-      expectedRevision: specCard.revision,
-      lenses: validSixLenses(false),
-    });
-
-    assert.strictEqual(updated.specApproval?.status, "valid");
-    assert.strictEqual(updated.lenses?.length, 6);
-  }),
-);
-
-it.live(
-  "[F9-T2-01] rejects workflowBoard.approvePlan when any of the 6 lenses is omitted or undecided",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f9-t2-01",
-      "F9 Missing Lens Project",
-      harness.workspaceDir,
-    );
-    const specCard = await createSpecAndApprove(harness, projectId, "F9-T2-01");
-
-    const incomplete = await harness.rpc.callUnary<{ readonly revision: number }>(
-      "workflowBoard.updatePlan",
-      {
-        cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
-        lenses: validSixLenses(true).filter((entry) => entry.lens !== "delivery"),
-        alternatives: validTwoAlternatives(),
-        selectedAlternativeId: "alt-a",
-        selectionRationale: "Selected A",
-        strategy: "outcomes",
-        granularity: "balanced",
-        tasks: validDisjointTasks(),
-        acMappings: validAcMappings(),
-      },
-    );
-
-    await expectRpcFailure(
-      () =>
-        harness.rpc.callUnary("workflowBoard.approvePlan", {
-          cardId: specCard.cardId,
-          expectedRevision: incomplete.revision,
-        }),
-      "delivery",
-    );
-  }),
-);
-
-it.live(
-  "[F9-T2-02] rejects not-applicable lens without reason and applicable lens with empty design summary",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f9-t2-02",
-      "F9 Empty Lens Project",
-      harness.workspaceDir,
-    );
-    const specCard = await createSpecAndApprove(harness, projectId, "F9-T2-02");
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.updatePlan", {
-        cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
-        lenses: [{ lens: "ux", applicable: false, reason: "" }, ...validSixLenses(true).slice(1)],
-      }),
-    );
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.updatePlan", {
-        cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
-        lenses: [
-          ...validSixLenses(true).slice(0, 2),
-          { lens: "architecture", applicable: true, summary: "   " },
-          ...validSixLenses(true).slice(3),
-        ],
-      }),
-    );
-  }),
-);
-
-it.live(
-  "[F9-T2-04] rejects unknown design lens literal in workflowBoard.updatePlan",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f9-t2-04",
-      "F9 Bad Lens Key Project",
-      harness.workspaceDir,
-    );
-    const specCard = await createSpecAndApprove(harness, projectId, "F9-T2-04");
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.updatePlan", {
-        cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
-        lenses: [{ lens: "marketing", applicable: true, summary: "Invalid lens" }],
-      }),
-    );
-  }),
-);
-
-it.live(
   "[F9-T2-05] rejects workflowBoard.approvePlan when upstream Spec approval is missing or stale",
   runPlanningTest(async (harness) => {
     const projectId = await registerProject(
@@ -1805,178 +1214,6 @@ it.live(
       harness.rpc.callUnary("workflowBoard.approvePlan", {
         cardId: created.cardId,
         expectedRevision: created.revision,
-      }),
-    );
-  }),
-);
-
-it.live(
-  "[F10-T1-03] persists 2 design alternatives, selection, and verbatim rationale across getCard",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f10-t1-03",
-      "F10 Alternatives Project",
-      harness.workspaceDir,
-    );
-    const specCard = await createSpecAndApprove(harness, projectId, "F10-03");
-    const rationale = "Alt A preserves strict SQLite transactional boundaries.";
-
-    await harness.rpc.callUnary("workflowBoard.updatePlan", {
-      cardId: specCard.cardId,
-      expectedRevision: specCard.revision,
-      lenses: validSixLenses(true),
-      alternatives: validTwoAlternatives(),
-      selectedAlternativeId: "alt-a",
-      selectionRationale: rationale,
-    });
-
-    const detail = await harness.rpc.callUnary<{
-      readonly alternatives?: ReadonlyArray<unknown>;
-      readonly selectedAlternativeId?: string;
-      readonly selectionRationale?: string;
-    }>("workflowBoard.getCard", { cardId: specCard.cardId });
-    assert.strictEqual(detail.alternatives?.length, 2);
-    assert.strictEqual(detail.selectedAlternativeId, "alt-a");
-    assert.strictEqual(detail.selectionRationale, rationale);
-  }),
-);
-
-it.live(
-  "[F10-T2-01] rejects 0, 1, 3+ design alternatives or duplicate identical alternatives",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f10-t2-01",
-      "F10 Count Project",
-      harness.workspaceDir,
-    );
-    const specCard = await createSpecAndApprove(harness, projectId, "F10-T2-01");
-    const [altA, altB] = validTwoAlternatives();
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.updatePlan", {
-        cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
-        alternatives: [altA],
-      }),
-    );
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.updatePlan", {
-        cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
-        alternatives: [
-          altA,
-          altB,
-          { id: "alt-c", title: "Third", summary: "Extra", tradeoffs: "Too many" },
-        ],
-      }),
-    );
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.updatePlan", {
-        cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
-        alternatives: [altA, { ...altA!, id: "alt-a-dup" }],
-      }),
-    );
-  }),
-);
-
-it.live(
-  "[F10-T2-02] rejects alternative selection without rationale and blocks approvePlan when unselected",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f10-t2-02",
-      "F10 Rationale Project",
-      harness.workspaceDir,
-    );
-    const specCard = await createSpecAndApprove(harness, projectId, "F10-T2-02");
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.updatePlan", {
-        cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
-        alternatives: validTwoAlternatives(),
-        selectedAlternativeId: "alt-a",
-        selectionRationale: "   ",
-      }),
-    );
-
-    const unselected = await harness.rpc.callUnary<{ readonly revision: number }>(
-      "workflowBoard.updatePlan",
-      {
-        cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
-        lenses: validSixLenses(true),
-        alternatives: validTwoAlternatives(),
-        selectedAlternativeId: null,
-        strategy: "outcomes",
-        granularity: "balanced",
-        tasks: validDisjointTasks(),
-        acMappings: validAcMappings(),
-      },
-    );
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.approvePlan", {
-        cardId: specCard.cardId,
-        expectedRevision: unselected.revision,
-      }),
-    );
-  }),
-);
-
-it.live(
-  "[F10-T2-03] rejects 2nd comparison revision request after max 1 revision has been used",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f10-t2-03",
-      "F10 Revision Limit Project",
-      harness.workspaceDir,
-    );
-    const specCard = await createSpecAndApprove(harness, projectId, "F10-T2-03");
-
-    const firstRev = await harness.rpc.callUnary<{ readonly revision: number }>(
-      "workflowBoard.updatePlan",
-      {
-        cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
-        alternatives: validTwoAlternatives(),
-        reviseAlternativesFeedback: "Clarify migration cost in option B",
-      },
-    );
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.updatePlan", {
-        cardId: specCard.cardId,
-        expectedRevision: firstRev.revision,
-        alternatives: validTwoAlternatives(),
-        reviseAlternativesFeedback: "Second revision must be rejected",
-      }),
-    );
-  }),
-);
-
-it.live(
-  "[F10-T2-05] rejects selecting an unknown alternativeId not in saved comparison pair",
-  runPlanningTest(async (harness) => {
-    const projectId = await registerProject(
-      harness,
-      "proj-f10-t2-05",
-      "F10 Unknown Alt Project",
-      harness.workspaceDir,
-    );
-    const specCard = await createSpecAndApprove(harness, projectId, "F10-T2-05");
-
-    await expectRpcFailure(() =>
-      harness.rpc.callUnary("workflowBoard.updatePlan", {
-        cardId: specCard.cardId,
-        expectedRevision: specCard.revision,
-        alternatives: validTwoAlternatives(),
-        selectedAlternativeId: "alt-999",
-        selectionRationale: "Nonexistent option",
       }),
     );
   }),

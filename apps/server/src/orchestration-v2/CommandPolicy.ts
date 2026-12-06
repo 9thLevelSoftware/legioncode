@@ -54,6 +54,304 @@ export class CommandPolicyCapabilityUnsupportedError extends Schema.TaggedError<
 export const CommandPolicyV2Error = Schema.Union([CommandPolicyCapabilityUnsupportedError]);
 export type CommandPolicyV2Error = typeof CommandPolicyV2Error.Type;
 
+export const PreToolUseGuardRuleId = Schema.Literals([
+  "destructive-rm-root",
+  "git-no-verify",
+  "direct-harness-write",
+  "sensor-config-tamper",
+]);
+export type PreToolUseGuardRuleId = typeof PreToolUseGuardRuleId.Type;
+
+export type PreToolUseCallerKind = "agent" | "client";
+
+export type PreToolUseGuardDecision =
+  | { readonly verdict: "allow" }
+  | {
+      readonly verdict: "deny";
+      readonly ruleId: PreToolUseGuardRuleId;
+      readonly reason: string;
+      readonly doInstead: string;
+      readonly message: string;
+    };
+
+export class CommandPolicyPreToolUseDeniedError extends Schema.TaggedError<CommandPolicyPreToolUseDeniedError>()(
+  "CommandPolicyPreToolUseDeniedError",
+  {
+    commandId: CommandId,
+    threadId: ThreadId,
+    ruleId: PreToolUseGuardRuleId,
+    reason: Schema.String,
+    doInstead: Schema.String,
+  },
+) {
+  override get message(): string {
+    return formatPreToolUseDenial(this.ruleId, this.reason, this.doInstead);
+  }
+}
+
+function formatPreToolUseDenial(
+  ruleId: PreToolUseGuardRuleId,
+  reason: string,
+  doInstead: string,
+): string {
+  return `[ah guard] (${ruleId}) ${reason} Do instead: ${doInstead}`;
+}
+
+function denyPreToolUse(
+  ruleId: PreToolUseGuardRuleId,
+  reason: string,
+  doInstead: string,
+): PreToolUseGuardDecision {
+  return {
+    verdict: "deny",
+    ruleId,
+    reason,
+    doInstead,
+    message: formatPreToolUseDenial(ruleId, reason, doInstead),
+  };
+}
+
+const ALLOW_PRE_TOOL_USE: PreToolUseGuardDecision = { verdict: "allow" };
+
+const SENSOR_CONFIG_BASENAME_PATTERN =
+  /^(?:\.oxlintrc(?:\.jsonc?)?|\.eslintrc(?:\.[a-z0-9]+)?|eslint\.config\.[cm]?[jt]s|biome\.jsonc?|vitest\.config\.[cm]?[jt]s|jest\.config\.[cm]?[jt]s|\.?lefthook\.ya?ml)$/iu;
+
+function normalizeGuardPath(rawPath: string): string {
+  return rawPath
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^(?:\.\/)+/u, "");
+}
+
+function touchesHarnessDirectory(rawPath: string): boolean {
+  const normalized = normalizeGuardPath(rawPath);
+  if (normalized === "") return false;
+  const segments = normalized.split("/").filter(Boolean);
+  return segments.some((seg) => seg.toLowerCase() === ".harness");
+}
+
+function touchesSensorConfigFile(rawPath: string): boolean {
+  const normalized = normalizeGuardPath(rawPath);
+  if (normalized === "") return false;
+  const baseName = normalized.split("/").at(-1) ?? "";
+  return SENSOR_CONFIG_BASENAME_PATTERN.test(baseName);
+}
+
+export function evaluatePreToolUseWritePath(
+  targetPath: string,
+  callerKind: PreToolUseCallerKind = "agent",
+): PreToolUseGuardDecision {
+  if (touchesHarnessDirectory(targetPath)) {
+    const normalized = normalizeGuardPath(targetPath);
+    if (callerKind === "client" && normalized === ".harness/policy.json") {
+      return ALLOW_PRE_TOOL_USE;
+    }
+    return denyPreToolUse(
+      "direct-harness-write",
+      `Direct ${callerKind} write to '${normalized || targetPath}' under .harness/ is forbidden.`,
+      "Treat .harness/ as read-only; submit rule or fixture proposals via legion_workbench_propose_lesson or ask a human operator to update .harness/policy.json in the Harness panel.",
+    );
+  }
+  if (callerKind !== "client" && touchesSensorConfigFile(targetPath)) {
+    const baseName = normalizeGuardPath(targetPath).split("/").at(-1) ?? targetPath;
+    return denyPreToolUse(
+      "sensor-config-tamper",
+      `Agent modification of lint/test sensor configuration '${baseName}' is forbidden.`,
+      "Fix the failing source or test code rather than weakening lint or test sensor configs, or propose a reviewed rule change via legion_workbench_propose_lesson.",
+    );
+  }
+  return ALLOW_PRE_TOOL_USE;
+}
+
+function stripQuotedShellLiterals(command: string): string {
+  return command.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gu, '""');
+}
+
+function isProtectedDestructiveRmTarget(rawToken: string): boolean {
+  const cleaned = rawToken
+    .trim()
+    .replace(/^["']|["']$/gu, "")
+    .replaceAll("\\", "/");
+  if (cleaned === "") return false;
+  if (
+    cleaned === "/" ||
+    cleaned === "/*" ||
+    cleaned === "~" ||
+    cleaned === "~/" ||
+    cleaned.startsWith("~/") ||
+    cleaned === "$HOME" ||
+    cleaned.startsWith("$HOME/") ||
+    cleaned === "${HOME}" ||
+    cleaned.startsWith("${HOME}/") ||
+    cleaned === "." ||
+    cleaned === "./" ||
+    cleaned === ".." ||
+    cleaned === "../"
+  ) {
+    return true;
+  }
+  const normalized = cleaned.replace(/\/+$/u, "");
+  const segments = normalized.split("/").filter(Boolean);
+  const last = (segments.at(-1) ?? "").toLowerCase();
+  return (
+    last === ".git" ||
+    last === ".harness" ||
+    segments.some((seg) => seg.toLowerCase() === ".git" || seg.toLowerCase() === ".harness")
+  );
+}
+
+function splitShellSegments(command: string): ReadonlyArray<string> {
+  return command
+    .split(/(?:&&|\|\||;|\r?\n|\|)/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function hasRecursiveForceRm(segment: string): ReadonlyArray<string> | null {
+  const tokens = segment.split(/\s+/u).filter(Boolean);
+  let idx = 0;
+  while (idx < tokens.length && /^(?:sudo|env|[A-Za-z_][A-Za-z0-9_]*=.*)$/u.test(tokens[idx]!)) {
+    idx += 1;
+  }
+  const bin = (tokens[idx] ?? "").replace(/^.*[/\\]/u, "").toLowerCase();
+  if (bin === "rm") {
+    let hasRecursive = false;
+    let hasForce = false;
+    const targets: string[] = [];
+    for (const token of tokens.slice(idx + 1)) {
+      if (token === "--") continue;
+      if (token.startsWith("--")) {
+        if (token === "--recursive") hasRecursive = true;
+        if (token === "--force") hasForce = true;
+        if (token === "--no-preserve-root") {
+          hasRecursive = true;
+          hasForce = true;
+        }
+        continue;
+      }
+      if (token.startsWith("-") && token.length > 1) {
+        const flags = token.slice(1);
+        if (/[rR]/u.test(flags)) hasRecursive = true;
+        if (/f/u.test(flags)) hasForce = true;
+        continue;
+      }
+      targets.push(token);
+    }
+    return hasRecursive && hasForce ? targets : null;
+  }
+
+  if (bin === "remove-item" || bin === "ri" || bin === "del" || bin === "rmdir") {
+    const lowerTokens = tokens.slice(idx + 1).map((t) => t.toLowerCase());
+    const hasRecurse = lowerTokens.some((t) => t === "-recurse" || t === "-r" || t === "/s");
+    const hasForce = lowerTokens.some((t) => t === "-force" || t === "/q");
+    if (!hasRecurse || !hasForce) return null;
+    return tokens.slice(idx + 1).filter((t) => !t.startsWith("-") && !t.startsWith("/"));
+  }
+
+  return null;
+}
+
+function checkGitHookBypass(unquotedCommand: string): PreToolUseGuardDecision | null {
+  if (/\b(?:LEFTHOOK|HUSKY)\s*=\s*0\b/u.test(unquotedCommand)) {
+    return denyPreToolUse(
+      "git-no-verify",
+      "Disabling git hook runners via LEFTHOOK=0 or HUSKY=0 is forbidden.",
+      "Run git commands with repository hooks enabled and resolve any reported check failures in code.",
+    );
+  }
+  for (const segment of splitShellSegments(unquotedCommand)) {
+    const tokens = segment.split(/\s+/u).filter(Boolean);
+    const gitIdx = tokens.findIndex((tok) => tok.replace(/^.*[/\\]/u, "").toLowerCase() === "git");
+    if (gitIdx === -1) continue;
+    const rest = tokens.slice(gitIdx + 1);
+    const subcommand = rest.find((tok) => !tok.startsWith("-"))?.toLowerCase();
+    if (!subcommand) continue;
+    const hasNoVerifyLong = rest.some((tok) => tok === "--no-verify");
+    const hasCommitShortNoVerify =
+      (subcommand === "commit" || subcommand === "merge") &&
+      rest.some(
+        (tok) => tok.startsWith("-") && !tok.startsWith("--") && tok.slice(1).includes("n"),
+      );
+    if (hasNoVerifyLong || hasCommitShortNoVerify) {
+      return denyPreToolUse(
+        "git-no-verify",
+        `Bypassing git verification hooks on 'git ${subcommand}' is forbidden.`,
+        "Run git commands without --no-verify (or -n) and fix any lint, typecheck, or test failures surfaced by hooks.",
+      );
+    }
+  }
+  return null;
+}
+
+function extractShellWriteCandidates(command: string): ReadonlyArray<string> {
+  const candidates: string[] = [];
+  for (const match of command.matchAll(/(?:1?>>?|2>>?)\s*([^\s;|&<>]+)/gu)) {
+    if (match[1]) candidates.push(match[1].replace(/^["']|["']$/gu, ""));
+  }
+  for (const segment of splitShellSegments(command)) {
+    const tokens = segment.split(/\s+/u).filter(Boolean);
+    const first = (tokens[0] ?? "").replace(/^.*[/\\]/u, "").toLowerCase();
+    if (
+      first === "tee" ||
+      first === "touch" ||
+      first === "mkdir" ||
+      first === "rm" ||
+      first === "unlink" ||
+      first === "cp" ||
+      first === "mv" ||
+      first === "set-content" ||
+      first === "add-content" ||
+      first === "out-file" ||
+      first === "remove-item"
+    ) {
+      for (const tok of tokens.slice(1)) {
+        if (!tok.startsWith("-")) {
+          candidates.push(tok.replace(/^["']|["']$/gu, ""));
+        }
+      }
+    }
+    if (first === "sed" && tokens.some((t) => t === "-i" || t.startsWith("-i"))) {
+      const last = tokens.at(-1);
+      if (last && !last.startsWith("-")) {
+        candidates.push(last.replace(/^["']|["']$/gu, ""));
+      }
+    }
+  }
+  return candidates;
+}
+
+export function evaluatePreToolUseCommand(
+  command: string,
+  callerKind: PreToolUseCallerKind = "agent",
+): PreToolUseGuardDecision {
+  const trimmed = command.trim();
+  if (trimmed === "") return ALLOW_PRE_TOOL_USE;
+
+  for (const segment of splitShellSegments(trimmed)) {
+    const rmTargets = hasRecursiveForceRm(segment);
+    if (rmTargets !== null && rmTargets.some(isProtectedDestructiveRmTarget)) {
+      return denyPreToolUse(
+        "destructive-rm-root",
+        `Destructive recursive delete '${segment}' targets a protected root, .git, or .harness path.`,
+        "Remove only specific workspace files within allowed contract paths, or discard isolated worktrees through LegionCode's worktree cleanup.",
+      );
+    }
+  }
+
+  const unquoted = stripQuotedShellLiterals(trimmed);
+  const hookDenial = checkGitHookBypass(unquoted);
+  if (hookDenial !== null) return hookDenial;
+
+  for (const candidate of extractShellWriteCandidates(trimmed)) {
+    const pathDecision = evaluatePreToolUseWritePath(candidate, callerKind);
+    if (pathDecision.verdict === "deny") {
+      return pathDecision;
+    }
+  }
+
+  return ALLOW_PRE_TOOL_USE;
+}
+
 type MessageDispatchMode = Extract<
   OrchestrationV2Command,
   { readonly type: "message.dispatch" }
@@ -266,6 +564,13 @@ export interface CommandPolicyV2Shape {
       readonly strategy: "fork_delta_context" | "delta_context" | "full_thread_summary";
     },
   ) => Effect.Effect<void, CommandPolicyV2Error>;
+  readonly ensurePreToolUseAllowed: (input: {
+    readonly commandId: CommandId;
+    readonly threadId: ThreadId;
+    readonly shellCommand?: string | undefined;
+    readonly targetPaths?: ReadonlyArray<string> | undefined;
+    readonly callerKind?: PreToolUseCallerKind | undefined;
+  }) => Effect.Effect<void, CommandPolicyPreToolUseDeniedError>;
 }
 
 export class CommandPolicyV2 extends Context.Service<CommandPolicyV2, CommandPolicyV2Shape>()(
@@ -440,6 +745,39 @@ const decideForkExecution: CommandPolicyV2Shape["decideForkExecution"] = (input)
   }).pipe(Effect.as("portable_context"));
 };
 
+const ensurePreToolUseAllowed: CommandPolicyV2Shape["ensurePreToolUseAllowed"] = (input) => {
+  const callerKind = input.callerKind ?? "agent";
+  if (input.shellCommand !== undefined) {
+    const decision = evaluatePreToolUseCommand(input.shellCommand, callerKind);
+    if (decision.verdict === "deny") {
+      return Effect.fail(
+        new CommandPolicyPreToolUseDeniedError({
+          commandId: input.commandId,
+          threadId: input.threadId,
+          ruleId: decision.ruleId,
+          reason: decision.reason,
+          doInstead: decision.doInstead,
+        }),
+      );
+    }
+  }
+  for (const targetPath of input.targetPaths ?? []) {
+    const decision = evaluatePreToolUseWritePath(targetPath, callerKind);
+    if (decision.verdict === "deny") {
+      return Effect.fail(
+        new CommandPolicyPreToolUseDeniedError({
+          commandId: input.commandId,
+          threadId: input.threadId,
+          ruleId: decision.ruleId,
+          reason: decision.reason,
+          doInstead: decision.doInstead,
+        }),
+      );
+    }
+  }
+  return Effect.void;
+};
+
 export const layer: Layer.Layer<CommandPolicyV2> = Layer.succeed(CommandPolicyV2, {
   ensureQueuedMessages,
   decideSteeringExecution,
@@ -448,4 +786,5 @@ export const layer: Layer.Layer<CommandPolicyV2> = Layer.succeed(CommandPolicyV2
   decideForkExecution,
   ensureRollback,
   ensureContextHandoff,
+  ensurePreToolUseAllowed,
 });

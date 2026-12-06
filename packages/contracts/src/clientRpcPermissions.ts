@@ -128,6 +128,18 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.workflowBoardApproveDelivery]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowBoardPreviewCliImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowBoardApplyCliImport]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workbenchGetContextPack]: AuthOrchestrationReadScope,
+  [WS_METHODS.workbenchRefreshContextPack]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workbenchGetHarnessHealth]: AuthOrchestrationReadScope,
+  [WS_METHODS.workbenchSetAutonomyMode]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workbenchUpdateHarnessPolicy]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workbenchQualifyRuntime]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workbenchListLessons]: AuthOrchestrationReadScope,
+  [WS_METHODS.workbenchProposeLesson]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workbenchResolveLesson]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workbenchListArchives]: AuthOrchestrationReadScope,
+  [WS_METHODS.workbenchArchiveRun]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workbenchImportHermesYaml]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

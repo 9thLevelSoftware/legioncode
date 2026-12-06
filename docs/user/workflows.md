@@ -1,64 +1,63 @@
-# Workflow board
+# Workflows and workbench
 
-The project **Workflow board** tracks feature delivery from idea to release across four stages — **Spec → Plan → Execute → Ship** — with durable card state, side-by-side [threads](./thread-sidebar.md), and Git-readable deliverables stored under `.legion/workflows/<card-id>/` in your workspace. Creating or approving deliverables never commits them automatically.
+The **Harness & Loop Workbench** combines project delivery cards (**Spec → Plan → Execute → Ship**), durable workflow runs, workspace guardrails, and reviewable improvement proposals in one place. Artifacts and run state live under `.legion/workflows/` in your workspace and survive server restarts. Approving a gate or finishing a run never commits or merges changes automatically.
 
-## Open the workflow board
+## Open the workbench
 
-Turn on **Settings → Labs → Workflows** for each machine where you use the board.
+Turn on **Settings → Labs → Workflows** on each machine where you want to run workflows or use the board.
 
-Open a project's board from its **Workflow board** button or folder menu in the sidebar, or choose **Open workflow board** in the command palette (`Cmd/Ctrl+K`). When a project has checkouts on multiple connected machines, use the **Checkout** selector in the header to pick which environment to inspect.
+- **Workspace-wide runs and definitions**: Choose **Workflows** in the sidebar or **Open workflows** in the command palette (`Cmd/Ctrl+K`) to view runs across connected environments (**Needs you**, **Running**, **All**) and manage workflow definitions.
+- **Project workbench**: Select a project's **Workflow board** action in the sidebar or choose **Open workflow board** in the command palette. When a project has checkouts on multiple connected machines, pick the target machine from the **Checkout** selector in the header.
 
-If a server is running an older version without workflow board support, **Workflows** is turned off in Labs, the environment is disconnected, or your session lacks read access, the board shows a clear availability notice instead of stale controls. To inspect underlying workflow runs (**Needs you**, **Running**, **All**) and workflow **Definitions**, choose **Open workflows** in the board header or command palette.
+Inside a project, switch between **Overview & Control**, **Loop DAG & Runs**, **Harness & Context**, and **Codify & Archive**. If a server is disconnected, **Workflows** is turned off in Labs, your session lacks read permission, or the server predates workbench support, LegionCode shows an availability notice instead of stale controls.
 
-## Columns, stages, and moving cards
+## Set autonomy modes
 
-- **Overview**: Displays four columns (**Spec**, **Plan**, **Execute**, **Ship**) with a **Completed** view underneath (filterable with **Shipped only**). Multiple cards can occupy any stage, and blocked or paused cards remain visible in their current column.
-- **Stage tabs and card workspace**: Select a column header or stage tab (**Spec**, **Plan**, **Execute**, **Ship**) to focus on cards in that stage. In **Ship**, filter between **All**, **In Ship**, and **Shipped**. Selecting a card opens its workspace (**Spec**, **Plan**, **Execute**, **Ship**, **History**) beside its active stage, task, or review thread.
-- **Move cards**: Advance or return cards by dragging between columns, using card and workspace actions (**Approve spec**, **Approve plan**, **Approve delivery**, **Return**, **Return for revision**), or by keyboard (`Alt+ArrowRight` to advance, `Alt+ArrowLeft` to return for revision, `ArrowUp`/`ArrowDown` between cards in a column, and `ArrowLeft`/`ArrowRight`/`Home`/`End` across tabs).
-- **Revision returns**: Returning a card to an earlier stage preserves its **History** and marks affected downstream approvals and evidence stale until reviewed again.
+Each project has an **Autonomy mode** that governs what agent threads may do without asking:
 
-## Spec
+- **Manual**: Disables autonomous MCP tool execution so agents advise while you run edits and checks yourself.
+- **Assist**: Restricts agents to read-only workspace, card brief, and context-pack inspection.
+- **Delegate**: Allows scoped task edits, worktree diffs, and verification checks within the active contract, pausing at stage approvals and human gates.
+- **Automate**: Runs bounded goal and repair loops end to end once runtime qualification passes, still pausing whenever a blast-radius human gate is reached.
 
-Click **New card** to start from **Start from idea**, **Import brief file**, or **Investigate codebase**; choose an **Intake goal** (**Greenfield**, **Change**, or **Audit**), **Assistance mode** (**Guided**, **Balanced**, or **Direct**), optional HTML wireframes, and default launch settings.
+Only an authenticated client session can change the autonomy mode; agents cannot escalate their own mode.
 
-- **Authoring and edits**: Use **Start Spec thread** / **Resume Spec thread** to work with an agent, or edit spec fields directly and click **Save spec**. Editing the spec after approval marks Spec approval and any downstream Plan approval stale.
-- **Guided exploration**: **Start exploration** surfaces up to three dependency-ready decisions per round (**Explain**, **Recommend**, **Edit**, **Unsure**). Use **Pause** to save progress without approving, and **Resume exploration** to continue later.
-- **Optional HTML wireframes**: Leave wireframes off for non-UI work (**Skip wireframes (non-UI)**) or choose **Enable wireframes** to inspect a sandboxed preview (**Fullscreen preview**, **View HTML source**).
-- **Bounded challenge and approval**: **Start challenge** raises 0–3 grounded concerns. Set each disposition, click **Save challenge responses**, optionally run at most one **Synthesize** pass (your verbatim human answers are preserved), or complete **Manual fallback** (three answers plus `I acknowledge`). Add at least one acceptance criterion and resolve open decisions before choosing **Approve spec**.
+## Author control contracts and import CLI projects
 
-## Plan
+Create a card in **Overview & Control** to define a compact **Control Contract** before delegating implementation:
 
-With an approved spec, configure your launch settings and click **Start Plan** (or **Resume Plan** to reconnect idempotently to the existing Plan thread). Plan-only edits update the plan while keeping Spec approval valid.
+- **Spec and scope**: State the goal, non-goals, constraints, and numbered acceptance criteria, then choose **Approve spec**. Editing a spec after approval marks downstream approvals stale until reviewed again.
+- **Plan, file ownership, and argv checks**: Break work into an acyclic task list with disjoint **Allowed files** and **Forbidden files** per task, map every acceptance criterion to **Automated**, **Manual**, or **External** evidence, and declare **Argv-only checks** (direct executable and argument lists without shell operators such as `&&`, `|`, `$()`, `sh -c`, or `cmd /c`). Choose **Approve plan** when all plan gates are satisfied.
+- **Import `.legion-cli` projects**: Choose **Import CLI project** to bring an existing `.legion-cli` directory into the workbench. **Preview import** checks tasks, provenance, decisions, and policies before **Apply import** creates or re-syncs the card. Active CLI runs must be stopped before takeover, imported receipts remain marked **Historical** until re-run natively, and unsupported policies require explicit acknowledgement on web or desktop before execution starts.
 
-- **Design lenses and alternatives**: Mark each of the six design lenses (**UX**, **Functional**, **Architecture**, **Quality**, **Infrastructure**, **Delivery**) as **Applicable** or **Not applicable**, compare two materially distinct approaches, and record your **Selection rationale** (with at most one **Revise alternatives feedback** pass).
-- **Strategy, granularity, and task DAG**: Pick a **Planning strategy** (**Outcomes**, **Risk-first**, **Expand-contract**, **Custom**) and **Task granularity** (**Coarse**, **Balanced**, **Fine**). Define an acyclic task DAG with exclusive **Allowed files** and **Forbidden files** per task.
-- **Planned checks and criterion mapping**: Add **Argv-only planned checks** (direct executable arguments without shell operators such as `&&`, `|`, `$()`, `sh -c`, or `cmd /c`) and map 100% of acceptance criteria to **Automated**, **Manual**, or **External** evidence. Click **Save plan**, satisfy any remaining gates, and choose **Approve plan**.
+## Inspect context packs and harness health
 
-## Execute
+Open **Harness & Context** to verify what agents see and what guardrails enforce before starting a loop:
 
-Execute runs one mutating task at a time per card in the card's worktree as upstream dependencies finish.
+- **Context packs**: Reports root `AGENTS.md` / `CLAUDE.md` line counts against the ~150-line repo-map budget, flags broken relative documentation links, lists loaded skills and scoped MCP tool counts for the current autonomy mode, and warns on stale sources or oversized excerpts. Refresh the pack after editing project instructions.
+- **`.harness/` policy and `aegis` canary**: Reads `.harness/policy.json`, `.harness/metrics.jsonl`, `.harness/memory/bugs/`, and `.harness/hook_tests/`. When the `aegis` CLI (`ah`) is installed on the server's `PATH`, LegionCode runs `ah doctor` and `ah stats` canary checks; when `ah` is not installed, native PreToolUse command and path guards enforce parity (blocking destructive root deletes, `--no-verify`, lint or test config tampering, and direct `.harness/` edits). Only you can update `.harness/policy.json` overrides (`allow`, `ask`, `deny`, `off`) from the client.
+- **Runtime qualification and protected inputs**: Probes each provider executable, version, SHA-256 digest, and sandbox backend (`bwrap`, `seatbelt`, `docker`, or `copy`) before admitting **Automate** runs. Declared verification inputs (such as test files and lint or TypeScript configs) are checksummed before execution so candidate tampering fails verification.
+- **Computational and inferential sensors**: Deterministic **Computational** sensors (typecheck, lint, hook fixtures, and argv checks) run first and report separately from **Inferential** sensors (fresh-thread independent code review and model evals), ensuring a clean review summary never hides a failing check.
+- **Blast-radius human gates**: Changes or contracts touching **Auth**, **Payments**, **Permissions**, **Destructive migrations** (such as `DROP TABLE` or `TRUNCATE`), **Delivery ship**, or **Codify promote** pause autonomous progress and wait for your explicit confirmation.
 
-- **Threads and contract diffs**: Open task threads and inspect **Worktree diff**. Any unexpected edits outside a task's allowed files are preserved in the worktree for review so you can choose **Return to Plan** or **Propose plan amendment**.
-- **Controls and recovery**: Use **Pause card**, **Resume card**, **Reconcile & resume** (when external workspace edits or interrupted actions must be reconciled), **Retry stage** / **Retry task**, and **Propose plan amendment** (which marks affected approvals and evidence stale).
-- **Planned checks and independent review**: Run **Argv-only planned checks** (**Run check** / **Re-run check**) for snapshot-bound receipts, and launch **Start independent review** in a fresh thread without prior turn bias. Resolve findings with **Fix in code**, **Accept risk**, **Dismiss**, or **Defer**. Any code change after a check or review marks those receipts stale.
+## Run loops, import YAML, and replay checkpoints
 
-## Ship
+In **Loop DAG & Runs**, launch stage tasks, custom `.legion/workflows/` definitions, or bounded **Planner → Generator → Evaluator** goal loops:
 
-Review **Delivery readiness & blockers** alongside **Worktree diff**. When checks are failed or stale, findings remain unresolved, or acceptance criteria lack current evidence, select **Go to fix** to jump directly to the blocking item.
+- **Bounded repair limits**: When computational sensors or the independent evaluator report failures, the loop feeds structured file, rule, and `"Do instead:"` fix guidance into bounded repair attempts. Once a run hits its repair budget, it halts in **Repair limit reached**; pausing, resuming, or rewinding does not reset used repair attempts.
+- **Import `hermes-workflows` YAML**: Choose **Import YAML workflow** to validate and save `hermes-workflows` `.yaml` / `.yml` DAG definitions (`pass`, `switch`, `agent_task`, `wait`, `parallel`, `join`, `subworkflow`, `fail`, triggers, `result_contract`, and `goal_mode`) alongside TypeScript workflow files.
+- **Checkpoint replay and delivery**: Every loop phase and sensor pass links its journal step to a Git [snapshot](./snap-shot.md) so you can inspect the exact worktree diff at that turn or retry from an earlier clean checkpoint. When checks, independent review findings, and acceptance observations are satisfied in **Ship**, choose **Approve delivery** to record a snapshot-bound **Delivery receipt**. Use [source control](./source-control.md) to commit, push, or create a pull request when ready.
 
-Record per-criterion verdicts (**Pass**, **Fail**, **Not applicable**) with **Record observation**, then choose **Approve delivery** to record a snapshot-bound **Delivery receipt** and mark the card shipped. Delivery approval never auto-commits: use the individually selected **Commit**, **Push**, and **Create PR** actions through [source control](./source-control.md).
+## Review Codify lessons, entropy cleanup, and archives
 
-## Import an existing CLI project
+Open **Codify & Archive** to turn repeated failures into durable guardrails and seal finished work:
 
-Choose **Import CLI project** to bring an existing `.legion-cli` workspace into the board. **Preview import** inspects the workspace-relative directory (`.legion-cli` by default) before **Apply import** creates or idempotently re-syncs the card, after which LegionCode owns subsequent changes.
-
-- Imports preserve source IDs, provenance, tasks, decisions, assumptions, acceptance criteria, and blocked task states — even if gitignored check log files are missing.
-- Active CLI runs are refused for takeover until stopped.
-- Imported CLI receipts remain marked **Historical** until revalidated natively.
-- Unsupported adopted policies are surfaced for explicit acknowledgement before execution can start.
+- **Codify proposals**: Recurring PreToolUse denials, repeated check failures, and review findings synthesize **Lesson proposals** with unified diffs targeting `AGENTS.md`, custom lint rules, `.harness/policy.json`, hook test fixtures, skills, or eval cases. Agents can also propose lessons, but proposals never write files on their own; review the diff and choose **Approve**, **Apply**, or **Dismiss**.
+- **Scheduled `entropy-cleanup`**: Enable the built-in `entropy-cleanup` scheduled workflow to scan for dead code, lint drift, and stale documentation links on a recurring cadence. Detected drift opens a reviewable worktree patch in the workbench and never auto-commits or auto-merges.
+- **Archive vault**: Choose **Archive run** on a completed card or workflow run to seal its contract, context pack, check receipts, review report, patch, and delivery receipt into an immutable SHA-256 manifest bundle under `.legion/archives/<archive-id>/`, moving it out of the active queue while keeping full provenance queryable.
 
 ## On mobile
 
-Enable **Settings → Labs → Workflows** for the machine, then open **Workflow board** from the thread list filter bar or menu, a project's overview in **Settings → Projects**, or the command palette (`Cmd+K` on iPad).
+Turn on **Settings → Labs → Workflows** for the host environment, then open **Workflows** to triage active runs (**Needs you**, **Running**, **All**) or open **Workflow board** from the thread filter bar, **Settings → Projects**, or the command palette (`Cmd+K` on iPad).
 
-On mobile you can switch between **Spec**, **Plan**, **Execute**, **Ship**, and **Completed**, inspect artifacts, **Worktree diff**, and **History**, open **Linked threads**, run **Approve spec**, **Approve plan**, **Resolve finding**, **Save observation**, and **Approve delivery**, **Pause** / **Resume** / **Reconcile & resume**, retry failed or stale steps, and **Return for revision**. Card creation, Spec and Plan authoring, HTML wireframe previews, CLI project import, and acknowledging blocking imported CLI policies remain on desktop and web.
+From mobile you can inspect read-only **Autonomy mode**, **Qualification**, **Computational** and **Inferential** sensor readiness, **Context pack** budget summaries, active **Blast-radius human gates**, card artifacts, **Worktree diff**, and **History**, jump to [linked threads](./thread-sidebar.md), answer waiting workflow questions, approve **Spec**, **Plan**, and **Delivery** gates, resolve review findings, record manual acceptance observations, **Pause** / **Resume** / **Reconcile & resume**, retry failed or stale steps, and **Return for revision**. Creating cards, authoring Control Contracts, editing workflow YAML or DAG definitions, updating `.harness/policy.json`, and importing `.legion-cli` projects remain on web and desktop.

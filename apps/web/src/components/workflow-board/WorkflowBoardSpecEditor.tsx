@@ -32,16 +32,19 @@ import { Textarea } from "../ui/textarea";
 import {
   formatAcceptanceCriteriaLines,
   isSafeWorkflowBoardInputPath,
+  mergeConstraintsAndNonGoals,
   normalizeWorkspaceStrategy,
   parseAcceptanceCriteriaLines,
   parseSpecListLines,
   resolveDefaultBoardLaunchConfig,
+  splitConstraintsAndNonGoals,
 } from "./workflowBoard.logic";
 
 interface SpecDraftState {
   readonly baseRevision: number;
   readonly title: string;
   readonly brief: string;
+  readonly nonGoalsText: string;
   readonly intakeGoal: WorkflowBoardIntakeGoal;
   readonly inputPathsText: string;
   readonly acceptanceText: string;
@@ -50,14 +53,16 @@ interface SpecDraftState {
 }
 
 function buildSpecDraft(card: WorkflowCardDetail): SpecDraftState {
+  const split = splitConstraintsAndNonGoals(card.spec.constraints);
   return {
     baseRevision: card.revision,
     title: card.spec.title,
     brief: card.spec.brief,
+    nonGoalsText: split.nonGoals.join("\n"),
     intakeGoal: card.spec.intakeGoal ?? "change",
     inputPathsText: (card.spec.sourceInputDigests ?? []).map((entry) => entry.path).join("\n"),
     acceptanceText: formatAcceptanceCriteriaLines(card.spec.acceptanceCriteria),
-    constraintsText: card.spec.constraints.join("\n"),
+    constraintsText: split.constraints.join("\n"),
     sourceRefsText: card.spec.sourceRefs.join("\n"),
   };
 }
@@ -160,7 +165,10 @@ export function WorkflowBoardSpecEditor(props: {
         intakeGoal: activeDraft.intakeGoal,
         inputPaths: parsedInputPaths.map((entry) => WorkflowBoardSafeInputPath.make(entry.trim())),
         acceptanceCriteria: parseAcceptanceCriteriaLines(activeDraft.acceptanceText),
-        constraints: parseSpecListLines(activeDraft.constraintsText),
+        constraints: mergeConstraintsAndNonGoals(
+          activeDraft.constraintsText,
+          activeDraft.nonGoalsText,
+        ),
         sourceRefs: parseSpecListLines(activeDraft.sourceRefsText),
       },
     });
@@ -392,7 +400,7 @@ export function WorkflowBoardSpecEditor(props: {
         </label>
         <Textarea
           id="spec-brief-input"
-          rows={6}
+          rows={4}
           value={activeDraft.brief}
           onChange={(event) => updateDraftField({ brief: event.target.value })}
           disabled={savingSpec || !canUpdateSpec}
@@ -416,6 +424,24 @@ export function WorkflowBoardSpecEditor(props: {
 
         <div className="flex flex-col gap-1.5">
           <label
+            htmlFor="spec-non-goals-input"
+            className="text-xs font-medium text-muted-foreground"
+          >
+            <T>Non-goals (one per line)</T>
+          </label>
+          <Textarea
+            id="spec-non-goals-input"
+            rows={3}
+            value={activeDraft.nonGoalsText}
+            onChange={(event) => updateDraftField({ nonGoalsText: event.target.value })}
+            disabled={savingSpec || !canUpdateSpec}
+          />
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="flex flex-col gap-1.5">
+          <label
             htmlFor="spec-constraints-input"
             className="text-xs font-medium text-muted-foreground"
           >
@@ -423,15 +449,13 @@ export function WorkflowBoardSpecEditor(props: {
           </label>
           <Textarea
             id="spec-constraints-input"
-            rows={3}
+            rows={2}
             value={activeDraft.constraintsText}
             onChange={(event) => updateDraftField({ constraintsText: event.target.value })}
             disabled={savingSpec || !canUpdateSpec}
           />
         </div>
-      </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="spec-refs-input" className="text-xs font-medium text-muted-foreground">
             <T>Source references (one per line)</T>

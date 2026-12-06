@@ -79,21 +79,19 @@ pub(crate) async fn run_planned_check_impl(
     )?;
 
     let launched_at = Instant::now();
-    let (exec_out, launch_failure) = match execute_argv_scrubbed(&ws_root, &argv).await {
-        Ok(output) => (output, None),
-        Err(error) if error.code == WorkflowBoardRequestErrorCode::LaunchFailed => {
-            let stderr_scrubbed = scrub_feedback_text(&error.message, &[], 16_384).text;
-            let output = ScrubbedExecOutput {
-                exit_code: None,
-                stdout_scrubbed: String::new(),
-                stderr_excerpt: bound_excerpt(&stderr_scrubbed),
-                stderr_scrubbed,
-                stdout_excerpt: None,
-                duration_ms: i64::try_from(launched_at.elapsed().as_millis()).unwrap_or(i64::MAX),
-            };
-            (output, Some(error))
+    let (exec_out, launch_failure) = if let Some(err) =
+        crate::protected_inputs::check_card_verification_tampering(&ws_root, &card_dir)
+    {
+        (failed_exec_output(&err.message, 0), Some(err))
+    } else {
+        match execute_argv_scrubbed(&ws_root, &argv).await {
+            Ok(output) => (output, None),
+            Err(error) if error.code == WorkflowBoardRequestErrorCode::LaunchFailed => {
+                let dur = i64::try_from(launched_at.elapsed().as_millis()).unwrap_or(i64::MAX);
+                (failed_exec_output(&error.message, dur), Some(error))
+            }
+            Err(error) => return Err(error),
         }
-        Err(error) => return Err(error),
     };
     let snapshot_digest = compute_product_snapshot_digest(&ws_root);
     if let Some(ref launch_failure) = launch_failure
@@ -151,6 +149,18 @@ struct ScrubbedExecOutput {
     duration_ms: i64,
 }
 
+fn failed_exec_output(message: &str, duration_ms: i64) -> ScrubbedExecOutput {
+    let stderr_scrubbed = scrub_feedback_text(message, &[], 16_384).text;
+    ScrubbedExecOutput {
+        exit_code: None,
+        stdout_scrubbed: String::new(),
+        stderr_excerpt: bound_excerpt(&stderr_scrubbed),
+        stderr_scrubbed,
+        stdout_excerpt: None,
+        duration_ms,
+    }
+}
+
 async fn execute_argv_scrubbed(
     ws_root: &Path,
     argv: &[String],
@@ -162,14 +172,16 @@ async fn execute_argv_scrubbed(
         ));
     }
     let started = Instant::now();
-    let mut cmd = Command::new(&argv[0]);
+    let safe_env = collect_safe_base_env();
+    let bin = crate::protected_inputs::resolve_safe_executable(&argv[0], &safe_env);
+    let mut cmd = Command::new(&bin);
     cmd.args(&argv[1..])
         .current_dir(ws_root)
         .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for (k, v) in collect_safe_base_env() {
+    for (k, v) in safe_env {
         cmd.env(k, v);
     }
     cmd.env("GIT_TERMINAL_PROMPT", "0");

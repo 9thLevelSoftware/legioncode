@@ -10,8 +10,10 @@ use legion_contracts::workflow_board::{
 
 use crate::stage_brief::sha256_prefixed;
 use crate::stage_brief_render::{
-    append_ac_section, append_code_list_section, append_list_section, opt_non_empty,
+    append_ac_section, append_code_list_section, append_list_section,
+    append_receipt_or_sensor_section, append_sensor_failures_section, opt_non_empty,
 };
+use crate::stage_brief_sensors::SensorFailureLog;
 
 /// Pure inputs required to assemble a deterministic Execute task brief.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +95,15 @@ fn append_planned_checks_section(md: &mut String, checks: &[WorkflowBoardPlanned
 /// Deterministically builds the Execute task brief markdown and SHA-256 digest.
 #[must_use]
 pub fn build_execute_brief(input: &ExecuteBriefInput) -> AssembledExecuteBrief {
+    build_execute_brief_with_sensors(input, &[])
+}
+
+/// Deterministically builds an Execute or Repair brief embedding structured sensor fix prompts.
+#[must_use]
+pub fn build_execute_brief_with_sensors(
+    input: &ExecuteBriefInput,
+    sensor_failures: &[SensorFailureLog],
+) -> AssembledExecuteBrief {
     let mut md = String::new();
     let _ = writeln!(
         md,
@@ -151,6 +162,7 @@ pub fn build_execute_brief(input: &ExecuteBriefInput) -> AssembledExecuteBrief {
     );
 
     append_planned_checks_section(&mut md, &input.planned_checks);
+    append_sensor_failures_section(&mut md, sensor_failures);
     append_ac_section(&mut md, &input.acceptance_criteria);
     append_list_section(
         &mut md,
@@ -253,7 +265,7 @@ pub fn build_review_brief(input: &ReviewBriefInput) -> AssembledReviewBrief {
         &input.task_summaries,
         "- None.",
     );
-    append_list_section(
+    append_receipt_or_sensor_section(
         &mut md,
         "Snapshot-Bound Check Receipts",
         &input.check_receipt_summaries,

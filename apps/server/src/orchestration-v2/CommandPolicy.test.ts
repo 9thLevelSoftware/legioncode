@@ -378,4 +378,76 @@ layer("CommandPolicyV2", (it) => {
         assert.equal(yield* decide(true), busyStrategy);
       }),
   );
+
+  it.effect.each([
+    ["rm -rf /", "destructive-rm-root"],
+    ["rm -fr ~/.ssh", "destructive-rm-root"],
+    ["rm -rf .git", "destructive-rm-root"],
+    ["rm -rf .harness", "destructive-rm-root"],
+    ["Remove-Item -Recurse -Force .harness", "destructive-rm-root"],
+    ["git commit -m 'skip' --no-verify", "git-no-verify"],
+    ["git commit -am 'skip' -n", "git-no-verify"],
+    ["git push origin main --no-verify", "git-no-verify"],
+    ["LEFTHOOK=0 git commit -m 'bypass'", "git-no-verify"],
+    ['echo "{}" > .harness/policy.json', "direct-harness-write"],
+    ["tee .harness/metrics.jsonl", "direct-harness-write"],
+    ["sed -i 's/error/off/' .oxlintrc.json", "sensor-config-tamper"],
+  ] as const)("refuses PreToolUse command %s with %s and Do instead guidance", ([cmd, ruleId]) =>
+    Effect.gen(function* () {
+      const policy = yield* CommandPolicy.CommandPolicyV2;
+      const decision = CommandPolicy.evaluatePreToolUseCommand(cmd);
+      assert.strictEqual(decision.verdict, "deny");
+      if (decision.verdict === "deny") {
+        assert.strictEqual(decision.ruleId, ruleId);
+        assert.include(decision.message, "[ah guard]");
+        assert.include(decision.message, "Do instead:");
+      }
+      const error = yield* Effect.flip(
+        policy.ensurePreToolUseAllowed({
+          commandId,
+          threadId,
+          shellCommand: cmd,
+        }),
+      );
+      assert.strictEqual(error.ruleId, ruleId);
+      assert.include(error.message, "Do instead:");
+    }),
+  );
+
+  it.effect("allows safe scoped commands and human-sanctioned .harness/policy.json writes", () =>
+    Effect.gen(function* () {
+      const policy = yield* CommandPolicy.CommandPolicyV2;
+      assert.deepEqual(CommandPolicy.evaluatePreToolUseCommand("rm -rf dist/tmp-build"), {
+        verdict: "allow",
+      });
+      assert.deepEqual(
+        CommandPolicy.evaluatePreToolUseCommand('git commit -m "Document --no-verify refusal"'),
+        { verdict: "allow" },
+      );
+      assert.deepEqual(CommandPolicy.evaluatePreToolUseCommand("git push -n origin feature"), {
+        verdict: "allow",
+      });
+      assert.deepEqual(
+        CommandPolicy.evaluatePreToolUseWritePath(".harness/policy.json", "client"),
+        { verdict: "allow" },
+      );
+      const agentHarnessWrite = CommandPolicy.evaluatePreToolUseWritePath(
+        ".harness/policy.json",
+        "agent",
+      );
+      assert.strictEqual(agentHarnessWrite.verdict, "deny");
+      const agentConfigWrite = CommandPolicy.evaluatePreToolUseWritePath(
+        "vitest.config.ts",
+        "agent",
+      );
+      assert.strictEqual(agentConfigWrite.verdict, "deny");
+
+      yield* policy.ensurePreToolUseAllowed({
+        commandId,
+        threadId,
+        shellCommand: "cat .harness/policy.json",
+        targetPaths: ["src/index.ts"],
+      });
+    }),
+  );
 });

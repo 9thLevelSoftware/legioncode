@@ -1151,11 +1151,11 @@ describe("E2E-M5 Tier 3 web browser pairwise combinations", () => {
     expect(window.innerWidth).toBe(390);
   });
 
-  it("[T3-W-03] F4 x F6: codebase/file Spec sources preserve optional wireframes and sandbox the artifact preview", async () => {
+  it("[T3-W-03] F4 x F6: codebase/file Spec sources preserve artifact keys and render plain workspace artifact preview", async () => {
     using _env = setupBoardAppEnvironment({ workflowsEnabled: true, projectWorkflowBoard: true });
     const nonUi = makeBoardCardDetail({ cardId: "non-ui", title: "Non-UI Codebase Card" });
     const ui = makeBoardCardDetail({ cardId: "wireframe", title: "UI Brief Card" });
-    const key = WorkflowBoardArtifactKey.make("wireframes/index.html");
+    const key = WorkflowBoardArtifactKey.make("notes/brief-summary.txt");
     using store = installWorkflowBoardFixtures([
       {
         ...nonUi,
@@ -1172,20 +1172,16 @@ describe("E2E-M5 Tier 3 web browser pairwise combinations", () => {
           ...ui.spec,
           sourceType: "file",
           sourceRefs: ["docs/brief.md"],
-          wireframesIndex: key,
+          wireframesIndex: null,
         },
         artifactKeys: [key],
       },
     ]);
-    store.artifacts.set(
-      `${ui.cardId}:${key}`,
-      "<!doctype html><html><body><main>Pairwise wireframe</main></body></html>",
-    );
+    store.artifacts.set(`${ui.cardId}:${key}`, "Pairwise plain artifact summary");
     await using screen = await mountBoardAppAt("/");
     await openWorkflowBoard(screen);
     await page.getByText(nonUi.title, { exact: true }).click();
     await page.getByRole("tab", { name: "Spec", exact: true }).click();
-    await expect.element(page.getByText("Skipped (non-UI)", { exact: true })).toBeVisible();
     expect(document.querySelectorAll("iframe")).toHaveLength(0);
     expect(store.get(nonUi.cardId).spec).toMatchObject({
       sourceType: "codebase",
@@ -1195,12 +1191,11 @@ describe("E2E-M5 Tier 3 web browser pairwise combinations", () => {
     await page.getByRole("tab", { name: "Overview", exact: true }).click();
     await page.getByText(ui.title, { exact: true }).click();
     await page.getByRole("tab", { name: "Spec", exact: true }).click();
-    const frame = page.getByTitle("Wireframe preview for UI Brief Card");
-    await expect.element(frame).toBeVisible();
-    expect(frame.element().getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+    await page.getByRole("button", { name: key }).click();
+    await expect.element(page.getByText("Pairwise plain artifact summary")).toBeVisible();
     expect(store.get(ui.cardId).spec).toMatchObject({
       sourceType: "file",
-      wireframesIndex: key,
+      wireframesIndex: null,
       sourceRefs: ["docs/brief.md"],
     });
     expect(store.callsTo(WS_METHODS.workflowBoardGetArtifact)).toContainEqual({
@@ -1210,75 +1205,31 @@ describe("E2E-M5 Tier 3 web browser pairwise combinations", () => {
     expect(store.callsTo(WS_METHODS.workflowBoardApproveSpec)).toHaveLength(0);
   });
 
-  it("[T3-W-04] F5 x F7 x F8: paused exploration and manual challenge fallback gate Spec approval", async () => {
+  it("[T3-W-04] F4 x F8: compact Spec Control Contract blocks empty ACs and approves once saved", async () => {
     using _env = setupBoardAppEnvironment({ workflowsEnabled: true, projectWorkflowBoard: true });
     const base = makeBoardCardDetail({
-      cardId: "exploration-gate",
-      title: "Explore Challenge Card",
+      cardId: "spec-contract-gate",
+      title: "Compact Spec Contract Card",
     });
     const card: WorkflowCardDetail = {
       ...base,
-      spec: { ...base.spec, assistanceMode: "guided" },
-      exploration: {
-        roundIndex: NonNegativeInt.make(1),
-        pendingRoundPrompt: false,
-        paused: true,
-        unresolvedIds: [],
-        decisions: [
-          {
-            id: "DEC-1",
-            prompt: "Storage?",
-            status: "resolved",
-            lastAction: "edit",
-            answer: "SQLite",
-            updatedAt: BOARD_AT,
-          },
-        ],
-      },
-      challengeReceipt: {
-        status: "in_progress",
-        concerns: [],
-        synthesisCount: NonNegativeInt.make(1),
-        specDigest: base.spec.specDigest!,
-        interviewDigest: null,
-        manualFallback: null,
-        updatedAt: BOARD_AT,
-      },
+      spec: { ...base.spec, acceptanceCriteria: [] },
     };
     using store = installWorkflowBoardFixtures([card]);
-    store.on(WS_METHODS.workflowBoardExploreStep, (input, current) => {
-      expect(input.action).toBe("resume");
+    store.on(WS_METHODS.workflowBoardUpdateSpec, (input, current) => {
       const next = current.advance(card.cardId, {
-        exploration: { ...card.exploration!, paused: false },
-      });
-      return {
-        cardId: next.cardId,
-        revision: next.revision,
-        exploration: next.exploration,
-        card: next,
-      };
-    });
-    store.on(WS_METHODS.workflowBoardChallengeStep, (input, current) => {
-      expect(input).toMatchObject({
-        action: "manualFallback",
-        acknowledgementToken: "I acknowledge",
-        answers: ["Rollback storage changes", "AC-01 persistence", "Run planned checks"],
-      });
-      const next = current.advance(card.cardId, {
-        challengeReceipt: {
-          ...card.challengeReceipt!,
-          status: "manual_fallback",
-          manualFallback: {
-            acknowledgementToken: "I acknowledge",
-            answers: ["Rollback storage changes", "AC-01 persistence", "Run planned checks"],
-            recordedAt: BOARD_AT,
-          },
+        spec: {
+          ...current.get(card.cardId).spec,
+          acceptanceCriteria:
+            input.acceptanceCriteria as WorkflowCardDetail["spec"]["acceptanceCriteria"],
+          constraints: (input.constraints as ReadonlyArray<string>) ?? [],
         },
       });
       return {
         cardId: next.cardId,
         revision: next.revision,
-        challengeReceipt: next.challengeReceipt,
+        specDigest: next.spec.specDigest,
+        specApprovalStatus: null,
         card: next,
       };
     });
@@ -1302,46 +1253,30 @@ describe("E2E-M5 Tier 3 web browser pairwise combinations", () => {
     await page.getByRole("tab", { name: "Spec", exact: true }).click();
     const approve = page.getByRole("button", { name: "Approve spec", exact: true });
     await expect.element(approve).toBeDisabled();
-    await page.getByRole("button", { name: "Resume exploration" }).click();
-    await expect.element(page.getByText(/: SQLite/)).toBeVisible();
-    await page.getByRole("button", { name: "Manual fallback", exact: true }).click();
-    const submit = page.getByRole("button", { name: "Submit manual fallback" });
-    await expect.element(submit).toBeDisabled();
     await page
-      .getByLabelText("1. What failure mode or rollback boundary could invalidate this spec?")
-      .fill("Rollback storage changes");
-    await page
-      .getByLabelText("2. Which acceptance criteria or file contracts remain most exposed?")
-      .fill("AC-01 persistence");
-    await page
-      .getByLabelText("3. How will Plan verification confirm these assumptions?")
-      .fill("Run planned checks");
-    await page
-      .getByLabelText("Type I acknowledge to confirm manual challenge completion")
-      .fill("I acknowledge");
-    await submit.click();
+      .getByLabelText("Acceptance criteria (one per line)")
+      .fill("AC-01: Contract verified");
+    await page.getByLabelText("Non-goals (one per line)").fill("Heavy multi-round wizards");
+    await page.getByRole("button", { name: "Save spec", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(store.callsTo(WS_METHODS.workflowBoardUpdateSpec)).toHaveLength(1),
+    );
     await expect.element(approve).toBeEnabled();
     await approve.click();
     await vi.waitFor(() =>
       expect(store.callsTo(WS_METHODS.workflowBoardApproveSpec)).toHaveLength(1),
     );
-    expect(store.callsTo(WS_METHODS.workflowBoardExploreStep)).toHaveLength(1);
-    expect(store.callsTo(WS_METHODS.workflowBoardChallengeStep)).toHaveLength(1);
     expect(store.get(card.cardId).stage).toBe("plan");
   });
 
-  it("[T3-W-05] F9 x F10 x F11 x F12: six lenses, alternative choice, custom strategy and complete AC mapping qualify Plan", async () => {
+  it("[T3-W-05] F11 x F12: custom strategy, compact Plan Control Contract defaults, and complete AC mapping qualify Plan", async () => {
     using _env = setupBoardAppEnvironment({ workflowsEnabled: true, projectWorkflowBoard: true });
     const card = makeQualifiedPairwiseCard("plan-gate", "Plan Gate Card", "plan");
     using store = installWorkflowBoardFixtures([card]);
     store.on(WS_METHODS.workflowBoardUpdatePlan, (input, current) => {
       expect(input).toMatchObject({
-        selectedAlternativeId: "layered",
         strategy: "custom",
         strategyRationale: "Probe persistence before UI",
-        lenses: expect.arrayContaining([
-          { lens: "ux", applicable: false, summary: null, reason: "CLI only" },
-        ]),
         acMappings: [{ criterionId: "AC-01", method: "automated", checkIds: ["CHK-1"] }],
       });
       const next = current.advance(card.cardId, {
@@ -1368,21 +1303,6 @@ describe("E2E-M5 Tier 3 web browser pairwise combinations", () => {
     await openWorkflowBoard(screen);
     await page.getByText(card.title, { exact: true }).click();
     await page.getByRole("tab", { name: "Plan", exact: true }).click();
-    for (const label of [
-      "UX",
-      "Functional",
-      "Architecture",
-      "Quality",
-      "Infrastructure",
-      "Delivery",
-    ]) {
-      await expect
-        .element(page.getByRole("button", { name: `${label} applicable`, exact: true }))
-        .toHaveAttribute("aria-pressed", "true");
-    }
-    await page.getByRole("button", { name: "UX not applicable", exact: true }).click();
-    await page.getByLabelText("UX non-applicable reason").fill("CLI only");
-    await page.getByRole("button", { name: "Select alternative", exact: true }).click();
     await page.getByRole("combobox", { name: "Planning strategy", exact: true }).click();
     await page.getByRole("option", { name: "Custom", exact: true }).click();
     await page.getByLabelText("Custom strategy rationale").fill("Probe persistence before UI");

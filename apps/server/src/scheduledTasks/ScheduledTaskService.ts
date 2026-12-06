@@ -80,6 +80,86 @@ import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookF
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
 
 export const WEBHOOK_ROUTE_PREFIX = "/api/hooks";
+const ENTROPY_CLEANUP_TEMPLATE_ID = "entropy-cleanup@1" as const;
+const WORKFLOW_ENTROPY_CLEANUP_NAME = "workbench.entropyCleanup" as const;
+const ENTROPY_CLEANUP_TASK_ID_PREFIX = "scheduled-task:entropy-cleanup:" as const;
+
+export interface ScheduledTaskBuiltinTemplate {
+  readonly templateId: typeof ENTROPY_CLEANUP_TEMPLATE_ID;
+  readonly workflowName: typeof WORKFLOW_ENTROPY_CLEANUP_NAME;
+  readonly title: string;
+  readonly summary: string;
+  readonly defaultSchedule: ScheduledTask["schedule"];
+  readonly runtimeMode: "approval-required";
+  readonly interactionMode: "default";
+  readonly workspaceStrategy: { readonly type: "worktree"; readonly baseRef: "HEAD" };
+  readonly proposalOnly: true;
+  readonly prompt: string;
+}
+
+const ENTROPY_CLEANUP_PROMPT = `Run a proposal-only entropy cleanup pass for this project in an isolated worktree:
+1. Run deterministic sensors for dead exports/files (knip), lint diagnostics (oxlint), and AGENTS.md link/line-budget hygiene.
+2. Prepare a minimal candidate patch or Codify lesson proposal (legion_workbench_propose_lesson) for any real drift found.
+3. Proposal-only boundary: NEVER run git commit, git push, pull_request_merge, or gh pr merge, and NEVER edit .harness/ directly. Leave changes for human operator review in the Workbench.`;
+
+const ENTROPY_CLEANUP_TASK_TEMPLATE: ScheduledTaskBuiltinTemplate = {
+  templateId: ENTROPY_CLEANUP_TEMPLATE_ID,
+  workflowName: WORKFLOW_ENTROPY_CLEANUP_NAME,
+  title: "Scheduled Entropy Cleanup (Proposal Only)",
+  summary:
+    "Audits dead code, lint drift, and AGENTS.md hygiene in an isolated worktree and surfaces reviewable proposals without auto-committing or merging.",
+  defaultSchedule: {
+    type: "fixed_time",
+    timeOfDay: "03:00",
+  },
+  runtimeMode: "approval-required",
+  interactionMode: "default",
+  workspaceStrategy: { type: "worktree", baseRef: "HEAD" },
+  proposalOnly: true,
+  prompt: ENTROPY_CLEANUP_PROMPT,
+};
+
+export const BUILTIN_SCHEDULED_TASK_TEMPLATES: ReadonlyArray<ScheduledTaskBuiltinTemplate> = [
+  ENTROPY_CLEANUP_TASK_TEMPLATE,
+];
+
+export function isEntropyCleanupTaskId(id: string): boolean {
+  const trimmed = id.trim();
+  return (
+    trimmed === ENTROPY_CLEANUP_TEMPLATE_ID || trimmed.startsWith(ENTROPY_CLEANUP_TASK_ID_PREFIX)
+  );
+}
+
+const ENTROPY_FORBIDDEN_AUTO_MUTATION_PATTERN =
+  /\b(?:git\s+(?:commit|push|merge)|gh\s+pr\s+merge|pull_request_merge|auto[- ]?merge|auto[- ]?commit)\b/iu;
+
+function stripProposalOnlyNegations(prompt: string): string {
+  return prompt
+    .split(/\r?\n/u)
+    .filter((line) => !/\b(?:never|do\s+not|don't|must\s+not|forbid\w*)\b/iu.test(line))
+    .join("\n");
+}
+
+export function buildEntropyCleanupTaskUpsertInput(input: {
+  readonly projectId: ProjectId;
+  readonly modelSelection: ScheduledTask["modelSelection"];
+  readonly enabled?: boolean | undefined;
+  readonly schedule?: ScheduledTaskUpsertInput["schedule"] | undefined;
+}): ScheduledTaskUpsertInput {
+  return {
+    id: ScheduledTaskId.make(`${ENTROPY_CLEANUP_TASK_ID_PREFIX}${input.projectId}`),
+    title: ENTROPY_CLEANUP_TASK_TEMPLATE.title,
+    prompt: ENTROPY_CLEANUP_TASK_TEMPLATE.prompt,
+    enabled: input.enabled ?? false,
+    schedule: input.schedule ?? ENTROPY_CLEANUP_TASK_TEMPLATE.defaultSchedule,
+    projectId: input.projectId,
+    threadMode: "new_thread",
+    workspaceStrategy: ENTROPY_CLEANUP_TASK_TEMPLATE.workspaceStrategy,
+    modelSelection: input.modelSelection,
+    runtimeMode: ENTROPY_CLEANUP_TASK_TEMPLATE.runtimeMode,
+    interactionMode: ENTROPY_CLEANUP_TASK_TEMPLATE.interactionMode,
+  };
+}
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
@@ -1473,6 +1553,22 @@ export const layer = Layer.effect(
         ScheduledTaskId.make(
           input.commandId ? `scheduled-task:${input.commandId}` : `scheduled-task:${uuid}`,
         );
+      if (isEntropyCleanupTaskId(id)) {
+        if (input.runtimeMode === "full-access" || input.runtimeMode === "auto") {
+          return yield* taskError(
+            "Entropy cleanup tasks are proposal-only and cannot run with auto or full-access runtimeMode.",
+            { taskId: id },
+          );
+        }
+        if (
+          ENTROPY_FORBIDDEN_AUTO_MUTATION_PATTERN.test(stripProposalOnlyNegations(input.prompt))
+        ) {
+          return yield* taskError(
+            "Entropy cleanup tasks are proposal-only and must never auto-commit, push, or merge.",
+            { taskId: id },
+          );
+        }
+      }
       // Look up by the *resolved* id so idempotent creates (commandId replays)
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.

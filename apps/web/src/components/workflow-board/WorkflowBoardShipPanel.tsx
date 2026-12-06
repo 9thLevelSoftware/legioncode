@@ -43,6 +43,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Textarea } from "../ui/textarea";
 import { isAcObservationStale } from "./workflowBoard.logic";
 import { WorkflowBoardCardDiffViewer } from "./WorkflowBoardCardDiffViewer";
+import { WorkbenchStageReadinessStrip } from "../workbench/WorkbenchStageReadinessStrip";
 
 interface CriterionDraft {
   readonly verdict: WorkflowBoardManualAcceptanceVerdict;
@@ -247,9 +248,17 @@ export function WorkflowBoardShipPanel(props: {
   };
 
   const deliveryReceipt = card.deliveryReceipt ?? card.shipReadiness?.deliveryReceipt ?? null;
+  const shipDiffPaths = props.cardDiff?.files.map((file) => file.path);
 
   return (
     <div className="flex flex-col gap-5">
+      <WorkbenchStageReadinessStrip
+        environmentId={props.environmentId}
+        projectId={props.projectId}
+        card={card}
+        diffPaths={shipDiffPaths}
+        stage="ship"
+      />
       {shipped && deliveryReceipt !== null ? (
         <section
           data-ship-delivery-receipt={deliveryReceipt.id}

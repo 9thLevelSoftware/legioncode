@@ -1,6 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
+import {
+  buildHarnessGuardInstructions,
+  buildRuntimeInstructions,
+  HARNESS_GUARD_INSTRUCTIONS,
+} from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
   it("leaves PR linking to a session that already carries it, and keeps runtime identity", () => {
@@ -12,6 +16,7 @@ describe("buildRuntimeInstructions", () => {
 
     assert.include(instructions, "through the Antigravity harness, as gemini-3.8-flash.");
     assert.notInclude(instructions, "<pull_request_linking>");
+    assert.notInclude(instructions, "<harness_guard>");
   });
 
   it("links PRs the agent creates, takes over, or pushes to, and no others", () => {
@@ -52,5 +57,26 @@ describe("buildRuntimeInstructions", () => {
       "For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup.",
     );
     assert.include(instructions, "call unwatch_pull_request");
+  });
+
+  it("appends concise PreToolUse [ah guard] and human gate instructions when harness guardrails are active", () => {
+    const defaultGuard = buildRuntimeInstructions({
+      harness: "Claude Code",
+      pullRequestLinking: false,
+      harnessGuardrails: true,
+    });
+    assert.include(defaultGuard, HARNESS_GUARD_INSTRUCTIONS);
+    assert.include(defaultGuard, "[ah guard]");
+    assert.include(defaultGuard, '"Do instead:"');
+    assert.include(defaultGuard, "--no-verify");
+    assert.include(defaultGuard, "destructive_migrations");
+
+    const scopedGuard = buildHarnessGuardInstructions({
+      autonomyMode: "delegate",
+      humanGates: ["auth", "payments"],
+    });
+    assert.include(scopedGuard, "Autonomy mode: delegate.");
+    assert.include(scopedGuard, "(auth, payments)");
+    assert.isBelow(Buffer.byteLength(scopedGuard, "utf8"), 600);
   });
 });

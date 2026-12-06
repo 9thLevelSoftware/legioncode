@@ -1,6 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import type { AutonomyMode, HumanGateCategory } from "@legioncode/contracts";
+import {
+  HARNESS_GUARD_INSTRUCTIONS,
+  buildHarnessGuardInstructions,
+} from "@legioncode/provider-core/server/runtimeInstructions";
 
 export type WorkflowBoardBriefStage = "spec" | "plan" | "execute" | "review";
 
@@ -26,7 +31,10 @@ export interface WorkflowBoardSources {
   readonly repoRoot: string;
   readonly mcpToolPrefix: string;
   readonly tools: ReadonlyArray<ExtractedMcpTool>;
+  readonly workbenchTools: ReadonlyArray<ExtractedMcpTool>;
   readonly forbiddenTopLevelKeys: ReadonlyArray<string>;
+  readonly workbenchForbiddenTopLevelKeys: ReadonlyArray<string>;
+  readonly workbenchForbiddenKeyRefusalPrefix: string;
   readonly forbiddenActionExact: ReadonlyArray<string>;
   readonly forbiddenActionPrefixes: ReadonlyArray<string>;
   readonly forbiddenFindingResolutionKeys: ReadonlyArray<string>;
@@ -35,6 +43,9 @@ export interface WorkflowBoardSources {
   readonly dispositionUnresolvedError: string;
   readonly crossCardRefusalPrefix: string;
   readonly wrapperNoAutoCommitLine: string;
+  readonly harnessGuardInstructions: string;
+  readonly preToolUseRuleIds: ReadonlyArray<string>;
+  readonly preToolUseDoInsteadByRule: Readonly<Record<string, string>>;
   readonly stages: Readonly<Record<WorkflowBoardBriefStage, ExtractedStageSpec>>;
 }
 
@@ -123,16 +134,17 @@ const extractBalancedBraces = (source: string, openBraceIndex: number): string =
   throw new Error("Unbalanced braces while parsing Rust json! block.");
 };
 
-const extractBoardTools = (
-  mcpBoardSource: string,
+const extractMcpToolsFromRustFn = (
+  rustSource: string,
+  fnMarker: string,
   mcpToolPrefix: string,
 ): ReadonlyArray<ExtractedMcpTool> => {
-  const fnStart = mcpBoardSource.indexOf("fn list_board_tools");
-  const fnEnd = mcpBoardSource.indexOf("\npub(super) fn ", fnStart + 1);
+  const fnStart = rustSource.indexOf(fnMarker);
+  const fnEnd = rustSource.indexOf("\npub(super) fn ", fnStart + 1);
   if (fnStart < 0 || fnEnd < 0) {
-    throw new Error("Could not locate list_board_tools in mcp_workflow_board.rs.");
+    throw new Error(`Could not locate ${fnMarker} in Rust MCP source.`);
   }
-  const fnBody = mcpBoardSource.slice(fnStart, fnEnd);
+  const fnBody = rustSource.slice(fnStart, fnEnd);
   const tools: Array<ExtractedMcpTool> = [];
   let cursor = 0;
   while (cursor < fnBody.length) {
@@ -155,7 +167,7 @@ const extractBoardTools = (
       typeof parsed.inputSchema !== "object" ||
       parsed.inputSchema === null
     ) {
-      throw new Error(`Malformed tool definition parsed from list_board_tools: ${jsonString}`);
+      throw new Error(`Malformed tool definition parsed from ${fnMarker}: ${jsonString}`);
     }
     tools.push({
       name: parsed.name,
@@ -165,9 +177,49 @@ const extractBoardTools = (
     cursor = objStart + rawBlock.length;
   }
   if (tools.length === 0) {
-    throw new Error("Failed to extract any board MCP tools from mcp_workflow_board.rs.");
+    throw new Error(`Failed to extract any MCP tools from ${fnMarker}.`);
   }
   return tools;
+};
+
+const extractTsSchemaLiterals = (source: string, constName: string): ReadonlyArray<string> => {
+  const marker = `export const ${constName}`;
+  const start = source.indexOf(marker);
+  if (start < 0) {
+    throw new Error(`Could not locate ${marker} in TypeScript source.`);
+  }
+  const arrayStart = source.indexOf("[", start);
+  const arrayEnd = source.indexOf("]", arrayStart);
+  if (arrayStart < 0 || arrayEnd < 0) {
+    throw new Error(`Could not locate Schema.Literals array for ${constName}.`);
+  }
+  const values: Array<string> = [];
+  for (const match of source.slice(arrayStart, arrayEnd).matchAll(/"([^"]+)"/g)) {
+    if (match[1]) values.push(match[1]);
+  }
+  if (values.length === 0) {
+    throw new Error(`Extracted empty Schema.Literals array for ${constName}.`);
+  }
+  return values;
+};
+
+const extractCommandPolicyDoInsteadMap = (
+  commandPolicySrc: string,
+): Readonly<Record<string, string>> => {
+  const result: Record<string, string> = {};
+  const callRegex =
+    /denyPreToolUse\(\s*"([^"]+)",\s*(?:"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`),\s*"((?:[^"\\]|\\.)*)"\s*,?\s*\)/g;
+  for (const match of commandPolicySrc.matchAll(callRegex)) {
+    const ruleId = match[1];
+    const doInstead = match[2];
+    if (ruleId && doInstead && !(ruleId in result)) {
+      result[ruleId] = unescapeRustString(doInstead);
+    }
+  }
+  if (Object.keys(result).length === 0) {
+    throw new Error("Could not extract denyPreToolUse guidance from CommandPolicy.ts.");
+  }
+  return result;
 };
 
 const extractSingleField = (block: string, fieldName: string): string => {
@@ -261,9 +313,34 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     repoRoot,
     "rust/crates/legion-cli/src/serve/mcp_workflow_board_exec.rs",
   );
+  const mcpWorkbenchSrc = readSourceFile(
+    repoRoot,
+    "rust/crates/legion-cli/src/serve/mcp_workbench.rs",
+  );
+  const commandPolicySrc = readSourceFile(
+    repoRoot,
+    "apps/server/src/orchestration-v2/CommandPolicy.ts",
+  );
 
-  const tools = extractBoardTools(mcpBoardSrc, mcpToolPrefix);
+  const tools = extractMcpToolsFromRustFn(mcpBoardSrc, "fn list_board_tools", mcpToolPrefix);
+  const workbenchTools = extractMcpToolsFromRustFn(
+    mcpWorkbenchSrc,
+    "fn list_workbench_tools",
+    mcpToolPrefix,
+  );
   const forbiddenTopLevelKeys = extractRustStringArray(proposeSrc, "FORBIDDEN_TOP_LEVEL_KEYS");
+  const workbenchForbiddenTopLevelKeys = extractRustStringArray(
+    mcpWorkbenchSrc,
+    "FORBIDDEN_TOP_LEVEL_KEYS",
+  );
+  const wbForbiddenMatch = mcpWorkbenchSrc.match(
+    /"(Forbidden human-gate or policy parameter)[^"]*"/,
+  );
+  if (!wbForbiddenMatch?.[1]) {
+    throw new Error("Could not extract workbench forbidden key prefix from mcp_workbench.rs.");
+  }
+  const preToolUseRuleIds = extractTsSchemaLiterals(commandPolicySrc, "PreToolUseGuardRuleId");
+  const preToolUseDoInsteadByRule = extractCommandPolicyDoInsteadMap(commandPolicySrc);
 
   const guardSection = extractSectionBetween(
     proposeSrc,
@@ -368,7 +445,10 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     repoRoot,
     mcpToolPrefix,
     tools,
+    workbenchTools,
     forbiddenTopLevelKeys,
+    workbenchForbiddenTopLevelKeys,
+    workbenchForbiddenKeyRefusalPrefix: wbForbiddenMatch[1],
     forbiddenActionExact,
     forbiddenActionPrefixes,
     forbiddenFindingResolutionKeys,
@@ -377,6 +457,9 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     dispositionUnresolvedError: unescapeRustString(dispMatch[1]),
     crossCardRefusalPrefix: crossCardMatch[1],
     wrapperNoAutoCommitLine: wrapperNoAutoCommitMatch[0],
+    harnessGuardInstructions: HARNESS_GUARD_INSTRUCTIONS,
+    preToolUseRuleIds,
+    preToolUseDoInsteadByRule,
     stages: {
       spec: extractStageTurnSpec(stageSpecSrc, "spec", specContractBullets),
       plan: extractStageTurnSpec(stagePlanSrc, "plan", planContractBullets),
@@ -385,6 +468,11 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     },
   };
 };
+
+export const renderHarnessGuardAppend = (options?: {
+  readonly autonomyMode?: AutonomyMode | undefined;
+  readonly humanGates?: ReadonlyArray<HumanGateCategory> | undefined;
+}): string => buildHarnessGuardInstructions(options);
 
 const STAGE_HEADING: Readonly<Record<WorkflowBoardBriefStage, string>> = {
   spec: "Spec Brief",

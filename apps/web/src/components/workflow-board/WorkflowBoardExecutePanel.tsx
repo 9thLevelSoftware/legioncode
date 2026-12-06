@@ -67,6 +67,7 @@ import {
 import { WorkflowBoardCardDiffViewer } from "./WorkflowBoardCardDiffViewer";
 import { WorkflowBoardLaunchControls } from "./WorkflowBoardLaunchControls";
 import { WorkflowBoardReviewPanel } from "./WorkflowBoardReviewPanel";
+import { WorkbenchStageReadinessStrip } from "../workbench/WorkbenchStageReadinessStrip";
 
 function toSummary(card: WorkflowCardDetail): WorkflowBoardCardSummary {
   return {
@@ -521,8 +522,17 @@ export function WorkflowBoardExecutePanel(props: {
     );
   };
 
+  const executeDiffPaths = props.cardDiff?.files.map((file) => file.path);
+
   return (
     <div className="flex flex-col gap-5">
+      <WorkbenchStageReadinessStrip
+        environmentId={props.environmentId}
+        projectId={props.projectId}
+        card={card}
+        diffPaths={executeDiffPaths}
+        stage="execute"
+      />
       <section
         aria-labelledby="execute-lifecycle-heading"
         className="flex flex-col gap-3 rounded-lg border bg-card p-4"

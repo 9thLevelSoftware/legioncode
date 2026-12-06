@@ -159,6 +159,12 @@ async fn launch_execute_stage(
     if let Some(ref base) = baseline {
         save_task_baseline(&prep.card_dir, &stage_run_row.id, base)?;
     }
+    ensure_card_verification_manifest(
+        &ctx.ws_root,
+        &prep.card_dir,
+        &ctx.exec.planning,
+        &ctx.now_iso,
+    );
 
     let payload = build_execute_stage_payload(
         env,
@@ -365,4 +371,21 @@ async fn launch_review_stage(
         &thread_id,
         notify_project,
     )
+}
+
+fn ensure_card_verification_manifest(
+    ws_root: &Path,
+    card_dir: &Path,
+    planning: &legion_persistence::workflow_board_repo::CardPlanningDetail,
+    now_iso: &str,
+) {
+    if crate::protected_inputs::load_verification_manifest(card_dir).is_none() {
+        let _ = crate::protected_inputs::capture_and_save_verification_manifest(
+            ws_root,
+            card_dir,
+            Some(planning),
+            &[],
+            now_iso,
+        );
+    }
 }

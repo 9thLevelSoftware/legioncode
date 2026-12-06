@@ -48,11 +48,18 @@ import {
   type WorkflowBoardFixNavigation,
 } from "@legioncode/client-runtime/workflow-board";
 import type {
+  AegisCanaryState,
+  AutonomyMode,
   EnvironmentId,
+  HarnessHealthReport,
+  HumanGateCategory,
   ProjectId,
+  RuntimeQualificationRecord,
+  SensorSummary,
   ThreadId,
   WorkflowBoardCardSummary,
   WorkflowBoardFindingResolveDisposition,
+  WorkflowBoardGetCardDiffResult,
   WorkflowBoardManualAcceptanceVerdict,
   WorkflowBoardReturnTargetStage,
   WorkflowBoardStage,
@@ -148,6 +155,7 @@ export interface MobileWorkflowBoardCandidate {
   readonly projectTitle: string;
   readonly workspaceRoot: string;
   readonly availability: WorkflowBoardAvailability;
+  readonly supportsHarnessWorkbench: boolean;
 }
 
 export interface MobileWorkflowBoardTarget {
@@ -168,6 +176,12 @@ export type MobileProjectInput = Pick<
   "environmentId" | "id" | "title" | "workspaceRoot" | "archivedAt"
 >;
 
+export function isMobileHarnessWorkbenchSupported(
+  capabilities?: { readonly harnessWorkbench?: boolean | undefined } | null | undefined,
+): boolean {
+  return capabilities?.harnessWorkbench === true;
+}
+
 export function environmentWorkflowBoardAvailability(
   environment: MobileEnvironmentInput,
   isReady: boolean,
@@ -175,11 +189,18 @@ export function environmentWorkflowBoardAvailability(
   if (!isReady || environment.connection.phase === "connecting") {
     return "loading";
   }
+  const caps = environment.serverConfig?.environment.capabilities;
   return projectWorkflowBoardAvailability({
     connected: environment.connection.phase === "connected",
     configLoaded: environment.serverConfig !== null,
     settings: environment.serverConfig?.settings,
-    capabilities: environment.serverConfig?.environment.capabilities,
+    capabilities:
+      caps === undefined
+        ? undefined
+        : {
+            projectWorkflowBoard:
+              caps.projectWorkflowBoard === true || caps.harnessWorkbench === true,
+          },
   });
 }
 
@@ -222,6 +243,9 @@ export function resolveMobileWorkflowBoardTarget(input: {
       projectTitle: project.title,
       workspaceRoot: project.workspaceRoot,
       availability: environmentWorkflowBoardAvailability(env, input.isReady),
+      supportsHarnessWorkbench: isMobileHarnessWorkbenchSupported(
+        env.serverConfig?.environment.capabilities,
+      ),
     };
   };
 
@@ -603,4 +627,268 @@ export function workflowCardStateKey(
   cardId: string,
 ): string {
   return `${environmentId}:${projectId}:${cardId}`;
+}
+
+export const MOBILE_AUTONOMY_MODES: readonly AutonomyMode[] = [
+  "manual",
+  "assist",
+  "delegate",
+  "automate",
+];
+
+export const MOBILE_HUMAN_GATE_CATEGORIES: readonly HumanGateCategory[] = [
+  "auth",
+  "payments",
+  "permissions",
+  "destructive_migrations",
+  "delivery_ship",
+  "codify_promote",
+];
+
+export type MobileReadinessBadgeTone = "ready" | "warning" | "danger" | "muted";
+
+export interface MobileReadinessSummary {
+  readonly label: string;
+  readonly tone: MobileReadinessBadgeTone;
+}
+
+export function mobileAutonomyModeLabel(mode: AutonomyMode, resolve: MessageResolver = m): string {
+  switch (mode) {
+    case "manual":
+      return resolve(msg("Manual", { $context: "workbench autonomy mode" }));
+    case "assist":
+      return resolve(msg("Assist", { $context: "workbench autonomy mode" }));
+    case "delegate":
+      return resolve(msg("Delegate", { $context: "workbench autonomy mode" }));
+    case "automate":
+      return resolve(msg("Automate", { $context: "workbench autonomy mode" }));
+  }
+}
+
+export function mobileHumanGateLabel(
+  category: HumanGateCategory,
+  resolve: MessageResolver = m,
+): string {
+  switch (category) {
+    case "auth":
+      return resolve(msg("Auth", { $context: "workbench human gate category" }));
+    case "payments":
+      return resolve(msg("Payments", { $context: "workbench human gate category" }));
+    case "permissions":
+      return resolve(msg("Permissions", { $context: "workbench human gate category" }));
+    case "destructive_migrations":
+      return resolve(msg("Destructive migrations", { $context: "workbench human gate category" }));
+    case "delivery_ship":
+      return resolve(msg("Delivery ship", { $context: "workbench human gate category" }));
+    case "codify_promote":
+      return resolve(msg("Codify promote", { $context: "workbench human gate category" }));
+  }
+}
+
+export function mobileCanaryStateLabel(
+  state: AegisCanaryState,
+  resolve: MessageResolver = m,
+): string {
+  switch (state) {
+    case "healthy":
+      return resolve(msg("Healthy", { $context: "workbench aegis canary status" }));
+    case "degraded":
+      return resolve(msg("Degraded", { $context: "workbench aegis canary status" }));
+    case "uninitialized":
+      return resolve(msg("Not initialized", { $context: "workbench aegis canary status" }));
+    case "unavailable":
+      return resolve(msg("Unavailable", { $context: "workbench aegis canary status" }));
+  }
+}
+
+export function mobileQualificationSummary(
+  qualifications: ReadonlyArray<RuntimeQualificationRecord>,
+  resolve: MessageResolver = m,
+): MobileReadinessSummary {
+  if (qualifications.length === 0) {
+    return {
+      label: resolve(msg("Unverified", { $context: "workbench runtime qualification summary" })),
+      tone: "muted",
+    };
+  }
+  const failed = qualifications.filter((q) => q.status === "failed").length;
+  if (failed > 0) {
+    return {
+      label: resolve(
+        msg("Failed ({failed}/{total})", {
+          failed,
+          total: qualifications.length,
+        }),
+      ),
+      tone: "danger",
+    };
+  }
+  const degraded = qualifications.filter((q) => q.status === "degraded").length;
+  if (degraded > 0) {
+    return {
+      label: resolve(
+        msg("Degraded ({degraded}/{total})", {
+          degraded,
+          total: qualifications.length,
+        }),
+      ),
+      tone: "warning",
+    };
+  }
+  const qualified = qualifications.filter((q) => q.status === "qualified").length;
+  if (qualified === qualifications.length) {
+    return {
+      label: resolve(
+        msg("Qualified ({qualified}/{total})", {
+          qualified,
+          total: qualifications.length,
+        }),
+      ),
+      tone: "ready",
+    };
+  }
+  return {
+    label: resolve(
+      msg("Qualified ({qualified}/{total})", {
+        qualified,
+        total: qualifications.length,
+      }),
+    ),
+    tone: "muted",
+  };
+}
+
+export function mobileSensorGroupSummary(
+  sensors: ReadonlyArray<SensorSummary>,
+  resolve: MessageResolver = m,
+): MobileReadinessSummary {
+  if (sensors.length === 0) {
+    return {
+      label: resolve(msg("No sensors", { $context: "workbench sensor lane summary" })),
+      tone: "muted",
+    };
+  }
+  const failed = sensors.filter((s) => s.status === "failed").length;
+  if (failed > 0) {
+    return {
+      label: resolve(msg("{failed}/{total} failed", { failed, total: sensors.length })),
+      tone: "danger",
+    };
+  }
+  const running = sensors.filter((s) => s.status === "running").length;
+  if (running > 0) {
+    return {
+      label: resolve(msg("{running}/{total} running", { running, total: sensors.length })),
+      tone: "warning",
+    };
+  }
+  const passed = sensors.filter((s) => s.status === "passed").length;
+  if (passed === sensors.length) {
+    return {
+      label: resolve(msg("{passed}/{total} passed", { passed, total: sensors.length })),
+      tone: "ready",
+    };
+  }
+  return {
+    label: resolve(msg("{passed}/{total} passed", { passed, total: sensors.length })),
+    tone: "muted",
+  };
+}
+
+function pathMatchesGateNeedles(normalizedLower: string, needles: readonly string[]): boolean {
+  return normalizedLower
+    .split(/[/.\\-_]+/u)
+    .some((segment) => segment.length > 0 && needles.includes(segment));
+}
+
+export function classifyPathHumanGates(rawPath: string): ReadonlyArray<HumanGateCategory> {
+  const norm = rawPath.trim().replaceAll("\\", "/").toLowerCase();
+  if (norm === "") return [];
+  const matched: HumanGateCategory[] = [];
+  if (
+    pathMatchesGateNeedles(norm, [
+      "auth",
+      "login",
+      "oauth",
+      "jwt",
+      "passkey",
+      "sso",
+      "credential",
+      "secrets",
+      "session",
+      "pairing",
+    ])
+  ) {
+    matched.push("auth");
+  }
+  if (
+    pathMatchesGateNeedles(norm, [
+      "payment",
+      "payments",
+      "billing",
+      "stripe",
+      "invoice",
+      "checkout",
+      "subscription",
+    ])
+  ) {
+    matched.push("payments");
+  }
+  if (
+    norm === ".harness" ||
+    norm.startsWith(".harness/") ||
+    pathMatchesGateNeedles(norm, [
+      "permission",
+      "permissions",
+      "rbac",
+      "acl",
+      "policy",
+      "capabilities",
+    ])
+  ) {
+    matched.push("permissions");
+  }
+  if (
+    pathMatchesGateNeedles(norm, ["migration", "migrations", "drop", "truncate", "destructive"])
+  ) {
+    matched.push("destructive_migrations");
+  }
+  return matched;
+}
+
+export function collectMobileCardHumanGates(input: {
+  readonly card: Pick<
+    WorkflowCardDetail,
+    "stage" | "status" | "spec" | "plan" | "tasks" | "fileContractReports" | "deliveryStatus"
+  >;
+  readonly health?: Pick<HarnessHealthReport, "activeHumanGates"> | null | undefined;
+  readonly cardDiff?: Pick<WorkflowBoardGetCardDiffResult, "files"> | null | undefined;
+}): ReadonlyArray<HumanGateCategory> {
+  const present = new Set<HumanGateCategory>(input.health?.activeHumanGates ?? []);
+  const tasks = input.card.plan?.tasks ?? input.card.tasks ?? [];
+  const candidatePaths: string[] = [
+    ...input.card.spec.sourceRefs,
+    ...tasks.flatMap((task) => [...task.filesAllowed, ...(task.filesForbidden ?? [])]),
+    ...(input.card.fileContractReports ?? []).flatMap((report) => [
+      ...report.unexpectedFiles,
+      ...report.forbiddenFiles,
+    ]),
+    ...(input.cardDiff?.files ?? []).map((file) => file.path),
+  ];
+
+  for (const candidatePath of candidatePaths) {
+    for (const gate of classifyPathHumanGates(candidatePath)) {
+      present.add(gate);
+    }
+  }
+
+  if (
+    input.card.stage === "ship" &&
+    input.card.status !== "completed" &&
+    input.card.deliveryStatus !== "shipped"
+  ) {
+    present.add("delivery_ship");
+  }
+
+  return MOBILE_HUMAN_GATE_CATEGORIES.filter((category) => present.has(category));
 }

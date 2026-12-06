@@ -1,4 +1,7 @@
 import type {
+  ContextPackReport,
+  HarnessHealthReport,
+  HumanGateCategory,
   WorkflowBoardArtifact,
   WorkflowBoardFindingResolveDisposition,
   WorkflowBoardGetCardDiffResult,
@@ -9,6 +12,7 @@ import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
+import { StatusPill } from "../../components/StatusPill";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
@@ -24,9 +28,14 @@ import {
   isCheckReceiptStale,
   isReviewReportStale,
   isWorkflowBoardCardShipped,
+  mobileAutonomyModeLabel,
+  mobileCanaryStateLabel,
   mobileFindingDispositionLabel,
+  mobileHumanGateLabel,
   mobileManualAcceptanceVerdictLabel,
   mobilePlanApprovalBlockerMessage,
+  mobileQualificationSummary,
+  mobileSensorGroupSummary,
   workflowBoardAcEvidenceStatusLabel,
   workflowBoardCheckStatusLabel,
   workflowBoardCliImportHistoricalReceiptKindLabel,
@@ -39,6 +48,7 @@ import {
   workflowBoardStageLabel,
   workflowBoardTaskStatusMap,
   workflowBoardUnresolvedFindings,
+  type MobileReadinessBadgeTone,
   type WorkflowBoardFixNavigation,
   resolveFixPointerNavigation,
 } from "./workflowBoard.logic";
@@ -46,6 +56,130 @@ import {
 function SectionCard(props: { readonly children: React.ReactNode }) {
   return (
     <View className="gap-3 rounded-2xl border border-border bg-card p-4">{props.children}</View>
+  );
+}
+
+function readinessToneClasses(tone: MobileReadinessBadgeTone): {
+  readonly pillClassName: string;
+  readonly textClassName: string;
+} {
+  switch (tone) {
+    case "ready":
+      return { pillClassName: "bg-subtle-strong", textClassName: "text-primary-text" };
+    case "warning":
+      return { pillClassName: "bg-warning", textClassName: "text-warning-foreground" };
+    case "danger":
+      return { pillClassName: "bg-danger", textClassName: "text-danger-foreground" };
+    case "muted":
+      return { pillClassName: "bg-subtle", textClassName: "text-foreground-muted" };
+  }
+}
+
+export function HarnessReadinessSummaryCard(props: {
+  readonly health: HarnessHealthReport | null;
+  readonly contextPack?: ContextPackReport | null | undefined;
+  readonly activeHumanGates: ReadonlyArray<HumanGateCategory>;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { health, contextPack, activeHumanGates } = props;
+
+  if (
+    health === null &&
+    (contextPack === undefined || contextPack === null) &&
+    activeHumanGates.length === 0
+  ) {
+    return null;
+  }
+
+  const qualification =
+    health !== null ? mobileQualificationSummary(health.qualifications, messages) : null;
+  const computational =
+    health !== null ? mobileSensorGroupSummary(health.computationalSensors, messages) : null;
+  const inferential =
+    health !== null ? mobileSensorGroupSummary(health.inferentialSensors, messages) : null;
+
+  return (
+    <SectionCard>
+      <View className="flex-row items-center justify-between gap-2">
+        <Text textRole="headline" className="font-legion-semibold text-foreground">
+          <T>Harness readiness</T>
+        </Text>
+        {health !== null ? (
+          <StatusPill
+            label={gt("Autonomy: {mode}", {
+              mode: mobileAutonomyModeLabel(health.autonomyMode, messages),
+            })}
+            size="compact"
+            pillClassName="bg-subtle-strong"
+            textClassName="text-foreground"
+          />
+        ) : null}
+      </View>
+
+      {health !== null &&
+      qualification !== null &&
+      computational !== null &&
+      inferential !== null ? (
+        <View className="gap-2">
+          <View className="flex-row flex-wrap items-center gap-1.5">
+            <StatusPill
+              label={gt("Qualification: {status}", { status: qualification.label })}
+              size="compact"
+              {...readinessToneClasses(qualification.tone)}
+            />
+            <StatusPill
+              label={gt("Computational: {status}", { status: computational.label })}
+              size="compact"
+              {...readinessToneClasses(computational.tone)}
+            />
+            <StatusPill
+              label={gt("Inferential: {status}", { status: inferential.label })}
+              size="compact"
+              {...readinessToneClasses(inferential.tone)}
+            />
+          </View>
+          <Text textRole="caption" className="text-foreground-muted">
+            <T>
+              Canary: <Var>{mobileCanaryStateLabel(health.canary.state, messages)}</Var> · Policy
+              overrides: <Var>{health.policyOverrides.length}</Var>
+            </T>
+          </Text>
+        </View>
+      ) : null}
+
+      {contextPack !== undefined && contextPack !== null ? (
+        <Text textRole="caption" className="text-foreground-secondary">
+          <T>
+            Context pack: <Var>{contextPack.repoMapLines}</Var> lines (
+            <Var>{contextPack.repoMapWithinBudget ? gt("within budget") : gt("over budget")}</Var>)
+            · MCP tools: <Var>{contextPack.exposedMcpToolsCount}</Var>
+          </T>
+        </Text>
+      ) : null}
+
+      {activeHumanGates.length > 0 ? (
+        <View className="gap-1.5 rounded-xl bg-subtle p-3">
+          <Text textRole="caption" className="font-legion-semibold text-warning-foreground">
+            <T>Blast-radius human gates</T>
+          </Text>
+          <View className="flex-row flex-wrap gap-1.5">
+            {activeHumanGates.map((gate) => (
+              <StatusPill
+                key={gate}
+                label={mobileHumanGateLabel(gate, messages)}
+                size="compact"
+                pillClassName="bg-warning"
+                textClassName="text-warning-foreground"
+              />
+            ))}
+          </View>
+          <Text textRole="caption" className="text-foreground-muted">
+            <T>Operator review and explicit confirmation are required for gated scopes.</T>
+          </Text>
+        </View>
+      ) : null}
+    </SectionCard>
   );
 }
 
@@ -592,6 +726,7 @@ const DISPOSITIONS: readonly WorkflowBoardFindingResolveDisposition[] = [
 
 export function ExecuteInspectSection(props: {
   readonly card: WorkflowCardDetail;
+  readonly harnessHealth?: HarnessHealthReport | null | undefined;
   readonly cardDiff: WorkflowBoardGetCardDiffResult | null;
   readonly cardDiffLoading: boolean;
   readonly cardDiffError: string | null;
@@ -763,6 +898,51 @@ export function ExecuteInspectSection(props: {
                   <T>
                     Forbidden: <Var>{report.forbiddenFiles.join(", ")}</Var>
                   </T>
+                </Text>
+              ) : null}
+            </View>
+          ))}
+        </SectionCard>
+      ) : null}
+
+      {props.harnessHealth !== undefined &&
+      props.harnessHealth !== null &&
+      (props.harnessHealth.computationalSensors.length > 0 ||
+        props.harnessHealth.inferentialSensors.length > 0) ? (
+        <SectionCard>
+          <Text textRole="headline" className="font-legion-semibold text-foreground">
+            <T>Dual sensor readiness</T>
+          </Text>
+          {props.harnessHealth.computationalSensors.map((sensor) => (
+            <View key={`comp:${sensor.sensorId}`} className="gap-1 rounded-xl bg-subtle p-3">
+              <View className="flex-row items-center justify-between gap-2">
+                <Text textRole="footnote" className="font-legion-semibold text-foreground">
+                  {sensor.label}
+                </Text>
+                <Text textRole="caption" className="text-foreground-muted">
+                  <T>Computational</T> · {sensor.status}
+                </Text>
+              </View>
+              {sensor.detail ? (
+                <Text textRole="caption" className="text-foreground-secondary">
+                  {sensor.detail}
+                </Text>
+              ) : null}
+            </View>
+          ))}
+          {props.harnessHealth.inferentialSensors.map((sensor) => (
+            <View key={`inf:${sensor.sensorId}`} className="gap-1 rounded-xl bg-subtle p-3">
+              <View className="flex-row items-center justify-between gap-2">
+                <Text textRole="footnote" className="font-legion-semibold text-foreground">
+                  {sensor.label}
+                </Text>
+                <Text textRole="caption" className="text-foreground-muted">
+                  <T>Inferential</T> · {sensor.status}
+                </Text>
+              </View>
+              {sensor.detail ? (
+                <Text textRole="caption" className="text-foreground-secondary">
+                  {sensor.detail}
                 </Text>
               ) : null}
             </View>
@@ -984,6 +1164,7 @@ const VERDICTS: readonly WorkflowBoardManualAcceptanceVerdict[] = [
 
 export function ShipInspectSection(props: {
   readonly card: WorkflowCardDetail;
+  readonly activeHumanGates?: ReadonlyArray<HumanGateCategory> | undefined;
   readonly cardDiff: WorkflowBoardGetCardDiffResult | null;
   readonly cardDiffLoading: boolean;
   readonly cardDiffError: string | null;
@@ -1084,6 +1265,19 @@ export function ShipInspectSection(props: {
             </View>
           ))
         )}
+
+        {props.activeHumanGates && props.activeHumanGates.length > 0 ? (
+          <View className="gap-1.5 rounded-xl bg-subtle p-3">
+            <Text textRole="caption" className="font-legion-semibold text-warning-foreground">
+              <T>Active human gates</T>
+            </Text>
+            <Text textRole="caption" className="text-foreground-secondary">
+              {props.activeHumanGates
+                .map((gate) => mobileHumanGateLabel(gate, messages))
+                .join(" · ")}
+            </Text>
+          </View>
+        ) : null}
 
         {deliveryReceipt !== null ? (
           <View className="gap-1 rounded-xl bg-subtle p-3">

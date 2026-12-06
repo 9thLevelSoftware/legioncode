@@ -27,6 +27,7 @@ import {
   canApproveWorkflowBoardDelivery,
   canApproveWorkflowBoardPlan,
   canApproveWorkflowBoardSpec,
+  collectCardBlastRadiusGates,
   collectDownstreamInvalidationStates,
   collectPlanApprovalBlockers,
   groupWorkflowBoardCards,
@@ -1397,5 +1398,25 @@ describe("workflowBoard helpers", () => {
     expect(
       resolveFixPointerNavigation({ stage: "ship", tab: "acceptance", targetId: "AC-1" }),
     ).toEqual({ subTab: "ship", shipSection: "acceptance", targetId: "AC-1" });
+
+    expect(
+      collectCardBlastRadiusGates({
+        card: {
+          stage: "ship",
+          status: "active",
+          deliveryStatus: "ready",
+          tasks: [
+            {
+              taskId: "t-1",
+              title: "Auth update",
+              filesAllowed: [WorkflowBoardNonGitArtifactKey.make("apps/server/src/auth/token.ts")],
+              testingMethod: "existing-checks",
+            },
+          ],
+        },
+        diffPaths: ["apps/server/src/billing/checkout.ts"],
+        harnessHealth: { activeHumanGates: ["permissions"] },
+      }),
+    ).toEqual(["permissions", "delivery_ship", "auth", "payments"]);
   });
 });

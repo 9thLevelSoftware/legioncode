@@ -1184,5 +1184,90 @@ export function buildWsRpcFixtures(ctx: ParityFixtureContext): Record<string, Rp
       },
       allowFailureTags: ["WorkflowBoardRequestError"],
     },
+    "workbench.getContextPack": {
+      payload: {
+        projectId: ctx.projectId,
+      },
+    },
+    "workbench.refreshContextPack": {
+      payload: {
+        projectId: ctx.projectId,
+        repoMapBudgetLines: 150,
+      },
+    },
+    "workbench.getHarnessHealth": {
+      payload: {
+        projectId: ctx.projectId,
+      },
+    },
+    "workbench.setAutonomyMode": {
+      payload: {
+        projectId: ctx.projectId,
+        autonomyMode: "delegate",
+      },
+    },
+    "workbench.updateHarnessPolicy": {
+      payload: {
+        projectId: ctx.projectId,
+        overrides: [
+          {
+            ruleId: "git-no-verify",
+            verdict: "deny",
+            pattern: "--no-verify",
+            reason: "Parity check",
+          },
+        ],
+      },
+    },
+    "workbench.qualifyRuntime": {
+      payload: {
+        projectId: ctx.projectId,
+        providerInstanceId: "devReplay",
+      },
+    },
+    "workbench.proposeLesson": {
+      payload: {
+        projectId: ctx.projectId,
+        lessonId: "lesson-parity-1",
+        title: "Parity Codify Lesson",
+        summary: "Keep AGENTS.md progressive disclosure links valid.",
+        targetKind: "agents_md",
+        targetPath: "AGENTS.md",
+        proposedDiff: "+## Parity Rule\n+- Validate doc links.\n",
+      },
+    },
+    "workbench.listLessons": {
+      payload: {
+        projectId: ctx.projectId,
+      },
+    },
+    "workbench.resolveLesson": {
+      payload: {
+        projectId: ctx.projectId,
+        lessonId: "lesson-parity-1",
+        action: "approve",
+        note: "Approved in parity sweep",
+      },
+    },
+    "workbench.archiveRun": {
+      payload: {
+        projectId: ctx.projectId,
+        runId: "run-parity-1",
+      },
+    },
+    "workbench.listArchives": {
+      payload: {
+        projectId: ctx.projectId,
+      },
+    },
+    "workbench.importHermesYaml": {
+      payload: {
+        projectId: ctx.projectId,
+        fileName: "parity-loop.yaml",
+        yamlSource:
+          "name: parity-loop\nversion: 1\ntriggers:\n  - manual\nnodes:\n  plan:\n    kind: agent_task\n    goal_mode: true\n    goal_max_turns: 3\n",
+        dryRun: true,
+      },
+    },
   };
 }

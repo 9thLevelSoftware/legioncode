@@ -87,6 +87,7 @@ pub const V2_MIGRATION_MANIFEST: &[(i64, &str)] = &[
     (112, "WorkflowBoardPlanning"),
     (113, "WorkflowBoardExecuteShip"),
     (114, "WorkflowBoardCliImport"),
+    (115, "HarnessWorkbench"),
 ];
 
 /// Result emitted by [`run_service_preflight`], serializing to exact wire JSON with `"status"` first.

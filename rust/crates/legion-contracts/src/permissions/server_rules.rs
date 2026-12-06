@@ -54,6 +54,9 @@ pub fn requires_human_client_caller(method: &WsMethod) -> bool {
             | "workflowBoard.recordManualAcceptance"
             | "workflowBoard.ship"
             | "workflowBoard.applyCliImport"
+            | "workbench.setAutonomyMode"
+            | "workbench.updateHarnessPolicy"
+            | "workbench.resolveLesson"
     )
 }
 

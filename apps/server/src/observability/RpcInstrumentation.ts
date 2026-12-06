@@ -291,6 +291,18 @@ const RPC_AGGREGATES = {
   [WS_METHODS.workflowBoardGetCardDiff]: "workflowBoard",
   [WS_METHODS.workflowBoardPreviewCliImport]: "workflowBoard",
   [WS_METHODS.workflowBoardApplyCliImport]: "workflowBoard",
+  [WS_METHODS.workbenchGetContextPack]: "workbench",
+  [WS_METHODS.workbenchRefreshContextPack]: "workbench",
+  [WS_METHODS.workbenchGetHarnessHealth]: "workbench",
+  [WS_METHODS.workbenchSetAutonomyMode]: "workbench",
+  [WS_METHODS.workbenchUpdateHarnessPolicy]: "workbench",
+  [WS_METHODS.workbenchQualifyRuntime]: "workbench",
+  [WS_METHODS.workbenchListLessons]: "workbench",
+  [WS_METHODS.workbenchProposeLesson]: "workbench",
+  [WS_METHODS.workbenchResolveLesson]: "workbench",
+  [WS_METHODS.workbenchListArchives]: "workbench",
+  [WS_METHODS.workbenchArchiveRun]: "workbench",
+  [WS_METHODS.workbenchImportHermesYaml]: "workbench",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

@@ -1544,8 +1544,8 @@ describe("WorkflowBoardPage", () => {
     });
   });
 
-  it("supports M2 Spec exploration, sandboxed wireframe preview, non-UI clear, and bounded challenge fallback", async () => {
-    const wireframeDetail = makeDetail({
+  it("supports compact Spec Control Contract non-goals, intake scan, History tab preservation, and plain artifact preview", async () => {
+    const specContractDetail = makeDetail({
       spec: {
         title: "UI Feature",
         brief: "Build settings screen",
@@ -1559,51 +1559,16 @@ describe("WorkflowBoardPage", () => {
           sourceDigest: "sha256:src-1",
         },
         acceptanceCriteria: [{ id: "AC-1", text: "Preview renders safely" }],
-        constraints: [],
+        constraints: ["Preserve keyboard navigation", "Non-goal: Multi-round SDD wizards"],
         sourceRefs: ["package.json"],
-        wireframesIndex: WorkflowBoardArtifactKey.make("wireframes/index.html"),
+        wireframesIndex: null,
         specDigest: "sha256:digest-wf",
         updatedAt: IsoDateTime.make("2026-11-24T00:01:00.000Z"),
       },
-      wireframesIndex: WorkflowBoardArtifactKey.make("wireframes/index.html"),
-      exploration: {
-        roundIndex: NonNegativeInt.make(1),
-        pendingRoundPrompt: false,
-        paused: false,
-        unresolvedIds: ["DEC-1"],
-        decisions: [
-          {
-            id: "DEC-1",
-            prompt: "Choose layout density",
-            status: "unresolved",
-            lastAction: null,
-            answer: null,
-            explanation: null,
-            recommendation: null,
-            updatedAt: IsoDateTime.make("2026-11-24T00:01:00.000Z"),
-          },
-        ],
-      },
-      challengeReceipt: {
-        status: "in_progress",
-        concerns: [
-          {
-            id: "CON-1",
-            summary: "Verify sandbox isolation",
-            whyMatters: "Prevents session access",
-            evidence: "BrowserDocumentFrame.tsx",
-            assumption: "Opaque null origin",
-            disposition: "unresolved",
-            answer: null,
-            reason: null,
-          },
-        ],
-        synthesisCount: NonNegativeInt.make(0),
-        specDigest: "sha256:digest-wf",
-        interviewDigest: null,
-        manualFallback: null,
-        updatedAt: IsoDateTime.make("2026-11-24T00:01:00.000Z"),
-      },
+      artifactKeys: [
+        WorkflowBoardArtifactKey.make("spec.md"),
+        WorkflowBoardArtifactKey.make("notes/context.txt"),
+      ],
     });
 
     setup({
@@ -1614,14 +1579,14 @@ describe("WorkflowBoardPage", () => {
         cards: [makeSummary({ cardId: CARD_1, title: "UI Feature", stage: "spec" })],
         generatedAt: IsoDateTime.make("2026-11-24T00:01:00.000Z"),
       },
-      cardDetail: wireframeDetail,
+      cardDetail: specContractDetail,
       artifact: {
         cardId: CARD_1,
-        key: WorkflowBoardArtifactKey.make("wireframes/index.html"),
-        kind: "wireframes",
-        relativePath: WorkflowBoardArtifactKey.make("wireframes/index.html"),
-        digest: "sha256:html-1",
-        content: "<!doctype html><html><body><h1>Mock Wireframe</h1></body></html>",
+        key: WorkflowBoardArtifactKey.make("notes/context.txt"),
+        kind: "spec",
+        relativePath: WorkflowBoardArtifactKey.make("notes/context.txt"),
+        digest: "sha256:txt-1",
+        content: "Plain artifact context line",
         revision: PositiveInt.make(1),
         updatedAt: IsoDateTime.make("2026-11-24T00:01:00.000Z"),
       },
@@ -1633,97 +1598,47 @@ describe("WorkflowBoardPage", () => {
     await expect.element(screen.getByText("Brownfield intake scan")).toBeVisible();
     await expect.element(screen.getByText("Detected package.json")).toBeVisible();
 
-    // Sandboxed wireframe iframe strictly uses allow-scripts allow-forms without allow-same-origin
-    await vi.waitFor(() => {
-      const iframe = screen.container.querySelector("iframe");
-      expect(iframe).not.toBeNull();
-      expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
-    });
+    // Split constraints & non-goals round-trip cleanly through compact Spec Control Contract
+    await expect
+      .element(screen.getByLabelText("Constraints (one per line)"))
+      .toHaveValue("Preserve keyboard navigation");
+    await expect
+      .element(screen.getByLabelText("Non-goals (one per line)"))
+      .toHaveValue("Multi-round SDD wizards");
 
     // Preserve active History tab across revision bump (key={cardId})
     await screen.getByRole("tab", { name: /History/ }).click();
     await expect.element(screen.getByText("Revision ledger")).toBeVisible();
-    state.cardDetail = { ...wireframeDetail, revision: PositiveInt.make(2) };
+    state.cardDetail = { ...specContractDetail, revision: PositiveInt.make(2) };
     await screen.rerender(<WorkflowBoardPage />);
     await expect.element(screen.getByText("Revision ledger")).toBeVisible();
 
     await screen.getByRole("tab", { name: "Spec" }).click();
 
-    // Pause exploration preserves answers without approving
-    await screen.getByRole("button", { name: "Pause" }).click();
-    await vi.waitFor(() => {
-      const pauseCall = state.calls.find(([label]) => label === "workflow board explore step");
-      expect(pauseCall).toBeDefined();
-      expect(pauseCall![1]).toMatchObject({ action: "pause" });
-    });
+    // On-demand plain text / markdown artifact preview inside the workspace (no iframe wizard)
+    expect(screen.container.querySelector("iframe")).toBeNull();
+    await screen.getByRole("button", { name: "notes/context.txt" }).click();
+    await expect.element(screen.getByText("Plain artifact context line")).toBeVisible();
 
-    // Skip wireframes (non-UI) sends wireframesIndex: null
-    await screen.getByRole("button", { name: "Skip wireframes (non-UI)" }).click();
-    await vi.waitFor(() => {
-      const skipCall = state.calls.find(([label]) => label === "workflow board update spec");
-      expect(skipCall).toBeDefined();
-      expect(skipCall![1]).toMatchObject({ wireframesIndex: null });
-    });
-
-    // Challenge response
-    await screen.getByRole("combobox", { name: "Disposition for CON-1" }).click();
-    await browserPage.getByRole("option", { name: "Answer" }).click();
+    // Saving Spec merges non-goals back into constraints payload
     await screen
-      .getByLabelText("Answer for CON-1")
-      .fill("HtmlRenderDocument omits allow-same-origin.");
-    await screen.getByRole("button", { name: "Save challenge responses" }).click();
+      .getByLabelText("Non-goals (one per line)")
+      .fill("Multi-round SDD wizards\nAutonomous policy edits");
+    await screen.getByRole("button", { name: "Save spec" }).click();
     await vi.waitFor(() => {
-      const resolveCall = state.calls.find(([label]) => label === "workflow board challenge step");
-      expect(resolveCall).toBeDefined();
-      expect(resolveCall![1]).toMatchObject({
-        action: "resolve",
-        answers: [
-          {
-            concernId: "CON-1",
-            disposition: "answer",
-            response: "HtmlRenderDocument omits allow-same-origin.",
-          },
+      const saveSpecCall = state.calls.find(([label]) => label === "workflow board update spec");
+      expect(saveSpecCall).toBeDefined();
+      expect(saveSpecCall![1]).toMatchObject({
+        constraints: [
+          "Preserve keyboard navigation",
+          "Non-goal: Multi-round SDD wizards",
+          "Non-goal: Autonomous policy edits",
         ],
-      });
-    });
-
-    // Manual 3-question fallback gating requires 0 unresolved concerns & exact "I acknowledge"
-    state.cardDetail = {
-      ...wireframeDetail,
-      challengeReceipt: {
-        ...wireframeDetail.challengeReceipt!,
-        status: "resolved",
-        concerns: [],
-      },
-    };
-    await screen.rerender(<WorkflowBoardPage />);
-    await screen.getByRole("button", { name: "Manual fallback" }).click();
-    await expect
-      .element(screen.getByRole("button", { name: "Submit manual fallback" }))
-      .toBeDisabled();
-    await screen.getByLabelText(/1\. What failure mode/).fill("Sandbox escape");
-    await screen.getByLabelText(/2\. Which acceptance criteria/).fill("AC-1 iframe attribute");
-    await screen.getByLabelText(/3\. How will Plan verification/).fill("Playwright assertion");
-    await screen.getByLabelText(/to confirm manual challenge completion/).fill("I acknowledge");
-    await expect
-      .element(screen.getByRole("button", { name: "Submit manual fallback" }))
-      .toBeEnabled();
-    await screen.getByRole("button", { name: "Submit manual fallback" }).click();
-    await vi.waitFor(() => {
-      const manualCall = state.calls
-        .filter(([label]) => label === "workflow board challenge step")
-        .at(-1);
-      expect(manualCall).toBeDefined();
-      expect(manualCall![1]).toMatchObject({
-        action: "manualFallback",
-        acknowledgementToken: "I acknowledge",
-        unresolvedConcernIds: [],
-        answers: ["Sandbox escape", "AC-1 iframe attribute", "Playwright assertion"],
       });
     });
   });
 
-  it("supports Plan authoring (6 lenses, 2 alternatives, strategy, DAG, AC mapper), stale badges, and drag/button/keyboard transition parity", async () => {
+  it("supports compact Plan Control Contract (strategy, DAG, AC mapper), stale badges, and drag/button/keyboard transition parity", async () => {
     const planDetail = makeDetail({
       revision: PositiveInt.make(4),
       stage: "plan",
@@ -1860,9 +1775,6 @@ describe("WorkflowBoardPage", () => {
     await browserPage.getByRole("option", { name: "External" }).click();
     await screen.getByLabelText("External source for AC-2").fill("GitHub Actions");
 
-    // Rename selected Alternative 1 ID and verify selectedAlternativeId stays synchronized
-    await screen.getByLabelText("Alternative 1 ID").fill("alt-1-renamed");
-
     // Clearing Check 1 ID surfaces inline alert and blocks Save plan pre-submit
     await screen.getByLabelText("Check 1 ID").fill("");
     await expect.element(screen.getByText("Check ID cannot be empty.")).toBeVisible();
@@ -1872,14 +1784,14 @@ describe("WorkflowBoardPage", () => {
       .toBeVisible();
     expect(state.calls).toHaveLength(0);
 
-    // Restore Check 1 ID and confirm single-field external mappings + renamed selectedAlternativeId save cleanly
+    // Restore Check 1 ID and confirm single-field external mappings + preserved plan defaults save cleanly
     await screen.getByLabelText("Check 1 ID").fill("CHK-01");
     await screen.getByRole("button", { name: "Save plan" }).click();
     await vi.waitFor(() => {
       const savePlanCall = state.calls.find(([label]) => label === "workflow board update plan");
       expect(savePlanCall).toBeDefined();
       expect(savePlanCall![1]).toMatchObject({
-        selectedAlternativeId: "alt-1-renamed",
+        selectedAlternativeId: "alt-1",
         acMappings: [
           { criterionId: "AC-1", method: "external", externalRef: "JIRA-42" },
           { criterionId: "AC-2", method: "external", externalSource: "GitHub Actions" },

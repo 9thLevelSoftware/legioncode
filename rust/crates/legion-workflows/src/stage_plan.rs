@@ -7,6 +7,7 @@ use crate::engine::{WorkflowBodyDriver, WorkflowDefinition};
 use crate::engine_replay::ReplayContext;
 use crate::engine_step::PassOutcome;
 use crate::stage_driver_common::{StageTurnSpec, run_stage_turn_pass, stage_payload_schema};
+use crate::stage_entropy_cleanup::entropy_cleanup_definition;
 use crate::stage_execute::execute_stage_definition;
 use crate::stage_review::review_stage_definition;
 use crate::stage_spec::spec_stage_definition;
@@ -58,5 +59,6 @@ pub fn builtin_stage_definitions() -> Vec<WorkflowDefinition> {
         },
         execute_stage_definition(),
         review_stage_definition(),
+        entropy_cleanup_definition(),
     ]
 }

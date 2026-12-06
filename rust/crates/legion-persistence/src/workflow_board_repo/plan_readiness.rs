@@ -30,13 +30,56 @@ pub(crate) fn extract_spec_ac_ids(spec_json: &str) -> Vec<String> {
         })
 }
 
+fn card_has_imported_or_persisted_acs(
+    conn: &Connection,
+    card_id: &str,
+) -> Result<bool, WorkflowBoardRepoError> {
+    let ac_rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM workflow_board_ac_evidence WHERE card_id = ?1",
+            params![card_id],
+            |r| r.get(0),
+        )
+        .map_err(|source| WorkflowBoardRepoError::Sqlite {
+            operation: "count_persisted_ac_evidence",
+            source,
+        })?;
+    if ac_rows > 0 {
+        return Ok(true);
+    }
+    let provenance_json: Option<String> = conn
+        .query_row(
+            "SELECT import_provenance_json FROM workflow_board_cards WHERE card_id = ?1",
+            params![card_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|source| WorkflowBoardRepoError::Sqlite {
+            operation: "read_card_import_provenance_acs",
+            source,
+        })?
+        .flatten();
+    let has_prov_acs = provenance_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|val| val.get("acceptanceCriterionIds")?.as_array().cloned())
+        .is_some_and(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .any(|s| !s.trim().is_empty())
+        });
+    Ok(has_prov_acs)
+}
+
 /// Validates the current Spec before recording an approval.
 pub fn validate_spec_approval_m2_readiness(
     conn: &Connection,
     card_id: &str,
     spec_json: &str,
 ) -> Result<(), WorkflowBoardRepoError> {
-    if extract_spec_ac_ids(spec_json).is_empty() {
+    if extract_spec_ac_ids(spec_json).is_empty()
+        && !card_has_imported_or_persisted_acs(conn, card_id)?
+    {
         return Err(WorkflowBoardRepoError::PreconditionFailed(
             "spec approval requires at least one acceptance criterion".to_owned(),
         ));

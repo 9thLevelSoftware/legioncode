@@ -371,3 +371,13 @@ define_id_type!(
     WorkflowBoardStageRunId,
     trim_non_empty
 );
+define_id_type!(
+    /// Unique identifier for a Codify lesson proposal in the Harness & Loop Workbench.
+    WorkbenchLessonId,
+    trim_non_empty
+);
+define_id_type!(
+    /// Unique identifier for a sealed run or card archive bundle in the Harness & Loop Workbench.
+    WorkbenchArchiveId,
+    trim_non_empty
+);

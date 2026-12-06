@@ -228,5 +228,6 @@ fn base_server_capabilities() -> EnvironmentCapabilities {
         agent_feedback: Some(true),
         issue_tracker_accounts: Some(true),
         project_workflow_board: Some(true),
+        harness_workbench: Some(true),
     }
 }

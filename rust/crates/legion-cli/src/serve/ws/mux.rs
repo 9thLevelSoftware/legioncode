@@ -289,6 +289,7 @@ fn spawn_request(
 
     let credit_notify = Arc::new(Notify::new());
     let credit_blocked = Arc::new(AtomicBool::new(false));
+    let caller_kind = principal.caller_kind;
     let ctx = StreamContext {
         state: Arc::clone(&state),
         principal,
@@ -306,7 +307,7 @@ fn spawn_request(
         let exit = if super::is_streaming_rpc(&tag) {
             super::dispatch_stream_rpc(ctx, &tag, payload).await
         } else {
-            super::super::dispatch_unary_ws_rpc(&state, &tag, payload).await
+            super::super::dispatch_unary_ws_rpc(&state, caller_kind, &tag, payload).await
         };
 
         let still_active = if let Ok(mut map) = task_active.lock() {

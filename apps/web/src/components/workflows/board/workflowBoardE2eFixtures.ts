@@ -245,10 +245,13 @@ export function installWorkflowBoardFixtures(
         const handler = handlers.get(method);
         return handler ? await handler(input, store) : fallback();
       },
-      catch: (error) => {
-        if (isWorkflowBoardRequestError(error)) return error;
-        throw error;
-      },
+      catch: (error) =>
+        isWorkflowBoardRequestError(error)
+          ? error
+          : boardRequestError(
+              "internal_error",
+              error instanceof Error ? error.message : String(error),
+            ),
     });
 
   const disposables: Array<Disposable> = [

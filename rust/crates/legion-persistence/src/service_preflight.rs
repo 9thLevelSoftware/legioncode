@@ -134,6 +134,7 @@ pub const V2_MIGRATION_MANIFEST: &[(i64, &str)] = &[
     (159, "CliOriginalSourceRestoration"),
     (160, "DecisionInvestigationProbe"),
     (161, "ProductDecisionImpactRevision"),
+    (162, "HarnessWorkbench"),
 ];
 
 /// Result emitted by [`run_service_preflight`], serializing to exact wire JSON with `"status"` first.

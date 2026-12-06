@@ -37,6 +37,7 @@ mod tasks_sessions_mcp;
 mod tasks_webhooks_mcp;
 mod vcs_git;
 mod vcs_review;
+pub(crate) mod workbench;
 mod workflow_board;
 mod workflow_board_cli_adoption;
 mod workflow_board_cli_component_assurance;
@@ -64,6 +65,7 @@ mod tests_scm_ops;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use legion_contracts::permissions::RpcCallerKind;
 use legion_persistence::ownership::format_iso8601_utc;
 use legion_protocol::rpc_codec::{RpcCauseReason, RpcExit};
 use rusqlite::Connection;
@@ -96,8 +98,19 @@ pub(super) use workflow_board_cli_decisions::{
 };
 pub(super) use workflow_board_cli_method_completion::dispatch_cli_method_completion;
 
-/// Dispatches a single unary WebSocket RPC call against live `legioncode serve` state.
+/// Dispatches a single unary WebSocket RPC call against live `legioncode serve` state as an interactive client.
+#[cfg(test)]
 pub(crate) async fn dispatch(state: &Arc<AppState>, tag: &str, payload: Value) -> RpcExit {
+    dispatch_with_caller(state, RpcCallerKind::Client, tag, payload).await
+}
+
+/// Dispatches a single unary WebSocket RPC call with explicit [`RpcCallerKind`] enforcement.
+pub(crate) async fn dispatch_with_caller(
+    state: &Arc<AppState>,
+    caller_kind: RpcCallerKind,
+    tag: &str,
+    payload: Value,
+) -> RpcExit {
     if let Some(method) = tag
         .strip_prefix("orchestration.v2.")
         .or_else(|| tag.strip_prefix("orchestration."))
@@ -169,6 +182,9 @@ pub(crate) async fn dispatch(state: &Arc<AppState>, tag: &str, payload: Value) -
         }
         _ if tag.starts_with("workflowBoard.") => {
             workflow_board::dispatch(state, tag, payload).await
+        }
+        _ if tag.starts_with("workbench.") => {
+            workbench::dispatch(state, caller_kind, tag, payload).await
         }
         "peerLinks.names"
         | "peerLinks.threadHistoryPage"

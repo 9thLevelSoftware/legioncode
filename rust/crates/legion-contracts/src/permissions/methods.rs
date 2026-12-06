@@ -451,5 +451,20 @@ define_ws_methods!(
         (WorkflowBoardAcceptCliOriginalSourceRestoration, "workflowBoard.acceptCliOriginalSourceRestoration"),
         (WorkflowBoardCompleteCliMethodCatalog, "workflowBoard.completeCliMethodCatalog"),
         (AgentFeedbackAnswerRequest, "agentFeedback.answerRequest"),
+        (WorkbenchGetContextPack, "workbench.getContextPack"),
+        (WorkbenchRefreshContextPack, "workbench.refreshContextPack"),
+        (WorkbenchGetHarnessHealth, "workbench.getHarnessHealth"),
+        (WorkbenchSetAutonomyMode, "workbench.setAutonomyMode"),
+        (
+            WorkbenchUpdateHarnessPolicy,
+            "workbench.updateHarnessPolicy"
+        ),
+        (WorkbenchQualifyRuntime, "workbench.qualifyRuntime"),
+        (WorkbenchListLessons, "workbench.listLessons"),
+        (WorkbenchProposeLesson, "workbench.proposeLesson"),
+        (WorkbenchResolveLesson, "workbench.resolveLesson"),
+        (WorkbenchListArchives, "workbench.listArchives"),
+        (WorkbenchArchiveRun, "workbench.archiveRun"),
+        (WorkbenchImportHermesYaml, "workbench.importHermesYaml"),
     ],
 );

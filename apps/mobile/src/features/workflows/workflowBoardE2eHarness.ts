@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 
 export interface MobileBoardCapabilitiesExtension {
   readonly projectWorkflowBoard?: boolean | undefined;
+  readonly harnessWorkbench?: boolean | undefined;
 }
 
 export type MobileBoardServerConfig = Omit<EnvironmentServerConfig, "environment"> & {
@@ -46,6 +47,7 @@ export interface MakeMobileBoardEnvironmentOptions {
   readonly phase?: EnvironmentConnectionPhase | undefined;
   readonly workflowsEnabled?: boolean | undefined;
   readonly projectWorkflowBoard?: boolean | undefined;
+  readonly harnessWorkbench?: boolean | undefined;
   readonly omitServerConfig?: boolean | undefined;
 }
 
@@ -167,6 +169,9 @@ export function makeMobileBoardEnvironment(
             capabilities: {
               ...rest.environment.capabilities,
               projectWorkflowBoard: options.projectWorkflowBoard ?? false,
+              ...(options.harnessWorkbench !== undefined
+                ? { harnessWorkbench: options.harnessWorkbench }
+                : {}),
             },
           },
         };
@@ -203,7 +208,8 @@ export function hasMobileProjectWorkflowBoardCapability(
   return environments.some(
     (env) =>
       env.connection.phase === "connected" &&
-      env.serverConfig?.environment.capabilities.projectWorkflowBoard === true,
+      (env.serverConfig?.environment.capabilities.projectWorkflowBoard === true ||
+        env.serverConfig?.environment.capabilities.harnessWorkbench === true),
   );
 }
 

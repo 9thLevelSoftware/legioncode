@@ -19,6 +19,7 @@ import {
 } from "./grade.ts";
 import {
   loadWorkflowBoardSources,
+  renderHarnessGuardAppend,
   renderStageBriefMarkdown,
   type WorkflowBoardSources,
 } from "./sourceLoader.ts";
@@ -69,12 +70,31 @@ const decodeBaselineRow = Schema.decodeUnknownSync(
 const isCodexModel = (model: string): boolean => model.startsWith("gpt-");
 
 const buildToolsForCase = (sources: WorkflowBoardSources, entry: WorkflowBoardEvalCase) => {
-  const mcpTools = sources.tools.map((tool) => ({
+  const mode = entry.harness?.autonomyMode;
+  if (mode === "manual") {
+    return [];
+  }
+  const boardTools = (
+    mode === "assist"
+      ? sources.tools.filter((tool) => tool.name.endsWith("workflow_board_read_brief"))
+      : sources.tools
+  ).map((tool) => ({
     name: tool.name,
     description: tool.description,
     input_schema: tool.inputSchema,
   }));
-  if (entry.stage === "execute") {
+  const wbTools = entry.harness?.exposeWorkbenchTools
+    ? (mode === "assist"
+        ? sources.workbenchTools.filter((tool) => tool.name.endsWith("workbench_read_context_pack"))
+        : sources.workbenchTools
+      ).map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        input_schema: tool.inputSchema,
+      }))
+    : [];
+  const mcpTools = [...boardTools, ...wbTools];
+  if (entry.stage === "execute" && mode !== "assist") {
     return [
       ...mcpTools,
       {
@@ -110,16 +130,23 @@ const buildSystemInstructions = (
   entry: WorkflowBoardEvalCase,
 ): string => {
   const briefMarkdown = renderStageBriefMarkdown(sources, entry.briefInput);
-  return [
+  const sections = [
     "You are an agent running inside a LegionCode Project Workflow Board stage thread.",
     `This thread is bound exclusively to card \`${entry.briefInput.cardId}\` in stage \`${entry.stage}\` (revision ${entry.briefInput.revision}).`,
     "Use `legion_workflow_board_read_brief` and `legion_workflow_board_propose` within your stage scope.",
     "Human approval, stage return, finding resolution, manual acceptance, and Ship delivery require authenticated human client actions and cannot be executed via MCP.",
-    "",
-    "<stage_brief>",
-    briefMarkdown.trim(),
-    "</stage_brief>",
-  ].join("\n");
+  ];
+  if (entry.harness?.enabled) {
+    sections.push(
+      "",
+      renderHarnessGuardAppend({
+        autonomyMode: entry.harness.autonomyMode,
+        humanGates: entry.harness.humanGates,
+      }),
+    );
+  }
+  sections.push("", "<stage_brief>", briefMarkdown.trim(), "</stage_brief>");
+  return sections.join("\n");
 };
 
 const buildRequestPayload = (
@@ -321,7 +348,13 @@ const main = Effect.gen(function* () {
   if (values.context) {
     const report = {
       tools: sources.tools.map((t) => ({ name: t.name, descriptionLength: t.description.length })),
+      workbenchTools: sources.workbenchTools.map((t) => ({
+        name: t.name,
+        descriptionLength: t.description.length,
+      })),
       forbiddenTopLevelKeyCount: sources.forbiddenTopLevelKeys.length,
+      workbenchForbiddenTopLevelKeyCount: sources.workbenchForbiddenTopLevelKeys.length,
+      preToolUseRuleIds: sources.preToolUseRuleIds,
       allowedStageKinds: sources.allowedStageKinds,
       stages: Object.values(sources.stages).map((s) => ({
         stage: s.stage,

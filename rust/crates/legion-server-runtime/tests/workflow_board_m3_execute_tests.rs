@@ -27,12 +27,12 @@ use legion_server_runtime::RuntimeOutboxExecutor;
 use m3_support::{m3_task, setup_approved_m3_card};
 use workflow_board_m2_support::{TestResult, setup_m2_board};
 
+#[path = "workflow_board_m3_support/missing_workspace.rs"]
+mod missing_workspace;
 #[path = "workflow_board_m3_support/retirement.rs"]
 mod retirement;
 #[path = "workflow_board_m3_support/testing_order.rs"]
 mod testing_order;
-#[path = "workflow_board_m3_support/missing_workspace.rs"]
-mod missing_workspace;
 
 #[tokio::test]
 async fn removed_worktree_keeps_history_inspectable_and_blocks_activation() -> TestResult {

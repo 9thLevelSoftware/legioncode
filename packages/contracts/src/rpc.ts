@@ -247,6 +247,32 @@ import {
   WorkflowCardDetail,
 } from "./workflowBoard.ts";
 import {
+  ArchiveBundleRecord,
+  ContextPackReport,
+  HarnessHealthReport,
+  HermesYamlImportInput,
+  HermesYamlImportResult,
+  LessonProposal,
+  RuntimeQualificationRecord,
+  WorkbenchArchiveRunInput,
+  WorkbenchGetContextPackInput,
+  WorkbenchGetHarnessHealthInput,
+  WorkbenchListArchivesInput,
+  WorkbenchListArchivesResult,
+  WorkbenchListLessonsInput,
+  WorkbenchListLessonsResult,
+  WorkbenchProposeLessonInput,
+  WorkbenchQualifyRuntimeInput,
+  WorkbenchRefreshContextPackInput,
+  WorkbenchRequestError,
+  WorkbenchResolveLessonInput,
+  WorkbenchResolveLessonResult,
+  WorkbenchSetAutonomyModeInput,
+  WorkbenchSetAutonomyModeResult,
+  WorkbenchUpdateHarnessPolicyInput,
+  WorkbenchUpdateHarnessPolicyResult,
+} from "./workbench.ts";
+import {
   ProductTargetCommandInput,
   ProductIntentBundle,
   ProductTargetRequestError,
@@ -950,6 +976,19 @@ export const WS_METHODS = {
   workflowBoardGetCardDiff: "workflowBoard.getCardDiff",
   workflowBoardPreviewCliImport: "workflowBoard.previewCliImport",
   workflowBoardApplyCliImport: "workflowBoard.applyCliImport",
+
+  workbenchGetContextPack: "workbench.getContextPack",
+  workbenchRefreshContextPack: "workbench.refreshContextPack",
+  workbenchGetHarnessHealth: "workbench.getHarnessHealth",
+  workbenchSetAutonomyMode: "workbench.setAutonomyMode",
+  workbenchUpdateHarnessPolicy: "workbench.updateHarnessPolicy",
+  workbenchQualifyRuntime: "workbench.qualifyRuntime",
+  workbenchListLessons: "workbench.listLessons",
+  workbenchProposeLesson: "workbench.proposeLesson",
+  workbenchResolveLesson: "workbench.resolveLesson",
+  workbenchListArchives: "workbench.listArchives",
+  workbenchArchiveRun: "workbench.archiveRun",
+  workbenchImportHermesYaml: "workbench.importHermesYaml",
   workflowBoardAdoptAssessedCliDraft: "workflowBoard.adoptAssessedCliDraft",
   workflowBoardConfirmCliSpecMapping: "workflowBoard.confirmCliSpecMapping",
   workflowBoardConfirmCliPlanMapping: "workflowBoard.confirmCliPlanMapping",
@@ -2920,6 +2959,77 @@ const WsWorkflowBoardApplyCliImportRpc = Rpc.make(WS_METHODS.workflowBoardApplyC
   error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsWorkbenchGetContextPackRpc = Rpc.make(WS_METHODS.workbenchGetContextPack, {
+  payload: WorkbenchGetContextPackInput,
+  success: ContextPackReport,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkbenchRefreshContextPackRpc = Rpc.make(WS_METHODS.workbenchRefreshContextPack, {
+  payload: WorkbenchRefreshContextPackInput,
+  success: ContextPackReport,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkbenchGetHarnessHealthRpc = Rpc.make(WS_METHODS.workbenchGetHarnessHealth, {
+  payload: WorkbenchGetHarnessHealthInput,
+  success: HarnessHealthReport,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkbenchSetAutonomyModeRpc = Rpc.make(WS_METHODS.workbenchSetAutonomyMode, {
+  payload: WorkbenchSetAutonomyModeInput,
+  success: WorkbenchSetAutonomyModeResult,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkbenchUpdateHarnessPolicyRpc = Rpc.make(WS_METHODS.workbenchUpdateHarnessPolicy, {
+  payload: WorkbenchUpdateHarnessPolicyInput,
+  success: WorkbenchUpdateHarnessPolicyResult,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkbenchQualifyRuntimeRpc = Rpc.make(WS_METHODS.workbenchQualifyRuntime, {
+  payload: WorkbenchQualifyRuntimeInput,
+  success: RuntimeQualificationRecord,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkbenchListLessonsRpc = Rpc.make(WS_METHODS.workbenchListLessons, {
+  payload: WorkbenchListLessonsInput,
+  success: WorkbenchListLessonsResult,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkbenchProposeLessonRpc = Rpc.make(WS_METHODS.workbenchProposeLesson, {
+  payload: WorkbenchProposeLessonInput,
+  success: LessonProposal,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkbenchResolveLessonRpc = Rpc.make(WS_METHODS.workbenchResolveLesson, {
+  payload: WorkbenchResolveLessonInput,
+  success: WorkbenchResolveLessonResult,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkbenchListArchivesRpc = Rpc.make(WS_METHODS.workbenchListArchives, {
+  payload: WorkbenchListArchivesInput,
+  success: WorkbenchListArchivesResult,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkbenchArchiveRunRpc = Rpc.make(WS_METHODS.workbenchArchiveRun, {
+  payload: WorkbenchArchiveRunInput,
+  success: ArchiveBundleRecord,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkbenchImportHermesYamlRpc = Rpc.make(WS_METHODS.workbenchImportHermesYaml, {
+  payload: HermesYamlImportInput,
+  success: HermesYamlImportResult,
+  error: Schema.Union([WorkbenchRequestError, EnvironmentAuthorizationError]),
+});
 const WsWorkflowBoardAdoptAssessedCliDraftRpc = Rpc.make(
   WS_METHODS.workflowBoardAdoptAssessedCliDraft,
   {
@@ -3693,6 +3803,18 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowBoardGetCardDiffRpc,
   WsWorkflowBoardPreviewCliImportRpc,
   WsWorkflowBoardApplyCliImportRpc,
+  WsWorkbenchGetContextPackRpc,
+  WsWorkbenchRefreshContextPackRpc,
+  WsWorkbenchGetHarnessHealthRpc,
+  WsWorkbenchSetAutonomyModeRpc,
+  WsWorkbenchUpdateHarnessPolicyRpc,
+  WsWorkbenchQualifyRuntimeRpc,
+  WsWorkbenchListLessonsRpc,
+  WsWorkbenchProposeLessonRpc,
+  WsWorkbenchResolveLessonRpc,
+  WsWorkbenchListArchivesRpc,
+  WsWorkbenchArchiveRunRpc,
+  WsWorkbenchImportHermesYamlRpc,
   WsWorkflowBoardAdoptAssessedCliDraftRpc,
   WsWorkflowBoardConfirmCliSpecMappingRpc,
   WsWorkflowBoardConfirmCliPlanMappingRpc,

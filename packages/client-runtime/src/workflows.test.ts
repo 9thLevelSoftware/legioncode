@@ -12,6 +12,7 @@ import {
   buildWorkflowTimeline,
   defaultWorkflowListTab,
   defaultWorkflowRunId,
+  extractGoalLoopSummary,
   groupWorkflowRuns,
   listedWorkflowRuns,
   readWorkflowQuestion,
@@ -517,5 +518,55 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("- See [the issue](https://x.test/2) first")).toBe(
       "See the issue first",
     );
+  });
+});
+
+describe("extractGoalLoopSummary", () => {
+  it("extracts bounded repair budget, sticky limit status, human gates, and checkpoint cursors", () => {
+    const summary = extractGoalLoopSummary({
+      run: run("goal-1", {
+        status: "paused",
+        result: {
+          status: "REPAIR_LIMIT_REACHED",
+          repairsUsed: 2,
+          maxRepairs: 2,
+          turnsUsed: 6,
+          triggeredHumanGates: ["auth", "permissions"],
+          summary: "Typecheck still failing after 2 repair attempts.",
+          cursors: [
+            {
+              goalName: "implement",
+              phase: "generator",
+              turnIndex: 2,
+              repairIndex: 1,
+              journalSeq: 14,
+              entryKey: "goal/implement/cursor/2",
+              checkpointRef: "refs/legion/checkpoints/goal-1/seq-14",
+            },
+          ],
+        },
+      }),
+    });
+    expect(summary).toEqual({
+      status: "REPAIR_LIMIT_REACHED",
+      repairsUsed: 2,
+      maxRepairs: 2,
+      turnsUsed: 6,
+      repairLimitReached: true,
+      triggeredHumanGates: ["auth", "permissions"],
+      summary: "Typecheck still failing after 2 repair attempts.",
+      cursors: [
+        {
+          goalName: "implement",
+          phase: "generator",
+          turnIndex: 2,
+          repairIndex: 1,
+          journalSeq: 14,
+          entryKey: "goal/implement/cursor/2",
+          checkpointRef: "refs/legion/checkpoints/goal-1/seq-14",
+        },
+      ],
+      checkpointRefs: ["refs/legion/checkpoints/goal-1/seq-14"],
+    });
   });
 });

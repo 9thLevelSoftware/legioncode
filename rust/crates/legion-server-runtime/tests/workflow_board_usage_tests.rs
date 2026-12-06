@@ -8,7 +8,8 @@ use support::{TestResult, replay_model, setup_m2_board};
 mod later;
 
 #[tokio::test]
-async fn usage_itemizes_exact_later_native_attempts_without_unrelated_turns_or_unknown_zeroes() -> TestResult {
+async fn usage_itemizes_exact_later_native_attempts_without_unrelated_turns_or_unknown_zeroes()
+-> TestResult {
     Box::pin(later::prove_later_attempts()).await
 }
 

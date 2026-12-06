@@ -221,6 +221,7 @@ async fn launch_execute_stage(
         save_execute_start_baseline(env, card_id, &prep.card_dir, &stage_run_row.id, base)?;
     }
     save_testing_order_start(env, &stage_run_row, testing_order.as_ref())?;
+    ensure_card_verification_manifest(ctx, &prep.card_dir);
 
     let payload = build_execute_stage_payload(
         env,
@@ -662,4 +663,17 @@ async fn launch_review_stage(
         &thread_id,
         notify_project,
     )
+}
+
+fn ensure_card_verification_manifest(ctx: &M3LaunchContext, card_dir: &Path) {
+    let (ws_root, planning, now_iso) = (&ctx.ws_root, &ctx.exec.planning, &ctx.now_iso);
+    if crate::protected_inputs::load_verification_manifest(card_dir).is_none() {
+        let _ = crate::protected_inputs::capture_and_save_verification_manifest(
+            ws_root,
+            card_dir,
+            Some(planning),
+            &[],
+            now_iso,
+        );
+    }
 }

@@ -85,7 +85,7 @@ pub(super) async fn prove(
             .is_err()
     );
     assert_custody(context, &query, &next, &returned)?;
-    source_return_archive::prove(context,actor)?;
+    source_return_archive::prove(context, actor)?;
     source_reopen_guard_tests::edit_after_reopen(context, next.revision).await?;
     eprintln!(
         "CLI_REVIEWED_SOURCE_REOPEN nonAbaEpoch=true unchangedSpec=true freshSpecPlanApproved=true rollbackReplay=true noSourceWrites=true"

@@ -78,7 +78,7 @@ pub struct WorkflowBoardCliSourceFileChange {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBoardPreviewCliImportResult {
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistance_history: Option<super::WorkflowBoardCliAssistanceHistory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adoption_compatibility: Option<super::WorkflowBoardCliAdoptionCompatibility>,

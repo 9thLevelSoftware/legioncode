@@ -277,7 +277,11 @@ pub(super) fn static_server_scope(method: &WsMethod) -> Option<EnvironmentScope>
         | WsMethod::WorkflowBoardAssessIntakeSources
         | WsMethod::WorkflowBoardGetArtifact
         | WsMethod::WorkflowBoardGetReviewRemediation
-        | WsMethod::WorkflowBoardGetCardDiff => Some(EnvironmentScope::OrchestrationRead),
+        | WsMethod::WorkflowBoardGetCardDiff
+        | WsMethod::WorkbenchGetContextPack
+        | WsMethod::WorkbenchGetHarnessHealth
+        | WsMethod::WorkbenchListLessons
+        | WsMethod::WorkbenchListArchives => Some(EnvironmentScope::OrchestrationRead),
 
         WsMethod::ProjectsMutate
         | WsMethod::ProjectsEnsureScratch
@@ -368,6 +372,14 @@ pub(super) fn static_server_scope(method: &WsMethod) -> Option<EnvironmentScope>
         | WsMethod::WorkflowBoardReturnCliSourceForRevision
         | WsMethod::WorkflowBoardAcceptCliOriginalSourceRestoration
         | WsMethod::WorkflowBoardCompleteCliMethodCatalog
+        | WsMethod::WorkbenchRefreshContextPack
+        | WsMethod::WorkbenchSetAutonomyMode
+        | WsMethod::WorkbenchUpdateHarnessPolicy
+        | WsMethod::WorkbenchQualifyRuntime
+        | WsMethod::WorkbenchProposeLesson
+        | WsMethod::WorkbenchResolveLesson
+        | WsMethod::WorkbenchArchiveRun
+        | WsMethod::WorkbenchImportHermesYaml
         | WsMethod::AgentFeedbackAnswerRequest => Some(EnvironmentScope::OrchestrationOperate),
 
         WsMethod::Custom(raw) => static_custom_scope(raw),

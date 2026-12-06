@@ -112,6 +112,8 @@ pub enum JsSuspendedOp {
         timeout_ms: Option<i64>,
     },
     #[serde(rename_all = "camelCase")]
+    GoalLoop { name: String, opts: Value },
+    #[serde(rename_all = "camelCase")]
     StepAsync {
         #[serde(default)]
         step: String,

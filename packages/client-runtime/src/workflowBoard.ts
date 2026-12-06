@@ -18,6 +18,8 @@ export {
 } from "./workflowBoardArchive.ts";
 
 import {
+  type HarnessHealthReport,
+  type HumanGateCategory,
   AcceptanceMethodCatalog,
   PositiveInt,
   type ExecutionObjectiveProjection,
@@ -82,6 +84,7 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 import { errorDisplayMessage } from "./errors/translatable.ts";
+import { detectTouchedHumanGates } from "./workbench.ts";
 
 export const WORKFLOW_BOARD_STAGES: readonly WorkflowBoardStage[] = [
   "spec",
@@ -1751,6 +1754,25 @@ export function resolveFixPointerNavigation(
         targetId: pointer.targetId,
       };
   }
+}
+
+export function collectCardBlastRadiusGates(input: {
+  readonly card: Pick<WorkflowCardDetail, "stage" | "status" | "plan" | "tasks" | "deliveryStatus">;
+  readonly diffPaths?: ReadonlyArray<string> | undefined;
+  readonly harnessHealth?: Pick<HarnessHealthReport, "activeHumanGates"> | null | undefined;
+}): ReadonlyArray<HumanGateCategory> {
+  const contractPaths = detailTaskContracts(input.card).flatMap((task) => task.filesAllowed);
+  const paths = [...contractPaths, ...(input.diffPaths ?? [])];
+  const explicit: HumanGateCategory[] = [...(input.harnessHealth?.activeHumanGates ?? [])];
+  if (
+    input.card.stage === "ship" &&
+    input.card.status !== "completed" &&
+    input.card.deliveryStatus !== "shipped" &&
+    !explicit.includes("delivery_ship")
+  ) {
+    explicit.push("delivery_ship");
+  }
+  return detectTouchedHumanGates(paths, explicit);
 }
 
 export function workflowBoardAssuranceLevelLabel(

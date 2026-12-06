@@ -92,9 +92,19 @@ impl ProjectWorkflowBoardService {
         let planning =
             legion_persistence::workflow_board_repo::get_card_planning_detail(&conn, card)
                 .map_err(map_repo_err)?;
-        let proposed_digest = legion_workflows::sha256_prefixed(&serde_json::to_vec(&input.graph).map_err(|error| internal(error.to_string()))?);
-        let prior_graph = legion_persistence::workflow_board_repo::decision_graph::get(&conn, card).map_err(map_repo_err)?;
-        let _product_guard = crate::workflow_board_product_source_admission::admit(orchestrator, &conn, &planning.card_detail.card, prior_graph.as_ref().is_none_or(|record| record.digest != proposed_digest))?;
+        let proposed_digest = legion_workflows::sha256_prefixed(
+            &serde_json::to_vec(&input.graph).map_err(|error| internal(error.to_string()))?,
+        );
+        let prior_graph = legion_persistence::workflow_board_repo::decision_graph::get(&conn, card)
+            .map_err(map_repo_err)?;
+        let _product_guard = crate::workflow_board_product_source_admission::admit(
+            orchestrator,
+            &conn,
+            &planning.card_detail.card,
+            prior_graph
+                .as_ref()
+                .is_none_or(|record| record.digest != proposed_digest),
+        )?;
         crate::workflow_board_types::check_revision(
             card,
             planning.card_detail.card.revision,

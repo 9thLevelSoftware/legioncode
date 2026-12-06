@@ -210,6 +210,47 @@ Open **CLI assistance history** to inspect the original guidance mode, source cu
 - **Historical acceptance receipt** shows the original CLI observation and recorded method selection. When the source has no evidence boundary, it appears as unrecorded. Revalidate historical evidence before relying on it for native acceptance.
 - **Source planning strategy** shows the original outcomes, investigation or migration references, and inspected prerequisite digests. Resolve missing references and changed prerequisites before relying on the strategy.
 
+## Use the workbench
+
+Inside a project, the board header also switches between **Overview & Control** (the board described above), **Loop DAG & Runs**, **Harness & Context**, and **Codify & Archive**. The extra layers appear when the server supports the workbench.
+
+## Set autonomy modes
+
+Each project has an **Autonomy mode** that governs what agent threads may do without asking:
+
+- **Manual**: Disables autonomous MCP tool execution so agents advise while you run edits and checks yourself.
+- **Assist**: Restricts agents to read-only workspace, card brief, and context-pack inspection.
+- **Delegate**: Allows scoped task edits, worktree diffs, and verification checks within the active contract, pausing at stage approvals and human gates.
+- **Automate**: Runs bounded goal and repair loops end to end once runtime qualification passes, still pausing whenever a blast-radius human gate is reached.
+
+Only an authenticated client session can change the autonomy mode; agents cannot escalate their own mode.
+
+## Inspect context packs and harness health
+
+Open **Harness & Context** to verify what agents see and what guardrails enforce before starting a loop:
+
+- **Context packs**: Reports root `AGENTS.md` / `CLAUDE.md` line counts against the ~150-line repo-map budget, flags broken relative documentation links, lists loaded skills and scoped MCP tool counts for the current autonomy mode, and warns on stale sources or oversized excerpts. Refresh the pack after editing project instructions.
+- **`.harness/` policy and `aegis` canary**: Reads `.harness/policy.json`, `.harness/metrics.jsonl`, `.harness/memory/bugs/`, and `.harness/hook_tests/`. When the `aegis` CLI (`ah`) is installed on the server's `PATH`, LegionCode runs `ah doctor` and `ah stats` canary checks; when `ah` is not installed, native PreToolUse command and path guards enforce parity (blocking destructive root deletes, `--no-verify`, lint or test config tampering, and direct `.harness/` edits). Only you can update `.harness/policy.json` overrides (`allow`, `ask`, `deny`, `off`) from the client.
+- **Runtime qualification and protected inputs**: Probes each provider executable, version, SHA-256 digest, and sandbox backend (`bwrap`, `seatbelt`, `docker`, or `copy`) before admitting **Automate** runs. Declared verification inputs (such as test files and lint or TypeScript configs) are checksummed before execution so candidate tampering fails verification.
+- **Computational and inferential sensors**: Deterministic **Computational** sensors (typecheck, lint, hook fixtures, and argv checks) run first and report separately from **Inferential** sensors (fresh-thread independent code review and model evals), ensuring a clean review summary never hides a failing check.
+- **Blast-radius human gates**: Changes or contracts touching **Auth**, **Payments**, **Permissions**, **Destructive migrations** (such as `DROP TABLE` or `TRUNCATE`), **Delivery ship**, or **Codify promote** pause autonomous progress and wait for your explicit confirmation.
+
+## Run loops, import YAML, and replay checkpoints
+
+In **Loop DAG & Runs**, launch stage tasks, custom `.legion/workflows/` definitions, or bounded **Planner → Generator → Evaluator** goal loops:
+
+- **Bounded repair limits**: When computational sensors or the independent evaluator report failures, the loop feeds structured file, rule, and `"Do instead:"` fix guidance into bounded repair attempts. Once a run hits its repair budget, it halts in **Repair limit reached**; pausing, resuming, or rewinding does not reset used repair attempts.
+- **Import `hermes-workflows` YAML**: Choose **Import YAML workflow** to validate and save `hermes-workflows` `.yaml` / `.yml` DAG definitions (`pass`, `switch`, `agent_task`, `wait`, `parallel`, `join`, `subworkflow`, `fail`, triggers, `result_contract`, and `goal_mode`) alongside TypeScript workflow files.
+- **Checkpoint replay and delivery**: Every loop phase and sensor pass links its journal step to a Git [snapshot](./snap-shot.md) so you can inspect the exact worktree diff at that turn or retry from an earlier clean checkpoint. When checks, independent review findings, and acceptance observations are satisfied in **Ship**, choose **Approve delivery** to record a snapshot-bound **Delivery receipt**. Use [source control](./source-control.md) to commit, push, or create a pull request when ready.
+
+## Review Codify lessons, entropy cleanup, and archives
+
+Open **Codify & Archive** to turn repeated failures into durable guardrails and seal finished work:
+
+- **Codify proposals**: Recurring PreToolUse denials, repeated check failures, and review findings synthesize **Lesson proposals** with unified diffs targeting `AGENTS.md`, custom lint rules, `.harness/policy.json`, hook test fixtures, skills, or eval cases. Agents can also propose lessons, but proposals never write files on their own; review the diff and choose **Approve**, **Apply**, or **Dismiss**.
+- **Scheduled `entropy-cleanup`**: Enable the built-in `entropy-cleanup` scheduled workflow to scan for dead code, lint drift, and stale documentation links on a recurring cadence. Detected drift opens a reviewable worktree patch in the workbench and never auto-commits or auto-merges.
+- **Archive vault**: Choose **Archive run** on a completed card or workflow run to seal its contract, context pack, check receipts, review report, patch, and delivery receipt into an immutable SHA-256 manifest bundle under `.legion/archives/<archive-id>/`, moving it out of the active queue while keeping full provenance queryable.
+
 ## On mobile
 
 Enable **Settings → Labs → Workflows** for the machine, then open **Workflow board** from the thread list filter bar or menu, a project's overview in **Settings → Projects**, or the command palette (`Cmd+K` on iPad).
@@ -217,3 +258,5 @@ Enable **Settings → Labs → Workflows** for the machine, then open **Workflow
 On mobile you can switch between **Spec**, **Plan**, **Execute**, **Ship**, and **Completed**, inspect artifacts, **Worktree diff**, and **History**, open **Linked threads**, confirm a saved CLI Spec or Plan mapping, run **Approve spec**, **Approve plan**, **Resolve finding**, **Save observation**, and **Accept change**, **Pause** / **Resume** / **Reconcile & resume**, retry failed or stale steps, and **Return for revision**. On a supported environment, you can bind and run a trusted component validator on an adopted card. Card creation, Spec and Plan authoring, HTML wireframe previews, CLI project import, and acknowledging blocking imported CLI policies remain on desktop and web.
 
 The board shows the selected project's accepted target and capabilities without linked cards. On supported servers, **Verification & Release** shows the current release candidate and how many accepted capabilities have been delivered, verified, or remain open. Open **Inspect objective** to authorize and inspect post-inclusion release Checks. Use **Native integration ref** and **Integration ref recovery** to inspect ref receipts and interrupted attempts.
+
+On mobile you can also inspect read-only **Autonomy mode**, **Qualification**, **Computational** and **Inferential** sensor readiness, **Context pack** budget summaries, and active **Blast-radius human gates**. Editing workflow YAML or DAG definitions and updating `.harness/policy.json` remain on web and desktop.

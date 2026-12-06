@@ -55,6 +55,10 @@
       "types": "./src/workflowBoard.ts",
       "default": "./src/workflowBoard.ts"
     },
+    "./workbench": {
+      "types": "./src/workbench.ts",
+      "default": "./src/workbench.ts"
+    },
     "./locales": {
       "types": "./src/locales.ts",
       "default": "./src/locales.ts"
@@ -462,6 +466,10 @@
     "./state/workflow-board": {
       "types": "./src/state/workflowBoard.ts",
       "default": "./src/state/workflowBoard.ts"
+    },
+    "./state/workbench": {
+      "types": "./src/state/workbench.ts",
+      "default": "./src/state/workbench.ts"
     },
     "./state/composer-dispatch": {
       "types": "./src/state/composerDispatch.ts",

@@ -14,6 +14,7 @@ use legion_shared::frame_parts::FramePartAssembler;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 
+use super::super::dispatch_unary_ws_rpc;
 use super::auth::WsPrincipal;
 use super::frame_parts::{InboundAssembly, assemble_inbound_text, encode_server_texts};
 use super::stream_ctx::{ActiveMap, ActiveRequest, ClientGuard, OutboundItem, StreamContext};
@@ -438,6 +439,6 @@ async fn dispatch_socket_request(ctx: StreamContext, tag: &str, payload: Value) 
         "workflowBoard.runLocalDelivery" | "workflowBoard.reconcileLocalDelivery" => {
             rpc::dispatch_local_delivery(state, actor, session, tag, payload)
         }
-        _ => super::super::dispatch_unary_ws_rpc(state, tag, payload).await,
+        _ => dispatch_unary_ws_rpc(state, ctx.principal.caller_kind, tag, payload).await,
     }
 }

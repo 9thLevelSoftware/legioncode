@@ -46,6 +46,8 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { isWorkbenchLayer, type WorkbenchLayer } from "../workbench/workbench.logic";
+import { readWorkflowPane, type WorkflowPaneState } from "../workflows/workflowPane.logic";
 
 import {
   getDefaultProviderInstanceModel,
@@ -84,7 +86,7 @@ export type WorkflowBoardTab =
   | "release"
   | WorkflowBoardStage;
 
-export interface WorkflowBoardSearch {
+export interface WorkflowBoardSearch extends WorkflowPaneState {
   readonly env?: string;
   readonly projectId?: ProjectId;
   readonly card?: string;
@@ -94,6 +96,10 @@ export interface WorkflowBoardSearch {
   readonly release?: boolean;
   readonly decisions?: boolean;
   readonly decision?: string;
+  readonly layer?: WorkbenchLayer;
+  readonly run?: string;
+  readonly definitions?: boolean;
+  readonly file?: string;
 }
 
 const VALID_STAGES = new Set<WorkflowBoardStage>(["spec", "plan", "execute", "ship"]);
@@ -120,6 +126,15 @@ export function parseWorkflowBoardSearch(raw: Record<string, unknown>): Workflow
     ...(raw.decisions === true || raw.decisions === "true" ? { decisions: true } : {}),
     ...(typeof raw.decision === "string" && raw.decision.trim() !== ""
       ? { decision: raw.decision.trim().slice(0, 200) }
+      : {}),
+    ...(isWorkbenchLayer(raw.layer) ? { layer: raw.layer } : {}),
+    ...(typeof raw.run === "string" && raw.run.trim() !== ""
+      ? { run: raw.run.trim().slice(0, 200) }
+      : {}),
+    ...readWorkflowPane(raw.pane, raw.tab),
+    ...(raw.definitions === true || raw.definitions === "true" ? { definitions: true } : {}),
+    ...(typeof raw.file === "string" && raw.file.trim() !== ""
+      ? { file: raw.file.trim().slice(0, 200) }
       : {}),
   };
 }

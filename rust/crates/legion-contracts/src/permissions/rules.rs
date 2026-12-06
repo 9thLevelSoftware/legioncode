@@ -64,7 +64,11 @@ pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope
         | WsMethod::WorkflowBoardAssessIntakeSources
         | WsMethod::WorkflowBoardGetArtifact
         | WsMethod::WorkflowBoardGetReviewRemediation
-        | WsMethod::WorkflowBoardGetCardDiff => Some(EnvironmentScope::OrchestrationRead),
+        | WsMethod::WorkflowBoardGetCardDiff
+        | WsMethod::WorkbenchGetContextPack
+        | WsMethod::WorkbenchGetHarnessHealth
+        | WsMethod::WorkbenchListLessons
+        | WsMethod::WorkbenchListArchives => Some(EnvironmentScope::OrchestrationRead),
         WsMethod::PullRequestsRunAction
         | WsMethod::PullRequestsUpdate
         | WsMethod::PullRequestsComment
@@ -164,6 +168,14 @@ pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope
         | WsMethod::WorkflowBoardReturnCliSourceForRevision
         | WsMethod::WorkflowBoardAcceptCliOriginalSourceRestoration
         | WsMethod::WorkflowBoardCompleteCliMethodCatalog
+        | WsMethod::WorkbenchRefreshContextPack
+        | WsMethod::WorkbenchSetAutonomyMode
+        | WsMethod::WorkbenchUpdateHarnessPolicy
+        | WsMethod::WorkbenchQualifyRuntime
+        | WsMethod::WorkbenchProposeLesson
+        | WsMethod::WorkbenchResolveLesson
+        | WsMethod::WorkbenchArchiveRun
+        | WsMethod::WorkbenchImportHermesYaml
         | WsMethod::AgentFeedbackAnswerRequest => Some(EnvironmentScope::OrchestrationOperate),
         WsMethod::ProjectsWriteFile => Some(EnvironmentScope::FilesystemWrite),
         WsMethod::GuestShareCreate

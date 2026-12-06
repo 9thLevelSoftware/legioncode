@@ -1,6 +1,7 @@
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import {
+  HumanGateCategory,
   type IssueRef,
   type PullRequestRef,
   WorkflowIssueAddress,
@@ -767,4 +768,159 @@ export function workflowOneLine(text: string): string {
     .replace(/(\*\*|__|\*|_)(\S(?:.*?\S)?)\1/g, "$2");
   const end = plain.search(/[.!?](\s|$)/);
   return end === -1 ? plain : plain.slice(0, end + 1);
+}
+
+const isHumanGateCategory = Schema.is(HumanGateCategory);
+
+export interface GoalLoopCheckpointCursorView {
+  readonly goalName: string;
+  readonly phase: string;
+  readonly turnIndex: number;
+  readonly repairIndex: number;
+  readonly journalSeq: number;
+  readonly entryKey: string;
+  readonly checkpointRef: string | null;
+}
+
+export interface GoalLoopRunSummary {
+  readonly status: string;
+  readonly repairsUsed: number;
+  readonly maxRepairs: number;
+  readonly turnsUsed: number;
+  readonly repairLimitReached: boolean;
+  readonly triggeredHumanGates: ReadonlyArray<HumanGateCategory>;
+  readonly summary: string | null;
+  readonly cursors: ReadonlyArray<GoalLoopCheckpointCursorView>;
+  readonly checkpointRefs: ReadonlyArray<string>;
+}
+
+function parseGoalCursor(raw: unknown): GoalLoopCheckpointCursorView | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const goalName = field(raw, "goalName");
+  const phase = field(raw, "phase");
+  const turnIndex = field(raw, "turnIndex");
+  const repairIndex = field(raw, "repairIndex");
+  const journalSeq = field(raw, "journalSeq");
+  const entryKey = field(raw, "entryKey");
+  const checkpointRef = field(raw, "checkpointRef");
+  if (
+    typeof goalName !== "string" ||
+    typeof phase !== "string" ||
+    typeof turnIndex !== "number" ||
+    typeof repairIndex !== "number" ||
+    typeof journalSeq !== "number" ||
+    typeof entryKey !== "string"
+  ) {
+    return null;
+  }
+  return {
+    goalName,
+    phase,
+    turnIndex,
+    repairIndex,
+    journalSeq,
+    entryKey,
+    checkpointRef:
+      typeof checkpointRef === "string" && checkpointRef.trim() !== ""
+        ? checkpointRef.trim()
+        : null,
+  };
+}
+
+function parseGoalOutcomePayload(
+  value: unknown,
+): Omit<GoalLoopRunSummary, "checkpointRefs"> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const status = field(value, "status");
+  const repairsUsed = field(value, "repairsUsed");
+  const maxRepairs = field(value, "maxRepairs");
+  const turnsUsed = field(value, "turnsUsed");
+  if (
+    typeof status !== "string" ||
+    typeof repairsUsed !== "number" ||
+    typeof maxRepairs !== "number"
+  ) {
+    return null;
+  }
+  const rawGates = field(value, "triggeredHumanGates");
+  const triggeredHumanGates = Array.isArray(rawGates)
+    ? rawGates.filter((entry): entry is HumanGateCategory => isHumanGateCategory(entry))
+    : [];
+  const rawCursors = field(value, "cursors");
+  const cursors = Array.isArray(rawCursors)
+    ? rawCursors
+        .map(parseGoalCursor)
+        .filter((cursor): cursor is GoalLoopCheckpointCursorView => cursor !== null)
+    : [];
+  const summary = field(value, "summary");
+  return {
+    status,
+    repairsUsed,
+    maxRepairs,
+    turnsUsed: typeof turnsUsed === "number" ? turnsUsed : 0,
+    repairLimitReached: status === "REPAIR_LIMIT_REACHED" || repairsUsed >= maxRepairs,
+    triggeredHumanGates,
+    summary: typeof summary === "string" && summary.trim() !== "" ? summary.trim() : null,
+    cursors,
+  };
+}
+
+export function extractGoalLoopSummary(input: {
+  readonly run: Pick<WorkflowRun, "result" | "detail" | "pauses">;
+  readonly steps?: ReadonlyArray<Pick<WorkflowStep, "name" | "result">> | undefined;
+  readonly references?:
+    | ReadonlyArray<Pick<WorkflowRunReference, "kind" | "key" | "title">>
+    | undefined;
+}): GoalLoopRunSummary | null {
+  const candidates: unknown[] = [
+    input.run.result,
+    ...(input.steps ?? []).map((stepItem) => stepItem.result).reverse(),
+  ];
+  let parsed: Omit<GoalLoopRunSummary, "checkpointRefs"> | null = null;
+  for (const candidate of candidates) {
+    parsed = parseGoalOutcomePayload(candidate);
+    if (parsed !== null) break;
+  }
+
+  const refCheckpoints = (input.references ?? [])
+    .filter((ref) => ref.kind === "checkpoint" || ref.key.startsWith("refs/legion/checkpoints/"))
+    .map((ref) => (ref.key.trim() !== "" ? ref.key.trim() : ref.title.trim()))
+    .filter((ref) => ref.length > 0);
+
+  if (parsed === null) {
+    if ((input.run.detail ?? "").includes("REPAIR_LIMIT_REACHED")) {
+      return {
+        status: "REPAIR_LIMIT_REACHED",
+        repairsUsed: Math.max(1, input.run.pauses),
+        maxRepairs: Math.max(1, input.run.pauses),
+        turnsUsed: 0,
+        repairLimitReached: true,
+        triggeredHumanGates: [],
+        summary: input.run.detail,
+        cursors: [],
+        checkpointRefs: [...new Set(refCheckpoints)],
+      };
+    }
+    return refCheckpoints.length > 0
+      ? {
+          status: "RUNNING",
+          repairsUsed: 0,
+          maxRepairs: 2,
+          turnsUsed: 0,
+          repairLimitReached: false,
+          triggeredHumanGates: [],
+          summary: null,
+          cursors: [],
+          checkpointRefs: [...new Set(refCheckpoints)],
+        }
+      : null;
+  }
+
+  const cursorCheckpoints = parsed.cursors
+    .map((cursor) => cursor.checkpointRef)
+    .filter((ref): ref is string => ref !== null);
+  return {
+    ...parsed,
+    checkpointRefs: [...new Set([...cursorCheckpoints, ...refCheckpoints])],
+  };
 }

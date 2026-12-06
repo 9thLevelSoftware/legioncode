@@ -76,6 +76,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { workflowBoard } from "../../state/workflowBoard";
 
 import { openSettings } from "../settings/settings-navigation";
+import { HarnessReadinessSummaryCard } from "./WorkflowCardInspectSections";
 
 import {
   MOBILE_BOARD_STAGE_FILTERS,
@@ -879,6 +880,11 @@ export function WorkflowBoardRouteScreen({ route }: StaticScreenProps<WorkflowBo
     : routeTargetKey;
 
   const canReadBoard = useAtomValue(workflowBoard.readPermissionAtom(activeEnvironmentId));
+  const canReadHarnessHealth = useAtomValue(
+    workflowBoard.harnessHealth
+      ? workflowBoard.harnessHealth.permissionAtom(activeEnvironmentId)
+      : workflowBoard.readPermissionAtom(activeEnvironmentId),
+  );
 
   const boardEnabled =
     !target.loading &&
@@ -932,6 +938,18 @@ export function WorkflowBoardRouteScreen({ route }: StaticScreenProps<WorkflowBo
       ? workflowBoard.release({
           environmentId: activeEnvironmentId,
 
+          input: { projectId: activeProjectId },
+        })
+      : null,
+  );
+
+  const harnessHealthQuery = useEnvironmentQuery(
+    boardEnabled &&
+      canReadHarnessHealth &&
+      activeCandidate?.supportsHarnessWorkbench === true &&
+      workflowBoard.harnessHealth !== undefined
+      ? workflowBoard.harnessHealth({
+          environmentId: activeEnvironmentId,
           input: { projectId: activeProjectId },
         })
       : null,
@@ -1108,6 +1126,12 @@ export function WorkflowBoardRouteScreen({ route }: StaticScreenProps<WorkflowBo
             <>
               {snapshotErrorText !== null ? (
                 <Notice tone="danger" message={snapshotErrorText} />
+              ) : null}
+              {harnessHealthQuery.data !== null ? (
+                <HarnessReadinessSummaryCard
+                  health={harnessHealthQuery.data}
+                  activeHumanGates={harnessHealthQuery.data.activeHumanGates}
+                />
               ) : null}
 
               <WorkflowBoardProductSummary

@@ -3,14 +3,14 @@
 //! `challengeStep`, `updatePlan`, `approvePlan`, `returnForRevision`, `startStage`, `getCard`,
 //! `getArtifact`, `getBoardSnapshot`, `subscribe_changes`, and startup crash recovery).
 
+#[path = "workflow_board_decision_probe.rs"]
+mod decision_probe;
+#[path = "workflow_board_decision_revision.rs"]
+mod decision_revision;
 #[path = "workflow_board_design.rs"]
 mod design;
 #[path = "workflow_board_method_selection.rs"]
 mod method_selection;
-#[path="workflow_board_decision_probe.rs"]
-mod decision_probe;
-#[path = "workflow_board_decision_revision.rs"]
-mod decision_revision;
 #[path = "workflow_board_objective.rs"]
 mod objective;
 #[path = "workflow_board_objective_rpc.rs"]
@@ -36,8 +36,7 @@ use legion_contracts::workflow_board::{
     WorkflowBoardArtifactKind, WorkflowBoardChallengeStepInput, WorkflowBoardChallengeStepResult,
     WorkflowBoardCreateCardInput, WorkflowBoardExploreStepInput, WorkflowBoardExploreStepResult,
     WorkflowBoardGetArtifactInput, WorkflowBoardGetCardInput, WorkflowBoardIntakeSourceAssessment,
-    WorkflowBoardRequestError,
-    WorkflowBoardRequestErrorCode, WorkflowBoardReturnForRevisionInput,
+    WorkflowBoardRequestError, WorkflowBoardRequestErrorCode, WorkflowBoardReturnForRevisionInput,
     WorkflowBoardReturnForRevisionResult, WorkflowBoardStartStageInput,
     WorkflowBoardStartStageResult, WorkflowBoardUpdatePlanInput, WorkflowBoardUpdatePlanResult,
     WorkflowBoardUpdateSpecInput, WorkflowBoardUpdateSpecResult, WorkflowCardDetail,

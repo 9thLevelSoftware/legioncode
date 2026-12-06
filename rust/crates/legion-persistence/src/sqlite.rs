@@ -58,12 +58,14 @@ mod migrations_v158;
 mod migrations_v159;
 mod migrations_v160;
 mod migrations_v161;
+mod migrations_v162;
 pub(crate) mod schema;
 mod schema_feature_tables;
 mod schema_migrations;
 mod schema_v2_indexes;
 mod schema_v2_tables;
 mod schema_v2_triggers;
+pub(crate) mod schema_workbench;
 pub(crate) mod schema_workflow_board;
 pub(crate) mod schema_workflow_board_m2;
 pub(crate) mod schema_workflow_board_m3;
@@ -83,7 +85,7 @@ pub use schema_v2_triggers::{JAVASCRIPT_TRIM_WHITESPACE, deferred_command_messag
 pub const WAL_SIZE_LIMIT_BYTES: i64 = 128 * 1024 * 1024;
 
 /// Latest migration ID known to this build (`Migrations.ts:233`).
-pub const BUILD_MIGRATION_HEAD: i64 = 161;
+pub const BUILD_MIGRATION_HEAD: i64 = 162;
 
 /// Primary SQLite error codes indicating database file corruption or a non-SQLite file.
 ///
@@ -400,6 +402,7 @@ fn apply_workflow_migration_tail(conn: &Connection) -> rusqlite::Result<()> {
     migrations_v159::apply(conn)?;
     migrations_v160::apply(conn)?;
     migrations_v161::apply(conn)?;
+    migrations_v162::apply(conn)?;
     Ok(())
 }
 

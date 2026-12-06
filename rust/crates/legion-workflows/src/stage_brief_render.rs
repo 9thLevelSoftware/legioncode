@@ -9,6 +9,9 @@ use legion_contracts::workflow_board::{
 };
 
 use crate::stage_brief::{BriefChallengeConcern, PlanBriefInput, SpecBriefInput};
+use crate::stage_brief_sensors::{
+    SensorFailureLog, extract_sensor_diagnostics, format_sensor_diagnostics_markdown,
+};
 
 pub(crate) fn assist_label(mode: WorkflowBoardAssistanceMode) -> &'static str {
     match mode {
@@ -314,4 +317,62 @@ pub(crate) fn opt_non_empty<'a>(val: Option<&'a str>, fallback: &'a str) -> &'a 
     val.map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(fallback)
+}
+
+fn looks_like_raw_sensor_dump(item: &str) -> bool {
+    item.contains('\n')
+        || item.contains("[ah guard]")
+        || item.contains("PreToolUse deny")
+        || item.contains("error TS")
+        || item.contains("error[E")
+        || item.trim_start().starts_with("FAIL ")
+        || item.trim_start().starts_with("× ")
+}
+
+pub(crate) fn append_receipt_or_sensor_section(
+    md: &mut String,
+    heading: &str,
+    items: &[String],
+    empty_line: &str,
+) {
+    let _ = writeln!(md, "## {heading}");
+    if items.is_empty() {
+        let _ = writeln!(md, "{empty_line}\n");
+        return;
+    }
+    for item in items {
+        let trimmed = item.trim();
+        if looks_like_raw_sensor_dump(trimmed) {
+            let diags = extract_sensor_diagnostics("check", trimmed);
+            let rendered = format_sensor_diagnostics_markdown(&diags);
+            if !rendered.is_empty() {
+                md.push_str(&rendered);
+                continue;
+            }
+        }
+        let _ = writeln!(md, "- {trimmed}");
+    }
+    let _ = writeln!(md);
+}
+
+pub(crate) fn append_sensor_failures_section(md: &mut String, failures: &[SensorFailureLog]) {
+    if failures.is_empty() {
+        return;
+    }
+    let _ = writeln!(md, "## Actionable Sensor Fix Prompts");
+    for failure in failures {
+        let hint = failure
+            .tool_hint
+            .as_deref()
+            .unwrap_or(failure.sensor_id.as_str());
+        let diags = extract_sensor_diagnostics(hint, &failure.raw_output);
+        let _ = writeln!(md, "### Sensor `{}`", failure.sensor_id.trim());
+        let rendered = format_sensor_diagnostics_markdown(&diags);
+        if rendered.is_empty() {
+            let _ = writeln!(md, "- No failure output recorded.");
+        } else {
+            md.push_str(&rendered);
+        }
+    }
+    let _ = writeln!(md);
 }

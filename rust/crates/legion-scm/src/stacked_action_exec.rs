@@ -83,10 +83,17 @@ pub(crate) fn resolve_program(prog: &str, base_env: &[(String, String)]) -> Path
             .flat_map(|(_, value)| value.split(';'))
             .map(str::trim)
             .filter(|ext| !ext.is_empty())
-            .map(str::to_ascii_lowercase)
+            .map(|ext| {
+                let lower = ext.to_ascii_lowercase();
+                if lower.starts_with('.') {
+                    lower
+                } else {
+                    format!(".{lower}")
+                }
+            })
             .collect();
         if configured.is_empty() {
-            [".exe", ".cmd", ".bat"].map(str::to_owned).into()
+            [".com", ".exe", ".bat", ".cmd"].map(str::to_owned).into()
         } else {
             configured
         }
@@ -288,6 +295,13 @@ mod tests {
             ];
             assert_eq!(resolve_program("gh", &env), cmd_path);
         }
+        let missing_pathext = vec![("PATH".to_owned(), tmp.path().to_string_lossy().into_owned())];
+        assert_eq!(resolve_program("gh", &missing_pathext), cmd_path);
+        let dotless_pathext = vec![
+            ("PATH".to_owned(), tmp.path().to_string_lossy().into_owned()),
+            ("PATHEXT".to_owned(), "EXE;CMD".to_owned()),
+        ];
+        assert_eq!(resolve_program("gh", &dotless_pathext), cmd_path);
         Ok(())
     }
 }

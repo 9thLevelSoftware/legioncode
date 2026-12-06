@@ -17,6 +17,14 @@ pub mod engine_triggers;
 pub mod engine_wait;
 pub mod feedback;
 pub mod feedback_types;
+pub mod hermes_yaml;
+mod hermes_yaml_ast;
+mod hermes_yaml_exec;
+mod hermes_yaml_nodes;
+pub mod hermes_yaml_parser;
+mod hermes_yaml_scalars;
+mod hermes_yaml_template;
+mod hermes_yaml_validate;
 pub mod hooks_util;
 pub mod journal;
 pub mod js_boa;
@@ -38,8 +46,15 @@ pub mod scrub;
 pub mod stage_brief;
 pub mod stage_brief_m3;
 mod stage_brief_render;
+mod stage_brief_sensor_parsers;
+pub mod stage_brief_sensors;
 pub mod stage_driver_common;
+pub mod stage_entropy_cleanup;
 pub mod stage_execute;
+pub mod stage_goal_loop;
+mod stage_goal_loop_exec;
+mod stage_goal_loop_gates;
+mod stage_goal_loop_helpers;
 pub mod stage_plan;
 pub mod stage_review;
 pub mod stage_spec;
@@ -69,6 +84,9 @@ pub use engine::{WorkflowBodyDriver, WorkflowDefinition, WorkflowEngine};
 pub use engine_agent::{AgentStepOptions, AgentStepOutcome};
 pub use engine_replay::ReplayContext;
 pub use engine_step::{EngineControl, PassOutcome, RunEndInfo, StepExecContext};
+pub use hermes_yaml::{
+    CompiledHermesWorkflow, compile_hermes_yaml, compile_hermes_yaml_named, import_hermes_yaml,
+};
 pub use journal::{JournalEntry, WorkflowJournal};
 pub use schema::ensure_workflow_and_feedback_schema;
 pub use stage_brief::{
@@ -77,10 +95,23 @@ pub use stage_brief::{
 };
 pub use stage_brief_m3::{
     AssembledExecuteBrief, AssembledReviewBrief, ExecuteBriefInput, ReviewBriefInput,
-    build_execute_brief, build_review_brief,
+    build_execute_brief, build_execute_brief_with_sensors, build_review_brief,
+};
+pub use stage_brief_sensors::{
+    MAX_DIAGNOSTICS_PER_SENSOR, SensorDiagnostic, SensorFailureLog, SensorToolKind,
+    extract_sensor_diagnostics, format_sensor_diagnostics_markdown, format_sensor_fix_prompt,
 };
 pub use stage_execute::{
     ExecuteStageDriver, WORKFLOW_BOARD_EXECUTE_NAME, WORKFLOW_BOARD_EXECUTE_VERSION,
+};
+pub use stage_goal_loop::{
+    ComputationalSensorSpec, DEFAULT_GOAL_MAX_REPAIRS, DEFAULT_GOAL_MAX_TURNS,
+    EntropyCleanupStageDriver, GOAL_STATUS_COMPLETED, GOAL_STATUS_HUMAN_GATE_REJECTED,
+    GOAL_STATUS_MAX_TURNS_REACHED, GOAL_STATUS_REPAIR_LIMIT_REACHED, GoalLoopCheckpointCursor,
+    GoalLoopOptions, GoalLoopOutcome, GoalSensorRunner, SensorEvalResult,
+    WORKFLOW_ENTROPY_CLEANUP_NAME, WORKFLOW_ENTROPY_CLEANUP_VERSION, detect_human_gate_categories,
+    entropy_cleanup_definition, entropy_cleanup_scheduled_definition, execute_goal_loop,
+    list_goal_loop_cursors, rewind_goal_loop_to_cursor,
 };
 pub use stage_plan::{
     PlanStageDriver, WORKFLOW_BOARD_PLAN_NAME, WORKFLOW_BOARD_PLAN_VERSION,

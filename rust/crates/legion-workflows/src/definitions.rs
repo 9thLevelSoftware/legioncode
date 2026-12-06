@@ -168,7 +168,7 @@ impl WorkflowDefinitionsManager {
         if !is_valid_workflow_filename(name) {
             return Err(WorkflowError::Input {
                 problem: format!(
-                    "Invalid workflow filename '{name}'. Use [A-Za-z0-9_][A-Za-z0-9_.-]*.(ts|mts|js|mjs)."
+                    "Invalid workflow filename '{name}'. Use [A-Za-z0-9_][A-Za-z0-9_.-]*.(ts|mts|js|mjs|yaml|yml)."
                 ),
             });
         }

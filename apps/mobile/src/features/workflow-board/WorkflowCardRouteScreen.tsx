@@ -58,6 +58,7 @@ import { WorkflowCardComponentAssurance } from "./WorkflowCardComponentAssurance
 import { WorkflowCardCliComparisonChoices } from "./WorkflowCardCliComparisonChoices";
 import {
   ExecuteInspectSection,
+  HarnessReadinessSummaryCard,
   HistoryInspectSection,
   PlanInspectSection,
   ShipInspectSection,
@@ -66,6 +67,7 @@ import {
 import {
   MOBILE_CARD_SUB_TABS,
   collectDownstreamInvalidationStates,
+  collectMobileCardHumanGates,
   collectMobileCardThreadLinks,
   defaultMobileCardSubTab,
   mobileCardSubTabLabel,
@@ -106,6 +108,7 @@ function WorkflowCardBody(props: {
   readonly card: WorkflowCardDetail;
   readonly requestedStage?: string | undefined;
   readonly hasPairedEnvironment: boolean;
+  readonly supportsHarnessWorkbench: boolean;
   readonly changeDispositionAvailable: boolean;
   readonly acceptanceMethodCatalogAvailable: boolean;
   readonly decisionGraphAvailable: boolean;
@@ -128,6 +131,16 @@ function WorkflowCardBody(props: {
 
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const canReadBoard = useAtomValue(workflowBoard.readPermissionAtom(props.environmentId));
+  const canReadHarnessHealth = useAtomValue(
+    workflowBoard.harnessHealth
+      ? workflowBoard.harnessHealth.permissionAtom(props.environmentId)
+      : workflowBoard.readPermissionAtom(props.environmentId),
+  );
+  const canReadContextPack = useAtomValue(
+    workflowBoard.contextPack
+      ? workflowBoard.contextPack.permissionAtom(props.environmentId)
+      : workflowBoard.readPermissionAtom(props.environmentId),
+  );
   const canApproveSpec = useAtomValue(
     workflowBoard.approveSpec.permissionAtom(props.environmentId),
   );
@@ -230,6 +243,24 @@ function WorkflowCardBody(props: {
       ? workflowBoard.cardDiff({
           environmentId: props.environmentId,
           input: { cardId: card.cardId, includePatches: true },
+        })
+      : null,
+  );
+  const harnessHealthQuery = useEnvironmentQuery(
+    props.supportsHarnessWorkbench &&
+      canReadHarnessHealth &&
+      workflowBoard.harnessHealth !== undefined
+      ? workflowBoard.harnessHealth({
+          environmentId: props.environmentId,
+          input: { projectId: props.projectId, cardId: card.cardId },
+        })
+      : null,
+  );
+  const contextPackQuery = useEnvironmentQuery(
+    props.supportsHarnessWorkbench && canReadContextPack && workflowBoard.contextPack !== undefined
+      ? workflowBoard.contextPack({
+          environmentId: props.environmentId,
+          input: { projectId: props.projectId, cardId: card.cardId },
         })
       : null,
   );
@@ -678,6 +709,11 @@ function WorkflowCardBody(props: {
   const staleSummary = workflowBoardStaleEvidenceSummary(card);
   const unacknowledgedPolicies = workflowBoardUnacknowledgedBlockingPolicies(card);
   const threadLinks = collectMobileCardThreadLinks(card);
+  const activeHumanGates = collectMobileCardHumanGates({
+    card,
+    health: harnessHealthQuery.data,
+    cardDiff: cardDiffQuery.data,
+  });
 
   const artifactErrorText =
     artifactQuery.failure !== null
@@ -824,6 +860,12 @@ function WorkflowCardBody(props: {
         />
       ) : null}
 
+      <HarnessReadinessSummaryCard
+        health={harnessHealthQuery.data}
+        contextPack={contextPackQuery.data}
+        activeHumanGates={activeHumanGates}
+      />
+
       {threadLinks.length > 0 && props.hasPairedEnvironment ? (
         <View className="gap-2 rounded-2xl border border-border bg-card p-4">
           <Text textRole="footnote" className="font-legion-semibold text-foreground-muted">
@@ -952,6 +994,7 @@ function WorkflowCardBody(props: {
       ) : activeSubTab === "execute" ? (
         <ExecuteInspectSection
           card={card}
+          harnessHealth={harnessHealthQuery.data}
           cardDiff={cardDiffQuery.data}
           cardDiffLoading={cardDiffQuery.isPending}
           cardDiffError={diffErrorText}
@@ -979,6 +1022,7 @@ function WorkflowCardBody(props: {
       ) : activeSubTab === "ship" ? (
         <ShipInspectSection
           card={card}
+          activeHumanGates={activeHumanGates}
           cardDiff={cardDiffQuery.data}
           cardDiffLoading={cardDiffQuery.isPending}
           cardDiffError={diffErrorText}
@@ -1179,6 +1223,7 @@ export function WorkflowCardRouteScreen({ route }: StaticScreenProps<WorkflowCar
                 card={cardQuery.data}
                 requestedStage={stage}
                 hasPairedEnvironment={hasPairedEnvironment}
+                supportsHarnessWorkbench={target.selected?.supportsHarnessWorkbench === true}
                 changeDispositionAvailable={changeDispositionAvailable}
                 decisionGraphAvailable={
                   (pairedEnvironment?.serverConfig?.environment.capabilities

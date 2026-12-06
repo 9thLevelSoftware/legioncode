@@ -290,6 +290,7 @@ import {
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import * as WorkbenchService from "./workbench/WorkbenchService.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
@@ -731,6 +732,7 @@ const SPLIT_WS_RPC_PREFIXES = [
   "issueTrackers",
   "provider",
   "orchestration",
+  "workbench",
 ] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
@@ -1591,6 +1593,8 @@ export const layerWsRpc = (
       const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
       const relayClient = yield* RelayClient.RelayClient;
+      const workbench = yield* WorkbenchService.WorkbenchService;
+      const workbenchCallerKind = WorkbenchService.callerKindFromSubject(currentSession.subject);
       // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
       const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
         currentSession.scopes.includes(AuthOrchestrationOperateScope)
@@ -1835,7 +1839,14 @@ export const layerWsRpc = (
           yield* serverSettings.getSettings,
           settingsClient,
         );
-        const environment = yield* serverEnvironment.getDescriptor;
+        const baseEnvironment = yield* serverEnvironment.getDescriptor;
+        const environment = {
+          ...baseEnvironment,
+          capabilities: {
+            ...baseEnvironment.capabilities,
+            harnessWorkbench: true,
+          },
+        };
         const auth = yield* serverAuth.getDescriptor();
         const scratchWorkspaceRoot = yield* managedFolders.scratchRoot;
         const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
@@ -3851,6 +3862,24 @@ export const layerWsRpc = (
               message: "Workflow board is handled by the Rust server.",
             }),
           ),
+        [WS_METHODS.workbenchGetContextPack]: (input) => workbench.getContextPack(input),
+        [WS_METHODS.workbenchRefreshContextPack]: (input) => workbench.refreshContextPack(input),
+        [WS_METHODS.workbenchGetHarnessHealth]: (input) => workbench.getHarnessHealth(input),
+        [WS_METHODS.workbenchSetAutonomyMode]: (input) =>
+          workbench.setAutonomyMode(input, { callerKind: workbenchCallerKind }),
+        [WS_METHODS.workbenchUpdateHarnessPolicy]: (input) =>
+          workbench.updateHarnessPolicy(input, { callerKind: workbenchCallerKind }),
+        [WS_METHODS.workbenchQualifyRuntime]: (input) => workbench.qualifyRuntime(input),
+        [WS_METHODS.workbenchListLessons]: (input) => workbench.listLessons(input),
+        [WS_METHODS.workbenchProposeLesson]: (input) => workbench.proposeLesson(input),
+        [WS_METHODS.workbenchResolveLesson]: (input) =>
+          workbench.resolveLesson(input, {
+            callerKind: workbenchCallerKind,
+            resolvedBy: currentSession.subject,
+          }),
+        [WS_METHODS.workbenchListArchives]: (input) => workbench.listArchives(input),
+        [WS_METHODS.workbenchArchiveRun]: (input) => workbench.archiveRun(input),
+        [WS_METHODS.workbenchImportHermesYaml]: (input) => workbench.importHermesYaml(input),
         [WS_METHODS.workflowBoardAdoptAssessedCliDraft]: () =>
           Effect.fail(
             new WorkflowBoardRequestError({
@@ -4345,6 +4374,7 @@ export const layer = Layer.unwrap(
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),
+              Layer.provide(WorkbenchService.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
               Layer.provide(ProviderMaintenanceRunner.layer),
               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),

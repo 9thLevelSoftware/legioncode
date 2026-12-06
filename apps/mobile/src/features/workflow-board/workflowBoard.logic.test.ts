@@ -2,10 +2,13 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   IsoDateTime,
+  NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ProviderInstanceId,
   RunId,
   ThreadId,
+  WorkflowBoardNonGitArtifactKey,
   WorkflowBoardStageRunId,
   WorkflowCardId,
   type WorkflowCardDetail,
@@ -13,14 +16,22 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  MOBILE_AUTONOMY_MODES,
+  MOBILE_HUMAN_GATE_CATEGORIES,
+  collectMobileCardHumanGates,
   collectMobileCardThreadLinks,
   defaultMobileBoardStageFilter,
   defaultMobileCardSubTab,
   groupWorkflowBoardCards,
+  mobileAutonomyModeLabel,
+  mobileCanaryStateLabel,
   mobileCardThreadLinkLabel,
   mobileFindingDispositionLabel,
+  mobileHumanGateLabel,
   mobileManualAcceptanceVerdictLabel,
   mobilePlanApprovalBlockerMessage,
+  mobileQualificationSummary,
+  mobileSensorGroupSummary,
   resolveMobileWorkflowBoardTarget,
   selectMobileBoardStageCards,
   workflowCardStateKey,
@@ -439,5 +450,103 @@ describe("mobile workflowBoard.logic", () => {
     expect(mobileFindingDispositionLabel("accept_risk")).toBe("Accept risk");
     expect(mobileManualAcceptanceVerdictLabel("not-applicable")).toBe("Not applicable");
     expect(workflowCardStateKey("env-1", "proj-1", "card-1")).toBe("env-1:proj-1:card-1");
+
+    expect(MOBILE_AUTONOMY_MODES.map((mode) => mobileAutonomyModeLabel(mode))).toEqual([
+      "Manual",
+      "Assist",
+      "Delegate",
+      "Automate",
+    ]);
+    expect(MOBILE_HUMAN_GATE_CATEGORIES.map((gate) => mobileHumanGateLabel(gate))).toEqual([
+      "Auth",
+      "Payments",
+      "Permissions",
+      "Destructive migrations",
+      "Delivery ship",
+      "Codify promote",
+    ]);
+    expect(mobileCanaryStateLabel("healthy")).toBe("Healthy");
+    expect(mobileCanaryStateLabel("unavailable")).toBe("Unavailable");
+
+    expect(mobileQualificationSummary([])).toEqual({ label: "Unverified", tone: "muted" });
+    expect(
+      mobileQualificationSummary([
+        {
+          providerInstanceId: ProviderInstanceId.make("prov-1"),
+          executablePath: "/usr/bin/codex",
+          runtimeVersion: "1.0.0",
+          binarySha256: "sha256:abc",
+          sandboxBackend: "bwrap",
+          status: "qualified",
+          verifiedAt: IsoDateTime.make("2026-11-27T00:00:00.000Z"),
+        },
+      ]),
+    ).toEqual({ label: "Qualified (1/1)", tone: "ready" });
+
+    expect(
+      mobileSensorGroupSummary([
+        {
+          sensorId: "tsgo",
+          label: "Typecheck",
+          kind: "computational",
+          status: "passed",
+          passCount: NonNegativeInt.make(2),
+          failCount: NonNegativeInt.make(0),
+          lastRunAt: IsoDateTime.make("2026-11-27T00:00:00.000Z"),
+          detail: null,
+        },
+        {
+          sensorId: "oxlint",
+          label: "Oxlint",
+          kind: "computational",
+          status: "failed",
+          passCount: NonNegativeInt.make(1),
+          failCount: NonNegativeInt.make(1),
+          lastRunAt: IsoDateTime.make("2026-11-27T00:01:00.000Z"),
+          detail: "Rule failed",
+        },
+      ]),
+    ).toEqual({ label: "1/2 failed", tone: "danger" });
+
+    const gates = collectMobileCardHumanGates({
+      card: {
+        stage: "ship",
+        status: "active",
+        spec: {
+          title: "Gate card",
+          brief: "Touch sensitive scopes",
+          sourceType: "idea",
+          assistanceMode: "balanced",
+          acceptanceCriteria: [],
+          constraints: [],
+          sourceRefs: ["src/auth/login.ts", "src/billing/stripe.ts"],
+          wireframesIndex: null,
+          specDigest: null,
+          updatedAt: IsoDateTime.make("2026-11-27T00:00:00.000Z"),
+        },
+        tasks: [
+          {
+            taskId: "TSK-1",
+            title: "Run migration",
+            filesAllowed: [
+              WorkflowBoardNonGitArtifactKey.make("db/migrations/010_drop_legacy.sql"),
+              WorkflowBoardNonGitArtifactKey.make(".harness/policy.json"),
+            ],
+            testingMethod: "test-first",
+          },
+        ],
+      },
+      health: {
+        activeHumanGates: ["codify_promote"],
+      },
+    });
+    expect(gates).toEqual([
+      "auth",
+      "payments",
+      "permissions",
+      "destructive_migrations",
+      "delivery_ship",
+      "codify_promote",
+    ]);
   });
 });

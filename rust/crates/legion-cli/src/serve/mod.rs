@@ -1,5 +1,7 @@
 //! HTTP, WebSocket, and MCP server lifecycle (`legioncode serve`) and `spawn_server` test harness.
 
+pub mod a2a_adapter;
+mod a2a_backend;
 pub mod cli_entry;
 pub mod cli_flags;
 pub mod config;
@@ -9,6 +11,7 @@ mod mcp_milestones;
 mod mcp_stage_draft;
 mod mcp_tools;
 mod mcp_wf_feedback;
+pub mod mcp_workbench;
 mod mcp_workflow_board;
 mod mcp_workflow_board_exec;
 mod mcp_workflow_board_propose;
@@ -28,7 +31,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
-use axum::routing::{any, get};
+use axum::routing::{any, get, post};
 use axum::serve::ListenerExt as _;
 use axum::{Json, Router};
 use legion_contracts::environment::ExecutionEnvironmentDescriptor;
@@ -67,6 +70,7 @@ pub(crate) struct AppState {
     pub next_client_id: AtomicU64,
     pub live_clients: Mutex<HashSet<u64>>,
     pub output_windows: Mutex<OutputWindowRegistry>,
+    pub a2a_registry: a2a_adapter::LiveA2aRegistry,
 }
 
 /// Live server handle returned by [`spawn_server`].
@@ -291,6 +295,7 @@ pub async fn spawn_server_with_dev_url(
         next_client_id: AtomicU64::new(1),
         live_clients: Mutex::new(HashSet::new()),
         output_windows: Mutex::new(OutputWindowRegistry::new()),
+        a2a_registry: a2a_adapter::LiveA2aRegistry::default(),
     });
     #[cfg(test)]
     let managed_test_board = runtime_http.workflow_board.clone();
@@ -359,6 +364,11 @@ fn build_server_router(
             "/.well-known/legioncode/environment",
             get(handle_environment),
         )
+        .route(
+            "/.well-known/agent.json",
+            get(a2a_adapter::handle_agent_card),
+        )
+        .route("/a2a", post(a2a_adapter::handle_a2a_post))
         .route("/ws", get(ws_mcp::handle_ws))
         .route("/ws/voice", get(voice_ws::handle_voice_ws))
         .route("/mcp", any(ws_mcp::handle_mcp))

@@ -79,6 +79,7 @@ export * from "./workflowBoardVerificationOutput.ts";
 export * from "./workflowBoardCliTitleReconciliation.ts";
 export * from "./workflowBoardCliSourceRevision.ts";
 export * from "./workflowBoardPlanning.ts";
+export * from "./workbench.ts";
 export * from "./workflowBoardProduct.ts";
 export * from "./workflowBoardDesign.ts";
 export * from "./workflowBoardRelease.ts";

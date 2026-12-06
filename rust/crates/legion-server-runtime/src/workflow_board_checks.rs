@@ -218,7 +218,24 @@ pub(crate) async fn run_prepared_check(
         output: exec_out,
         launch_failure,
         runner_digest,
-    } = if let Some(candidate) = &immutable_candidate {
+    } = if let Some(error) =
+        crate::protected_inputs::check_card_verification_tampering(&ws_root, &card_dir)
+    {
+        let stderr_scrubbed = scrub_feedback_text(&error.message, &[], 16_384).text;
+        CheckExecution {
+            output: ScrubbedExecOutput {
+                exit_code: None,
+                stdout_digest: None,
+                stdout_scrubbed: String::new(),
+                stderr_excerpt: bound_excerpt(&stderr_scrubbed),
+                stderr_scrubbed,
+                stdout_excerpt: None,
+                duration_ms: 0,
+            },
+            launch_failure: Some(error),
+            runner_digest: None,
+        }
+    } else if let Some(candidate) = &immutable_candidate {
         if identity.is_some() {
             return Err(internal(
                 "Immutable candidate Checks require explicit manual execution",

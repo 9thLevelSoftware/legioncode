@@ -229,5 +229,6 @@ fn base_server_capabilities() -> EnvironmentCapabilities {
         issue_tracker_accounts: Some(true),
         project_workflow_board: Some(true),
         project_product_workflow_version: Some(68),
+        harness_workbench: Some(true),
     }
 }

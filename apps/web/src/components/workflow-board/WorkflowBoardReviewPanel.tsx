@@ -39,6 +39,7 @@ import {
   isReviewReportStale,
   normalizeWorkspaceStrategy,
 } from "./workflowBoard.logic";
+import { WorkbenchStageReadinessStrip } from "../workbench/WorkbenchStageReadinessStrip";
 
 interface FindingDraft {
   readonly disposition: WorkflowBoardFindingResolveDisposition;
@@ -364,6 +365,13 @@ export function WorkflowBoardReviewPanel(props: {
           </T>
         </p>
       )}
+
+      <WorkbenchStageReadinessStrip
+        environmentId={props.environmentId}
+        projectId={card.projectId}
+        card={card}
+        stage="review"
+      />
 
       {reviewStale ? (
         <Alert variant="warning" role="region" aria-labelledby={reviewStaleTitleId}>

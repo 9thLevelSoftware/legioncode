@@ -21,6 +21,8 @@ mod policy_templates;
 mod wave1_contracts;
 #[path = "contracts_props/wave1_orchestration.rs"]
 mod wave1_orchestration;
+#[path = "contracts_props/workbench_parity.rs"]
+mod workbench_parity;
 #[path = "contracts_props/workflow_board.rs"]
 mod workflow_board;
 #[path = "contracts_props/workflow_board_fixtures.rs"]

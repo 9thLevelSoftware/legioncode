@@ -2,11 +2,14 @@ import { nativeLanguageName, resolveLocaleSelection } from "@legioncode/client-r
 import {
   EnvironmentId,
   IsoDateTime,
+  NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   WorkflowBoardArtifactKey,
   WorkflowCardId,
+  type HarnessHealthReport,
   type WorkflowCardDetail,
 } from "@legioncode/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -73,9 +76,31 @@ const envHolder = vi.hoisted(() => ({
     readonly result: AsyncResult.AsyncResult<unknown, unknown>;
   }>,
   queryData: null as unknown,
+  harnessHealthData: null as HarnessHealthReport | null,
   canOperate: true,
   recorder: null as MobileCommandRecorder | null,
 }));
+
+function resetMobileHolders(): void {
+  navHolder.navigation = null;
+  navHolder.initialParams = {};
+  envHolder.environments = [];
+  envHolder.liveEntries = [];
+  envHolder.queryData = null;
+  envHolder.harnessHealthData = null;
+  envHolder.canOperate = true;
+  envHolder.recorder?.reset();
+  envHolder.recorder = null;
+}
+
+function withIsolatedMobileHolders(): Disposable {
+  resetMobileHolders();
+  return {
+    [Symbol.dispose]() {
+      resetMobileHolders();
+    },
+  };
+}
 
 vi.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -244,6 +269,20 @@ vi.mock("../../state/query", () => ({
           };
         }
       }
+    }
+    if (descriptor?.kind === "environmentQuery" && descriptor.prop === "harnessHealth") {
+      return {
+        data: envHolder.harnessHealthData,
+        successResult:
+          envHolder.harnessHealthData !== null
+            ? AsyncResult.success(envHolder.harnessHealthData)
+            : null,
+        error: null,
+        failure: null,
+        isPending: false,
+        isSuccess: envHolder.harnessHealthData !== null,
+        refresh: vi.fn(),
+      };
     }
     return {
       data: envHolder.queryData,
@@ -421,6 +460,23 @@ vi.mock("../../state/workflowBoard", () => {
       // Artifact and diff reads are not under test; an absent atom yields an idle query.
       artifact: () => null,
       cardDiff: () => null,
+      harnessHealth: Object.assign(
+        (arg: unknown) =>
+          atomSupport.tagAtom({
+            kind: "environmentQuery",
+            prop: "harnessHealth",
+            method: "workbench.getHarnessHealth",
+            arg,
+          }),
+        {
+          permissionAtom: (environmentId: EnvironmentId | null) =>
+            atomSupport.tagAtom({ kind: "readPermission", environmentId }),
+        },
+      ),
+      contextPack: Object.assign(() => null, {
+        permissionAtom: (environmentId: EnvironmentId | null) =>
+          atomSupport.tagAtom({ kind: "readPermission", environmentId }),
+      }),
       approveSpec: command("workflowBoard.approveSpec"),
       approvePlan: command("workflowBoard.approvePlan"),
       approveDelivery: command("workflowBoard.approveDelivery"),
@@ -538,6 +594,7 @@ function findButtonMatching(
 
 describe("F23 mobile capability gating, error isolation & 10-locale resolution", () => {
   it("[F23-T1-04] renders legacy WorkflowsScreen cleanly and verifies mobile board evidence inspection, Thread navigation & approve/pause commands", async () => {
+    using _holders = withIsolatedMobileHolders();
     const legacyEnv = makeMobileBoardEnvironment({
       environmentId: EnvironmentId.make("mobile-legacy-env"),
       projectWorkflowBoard: false,
@@ -566,6 +623,7 @@ describe("F23 mobile capability gating, error isolation & 10-locale resolution",
     const capableEnv = makeMobileBoardEnvironment({
       environmentId: EnvironmentId.make("mobile-board-env"),
       projectWorkflowBoard: true,
+      harnessWorkbench: true,
     });
     expect(hasMobileProjectWorkflowBoardCapability([capableEnv])).toBe(true);
     const cardFixture = makeMobileCardFixture();
@@ -580,6 +638,62 @@ describe("F23 mobile capability gating, error isolation & 10-locale resolution",
     envHolder.environments = [capableEnv];
     envHolder.liveEntries = [];
     envHolder.queryData = cardFixture;
+    envHolder.harnessHealthData = {
+      projectId: cardFixture.projectId,
+      autonomyMode: "automate",
+      harnessPresent: true,
+      policyOverrides: [],
+      canary: {
+        available: true,
+        initialized: true,
+        state: "healthy",
+        cliVersion: "0.4.0",
+        policyPath: ".harness/policy.json",
+        totalChecks: NonNegativeInt.make(2),
+        passedChecks: NonNegativeInt.make(2),
+        deniedIncidents: NonNegativeInt.make(0),
+        askedIncidents: NonNegativeInt.make(0),
+        checkedAt: IsoDateTime.make("2026-11-24T00:05:00.000Z"),
+        message: null,
+      },
+      qualifications: [
+        {
+          providerInstanceId: ProviderInstanceId.make("prov-mobile-1"),
+          executablePath: "/usr/local/bin/claude",
+          runtimeVersion: "1.0.0",
+          binarySha256: "sha256:claude",
+          sandboxBackend: "seatbelt",
+          status: "qualified",
+          verifiedAt: IsoDateTime.make("2026-11-24T00:05:00.000Z"),
+        },
+      ],
+      computationalSensors: [
+        {
+          sensorId: "oxlint",
+          label: "Oxlint",
+          kind: "computational",
+          status: "passed",
+          passCount: NonNegativeInt.make(1),
+          failCount: NonNegativeInt.make(0),
+          lastRunAt: IsoDateTime.make("2026-11-24T00:05:00.000Z"),
+          detail: null,
+        },
+      ],
+      inferentialSensors: [
+        {
+          sensorId: "reviewer",
+          label: "Reviewer",
+          kind: "inferential",
+          status: "passed",
+          passCount: NonNegativeInt.make(1),
+          failCount: NonNegativeInt.make(0),
+          lastRunAt: IsoDateTime.make("2026-11-24T00:05:00.000Z"),
+          detail: null,
+        },
+      ],
+      activeHumanGates: ["payments", "destructive_migrations"],
+      generatedAt: IsoDateTime.make("2026-11-24T00:05:00.000Z"),
+    };
     envHolder.canOperate = true;
     envHolder.recorder = recorder;
 
@@ -590,6 +704,13 @@ describe("F23 mobile capability gating, error isolation & 10-locale resolution",
     expect(text).toContain("Mobile Qualification Card");
     expect(text).toContain("AC-1");
     expect(text).toContain("Ready to ship");
+    expect(text).toContain("Autonomy: Automate");
+    expect(text).toContain("Qualification: Qualified (1/1)");
+    expect(text).toContain("Computational: 1/1 passed");
+    expect(text).toContain("Inferential: 1/1 passed");
+    expect(text).toContain("Payments");
+    expect(text).toContain("Destructive migrations");
+    expect(text).toContain("Delivery ship");
 
     const threadBtn = findButtonMatching(boardTree.container, /thread/i);
     expect(threadBtn).toBeDefined();
@@ -632,6 +753,7 @@ describe("F23 mobile capability gating, error isolation & 10-locale resolution",
   });
 
   it("[F23-T2-03] enforces mixed-capability/offline isolation, disables controls on disconnected/read-only board, and omits desktop-only authoring", () => {
+    using _holders = withIsolatedMobileHolders();
     const offlineCapable = makeMobileBoardEnvironment({
       environmentId: EnvironmentId.make("offline-cap"),
       phase: "offline",
@@ -722,14 +844,31 @@ describe("F23 mobile capability gating, error isolation & 10-locale resolution",
     using roTree = mountMobileTestTree(
       <WorkflowCardRouteScreen route={{ params: boardNav.initialParams } as never} />,
     );
-    expect(findButtonMatching(roTree.container, /approve delivery/i)?.disabled).toBe(true);
-    expect(findButtonMatching(roTree.container, /pause|resume/i)?.disabled).toBe(true);
+    const approveBtn = findButtonMatching(roTree.container, /approve delivery/i);
+    const pauseResumeBtn = findButtonMatching(roTree.container, /pause|resume/i);
+    expect(approveBtn).toBeDefined();
+    expect(approveBtn?.disabled).toBe(true);
+    expect(approveBtn?.getAttribute("aria-disabled")).toBe("true");
+    expect(pauseResumeBtn).toBeDefined();
+    expect(pauseResumeBtn?.disabled).toBe(true);
+    expect(pauseResumeBtn?.getAttribute("aria-disabled")).toBe("true");
+    expect(findButtonMatching(roTree.container, /return for revision/i)).toBeUndefined();
     expect(roTree.container.textContent).not.toMatch(/wireframe editor|git push/i);
-    expect(findButtonMatching(roTree.container, /wireframe editor|git push/i)).toBeUndefined();
+    expect(
+      findButtonMatching(
+        roTree.container,
+        /create card|edit spec|wireframe editor|git push|create pr|import hermes|policy\.json|import cli/i,
+      ),
+    ).toBeUndefined();
+    act(() => {
+      approveBtn?.click();
+      pauseResumeBtn?.click();
+    });
     expect(recorder.calls).toHaveLength(0);
   });
 
   it("[F23-T2-04] resolves 10-locale boundaries, deduplicates rapid double-taps on Approve/Pause, and restores act state on unmount", () => {
+    using _holders = withIsolatedMobileHolders();
     expect(SUPPORTED_LOCALES).toHaveLength(10);
     const nativeNames = new Set(SUPPORTED_LOCALES.map((loc) => nativeLanguageName(loc)));
     expect(nativeNames.size).toBe(10);

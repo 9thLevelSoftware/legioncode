@@ -372,6 +372,7 @@ pub(crate) const PRELUDE_API_JS: &str = r#"
 
   global.__legionInternal.stepAsyncOp = stepAsyncOp;
   global.__legionInternal.replayWaitOp = replayWaitOp;
+  global.__legionInternal.replayJournalOp = replayJournalOp;
   global.Legion = api;
   global.T3 = api;
   global.__legionBuildStepApi = buildStepApi;

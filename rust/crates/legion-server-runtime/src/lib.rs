@@ -4,6 +4,16 @@
 pub mod acp_protocol_io;
 pub mod acp_registry;
 pub mod acp_subprocess;
+pub mod aegis_bridge;
+mod aegis_bridge_cli;
+mod aegis_bridge_parse;
+mod archive_artifacts;
+pub mod archive_service;
+mod codify_board_synthesis;
+pub mod codify_service;
+pub mod codify_templates;
+pub mod context_pack;
+mod context_pack_scan;
 pub mod device_hub;
 mod driver_resolver;
 pub mod error;
@@ -44,7 +54,9 @@ pub mod preview_browser_diag;
 mod preview_browser_resize;
 pub mod preview_cdp;
 pub mod project_setup_output;
+pub mod protected_inputs;
 pub mod provider_probe;
+pub mod qualification;
 pub mod replay_driver;
 pub mod startup_auto_pull;
 pub mod static_assets;
@@ -60,6 +72,9 @@ mod thread_launcher_workspace;
 pub mod turn_events;
 pub mod turn_events_builders;
 pub mod turn_events_updates;
+pub mod workbench_gates;
+pub mod workbench_sensors;
+pub mod workbench_service;
 pub mod workflow_board;
 mod workflow_board_amend_ops;
 mod workflow_board_approvals;
@@ -170,7 +185,6 @@ pub use acp_subprocess::{AcpTurnInput, execute_acp_turn};
 mod managed_spec_mcp;
 mod native_stage_draft;
 mod workflow_board_stage_draft;
-pub use native_stage_draft::{NativeStageDraftAuthority, NativeStageDraftMcp};
 pub use device_hub::{DeviceHubBackend, DeviceHubProcessState, LocalDeviceHubManager};
 pub use driver_resolver::apply_claude_resume_env;
 pub use error::ServerRuntimeError;
@@ -196,6 +210,7 @@ pub use http_workspace_folders::{
     list_workspace_folders_service, scan_workspace_folders_service,
 };
 pub use managed_spec_mcp::ManagedSpecMcp;
+pub use native_stage_draft::{NativeStageDraftAuthority, NativeStageDraftMcp};
 pub use non_acp_http::{NonAcpHttpDriver, NonAcpHttpTurnInput, execute_non_acp_http_turn};
 pub use non_acp_subprocess::{
     NonAcpProcessRegistry, NonAcpSubprocessInput, execute_non_acp_subprocess_turn,
@@ -238,6 +253,7 @@ pub use thread_launcher::{
     resolve_default_runtime_mode,
 };
 pub use turn_events::{TurnEmitContext, commit_runtime_events};
+pub use workbench_service::WorkbenchService;
 pub use workflow_board::ProjectWorkflowBoardService;
 pub use workflow_board_recovery::{WriteJournalRecoveryReport, reconcile_incomplete_write_journal};
 pub use workflow_driver::OrchestratorWorkflowAgentDriver;

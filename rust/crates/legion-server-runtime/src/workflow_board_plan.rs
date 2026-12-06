@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! M2 Plan authoring (`updatePlan`) and content-bound approval (`approvePlan`) service handlers.
 
+use crate::protected_inputs::refresh_plan_verification_manifest;
 use crate::workflow_board_cli_source_guard::require_plan_ready;
 use std::borrow::Cow;
 use std::path::Path;
@@ -136,6 +137,7 @@ pub(crate) async fn update_plan_guarded_impl(
     let updated = clear_deliverable_stale_if_clean_and_reload(&conn, card_id, updated, &now_iso)?;
 
     cleanup_obsolete_task_files(&conn, &card_dir, &updated);
+    refresh_plan_verification_manifest(&ws_root, &card_dir, &updated, &now_iso);
     notify_project(&updated.card_detail.card.project_id);
     let keys = enumerate_artifact_keys(&ws_root, card_id);
     let detail = to_card_detail_from_planning(&updated, keys)?;
@@ -306,6 +308,7 @@ pub(crate) async fn approve_plan_impl(
         .ok_or_else(|| internal("Newly recorded plan approval receipt missing"))?;
 
     cleanup_obsolete_task_files(&conn, &card_dir, &updated);
+    refresh_plan_verification_manifest(&ws_root, &card_dir, &updated, &now_iso);
     notify_project(&updated.card_detail.card.project_id);
     let keys = enumerate_artifact_keys(&ws_root, card_id);
     let detail = to_card_detail_from_planning(&updated, keys)?;

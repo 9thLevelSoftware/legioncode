@@ -228,9 +228,17 @@ pub(crate) fn sync_materialized_worktree_baseline_and_brief(
     now_iso: &str,
 ) -> Result<(), WorkflowBoardRequestError> {
     let wt_head = resolve_head_commit_sha(active_ws).unwrap_or_else(|| "UNBORN".to_owned());
+    let exec_opt = get_card_execution_detail(conn, card_id).ok();
+    let (_, verification_input_digests) =
+        crate::protected_inputs::collect_protected_verification_inputs(
+            active_ws,
+            exec_opt.as_ref().map(|d| &d.planning),
+            &[],
+        );
     let wt_baseline = WorktreeBaseline {
         head_oid: wt_head,
         dirty_digests: BTreeMap::new(),
+        verification_input_digests,
         required_outputs: None,
     };
     save_task_baseline(conn, card_id, active_dir, stage_run_id, &wt_baseline)?;

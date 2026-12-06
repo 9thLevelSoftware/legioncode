@@ -91,6 +91,9 @@ pub fn requires_human_client_caller(method: &WsMethod) -> bool {
             | "workflowBoard.advanceIntegrationRef"
             | "workflowBoard.reconcileIntegrationRef"
             | "workflowBoard.applyExecutionObjectiveCommand"
+            | "workbench.setAutonomyMode"
+            | "workbench.updateHarnessPolicy"
+            | "workbench.resolveLesson"
     )
 }
 

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::engine::WorkflowDefinition;
+use crate::hermes_yaml::compile_hermes_yaml_named;
 use crate::js_boa::{BoaHost, BoaLoadOutcome};
 use crate::js_worker::JsWorkerHost;
 use crate::types::WorkflowDefinitionProblem;
@@ -44,7 +45,7 @@ pub fn resolve_workflows_location(home_dir: &Path) -> WorkflowsLocation {
         let is_script = candidate
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| matches!(e, "ts" | "mts" | "js" | "mjs"));
+            .is_some_and(|e| matches!(e, "ts" | "mts" | "js" | "mjs" | "yaml" | "yml"));
         if is_script {
             let dir = candidate
                 .parent()
@@ -71,13 +72,13 @@ pub fn resolve_workflows_location(home_dir: &Path) -> WorkflowsLocation {
     }
 }
 
-/// Validates workflow filenames (`/^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/`).
+/// Validates workflow filenames (`/^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs|yaml|yml)$/`).
 pub fn is_valid_workflow_filename(name: &str) -> bool {
     let Some(stem_end) = name.rfind('.') else {
         return false;
     };
     let ext = &name[stem_end + 1..];
-    if !matches!(ext, "ts" | "mts" | "js" | "mjs") {
+    if !matches!(ext, "ts" | "mts" | "js" | "mjs" | "yaml" | "yml") {
         return false;
     }
     let mut chars = name.chars();
@@ -103,6 +104,8 @@ pub(crate) enum LoadedBackend {
         reason = "retains external JS worker process until file/version unloads"
     )]
     Worker(Arc<JsWorkerHost>),
+    /// Pure Rust compiled `hermes-workflows` YAML definition.
+    HermesYaml,
 }
 
 /// Successfully evaluated workflow file contents and compiled definitions.
@@ -111,13 +114,23 @@ pub(crate) struct EvaluatedFile {
     pub backend: LoadedBackend,
 }
 
-/// Evaluates `file_path` via embedded `BoaHost` first, escalating to `JsWorkerHost` if external imports exist.
+/// Evaluates `file_path` as `hermes-workflows` YAML or via `BoaHost` / `JsWorkerHost`.
 pub(crate) fn evaluate_workflow_file(
     root_dir: Option<&Path>,
     file_path: &Path,
     file_name: &str,
     source: &str,
 ) -> Result<EvaluatedFile, WorkflowDefinitionProblem> {
+    if Path::new(file_name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+    {
+        let compiled = compile_hermes_yaml_named(source, Some(file_name))?;
+        return Ok(EvaluatedFile {
+            definitions: vec![compiled.definition],
+            backend: LoadedBackend::HermesYaml,
+        });
+    }
     match BoaHost::load_source(root_dir, file_path, file_name, source) {
         BoaLoadOutcome::Loaded {
             definitions,

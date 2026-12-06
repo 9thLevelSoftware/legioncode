@@ -49,6 +49,7 @@ pub mod sqlite;
 pub mod task_folder_store;
 pub mod thread_launch_store;
 pub mod triage_session;
+pub mod workbench_repo;
 pub mod workflow_board_repo;
 pub mod worktree_lookup;
 

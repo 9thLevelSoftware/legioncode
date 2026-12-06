@@ -37,6 +37,8 @@ use crate::workflow_board_types::{db_lock_err, internal, map_repo_err};
 pub(crate) struct WorktreeBaseline {
     pub head_oid: String,
     pub dirty_digests: BTreeMap<String, Option<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub verification_input_digests: BTreeMap<String, Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub required_outputs: Option<crate::workflow_board_required_outputs::RequiredOutputCapture>,
 }
@@ -56,9 +58,12 @@ pub(crate) fn capture_worktree_baseline(ws_root: &Path) -> WorktreeBaseline {
     }
     let head_oid = resolve_commit_oid(ws_root, "HEAD").unwrap_or_else(|| "UNBORN".to_owned());
     let dirty = scan_dirty_worktree_map(ws_root, &head_oid);
+    let (_, verification_input_digests) =
+        crate::protected_inputs::collect_protected_verification_inputs(ws_root, None, &[]);
     WorktreeBaseline {
         head_oid,
         dirty_digests: dirty,
+        verification_input_digests,
         required_outputs: None,
     }
 }

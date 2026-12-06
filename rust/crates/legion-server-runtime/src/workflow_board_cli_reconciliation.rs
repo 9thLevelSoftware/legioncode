@@ -15,10 +15,10 @@ use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 #[path = "workflow_board_cli_reconciliation_commit.rs"]
 mod commit;
-#[path = "workflow_board_cli_title_transition.rs"]
-mod transition;
 #[path = "workflow_board_cli_source_revision.rs"]
 mod source_revision;
+#[path = "workflow_board_cli_title_transition.rs"]
+mod transition;
 fn conflict(message: &str) -> Error {
     crate::workflow_board_cli_adoption::conflict(message)
 }

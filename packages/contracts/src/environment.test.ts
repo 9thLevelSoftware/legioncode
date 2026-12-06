@@ -53,19 +53,28 @@ describe("ExecutionEnvironmentDescriptor", () => {
     }
   });
 
-  it("decodes projectWorkflowBoard capability as omitted, false, or true", () => {
+  it("decodes projectWorkflowBoard and harnessWorkbench capabilities as omitted, false, or true", () => {
     expect(decodeDescriptor(descriptor).capabilities.projectWorkflowBoard).toBeUndefined();
+    expect(decodeDescriptor(descriptor).capabilities.harnessWorkbench).toBeUndefined();
     expect(
       decodeDescriptor({
         ...descriptor,
-        capabilities: { ...descriptor.capabilities, projectWorkflowBoard: false },
-      }).capabilities.projectWorkflowBoard,
-    ).toBe(false);
+        capabilities: {
+          ...descriptor.capabilities,
+          projectWorkflowBoard: false,
+          harnessWorkbench: false,
+        },
+      }).capabilities,
+    ).toMatchObject({ projectWorkflowBoard: false, harnessWorkbench: false });
     expect(
       decodeDescriptor({
         ...descriptor,
-        capabilities: { ...descriptor.capabilities, projectWorkflowBoard: true },
-      }).capabilities.projectWorkflowBoard,
-    ).toBe(true);
+        capabilities: {
+          ...descriptor.capabilities,
+          projectWorkflowBoard: true,
+          harnessWorkbench: true,
+        },
+      }).capabilities,
+    ).toMatchObject({ projectWorkflowBoard: true, harnessWorkbench: true });
   });
 });

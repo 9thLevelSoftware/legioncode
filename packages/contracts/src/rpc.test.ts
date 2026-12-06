@@ -3,6 +3,8 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "./auth.ts";
+import { CLIENT_GUARDED_RPC_SCOPES, clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
@@ -78,5 +80,35 @@ describe("WebSocket RPC contracts", () => {
 
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
+  });
+
+  it("registers all workbench RPCs with read and operate scopes", () => {
+    const readMethods = [
+      WS_METHODS.workbenchGetContextPack,
+      WS_METHODS.workbenchGetHarnessHealth,
+      WS_METHODS.workbenchListLessons,
+      WS_METHODS.workbenchListArchives,
+    ] as const;
+    const operateMethods = [
+      WS_METHODS.workbenchRefreshContextPack,
+      WS_METHODS.workbenchSetAutonomyMode,
+      WS_METHODS.workbenchUpdateHarnessPolicy,
+      WS_METHODS.workbenchQualifyRuntime,
+      WS_METHODS.workbenchProposeLesson,
+      WS_METHODS.workbenchResolveLesson,
+      WS_METHODS.workbenchArchiveRun,
+      WS_METHODS.workbenchImportHermesYaml,
+    ] as const;
+
+    for (const method of readMethods) {
+      expect(WsRpcGroup.requests.has(method)).toBe(true);
+      expect(Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)).toBe(true);
+      expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationReadScope]);
+    }
+    for (const method of operateMethods) {
+      expect(WsRpcGroup.requests.has(method)).toBe(true);
+      expect(Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)).toBe(true);
+      expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationOperateScope]);
+    }
   });
 });

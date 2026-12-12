@@ -375,7 +375,22 @@ pub fn run_service_preflight(
         };
     }
 
+    let native_head = recorded.last().map_or(0, |row| row.migration_id);
+    let native_history = native_head >= 105
+        && recorded
+            .iter()
+            .map(|row| (row.migration_id, row.name.as_str()))
+            .eq(V2_MIGRATION_MANIFEST
+                .iter()
+                .copied()
+                .filter(|(id, _)| (103..=native_head).contains(id)));
     let incompatible = match reconciled_v2_preview_history(&recorded) {
+        Some(_)
+            if native_history
+                && crate::sqlite::verified_native_schema(db_path, native_head).unwrap_or(false) =>
+        {
+            Vec::new()
+        }
         Some(reconciled) => skipped_v2_migrations(&reconciled),
         None => vec!["an unexpected V2 preview history".to_owned()],
     };

@@ -308,102 +308,102 @@ impl SqliteStore {
     ) -> Result<(), SqliteStoreError> {
         apply_startup_pragmas(&self.conn).map_err(|err| map_sqlite_error(display_path, err))?;
         if options.ensure_core_schema {
-            schema::apply_core_v2_ddl(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v105::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v110::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v111::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v112::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v113::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v114::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v115::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v116::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v117::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v118::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v119::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v120::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v121::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v122::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v123::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v124::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v125::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v126::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v127::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v128::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v129::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v130::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v131::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v132::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v133::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v134::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v135::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v136::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v137::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v138::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            migrations_v139::apply(&self.conn)
-                .map_err(|err| map_sqlite_error(display_path, err))?;
-            apply_workflow_migration_tail(&self.conn)
+            apply_schema_through(&self.conn, BUILD_MIGRATION_HEAD)
                 .map_err(|err| map_sqlite_error(display_path, err))?;
         }
         self.drop_planner_statistics()
     }
 }
 
-fn apply_workflow_migration_tail(conn: &Connection) -> rusqlite::Result<()> {
-    migrations_v140::apply(conn)?;
-    migrations_v141::apply(conn)?;
-    migrations_v142::apply(conn)?;
-    migrations_v143::apply(conn)?;
-    migrations_v144::apply(conn)?;
-    migrations_v145::apply(conn)?;
-    migrations_v146::apply(conn)?;
-    migrations_v147::apply(conn)?;
-    migrations_v148::apply(conn)?;
-    migrations_v149::apply(conn)?;
-    migrations_v150::apply(conn)?;
-    migrations_v151::apply(conn)?;
-    migrations_v152::apply(conn)?;
-    migrations_v153::apply(conn)?;
-    migrations_v154::apply(conn)?;
-    migrations_v155::apply(conn)?;
-    migrations_v156::apply(conn)?;
-    migrations_v157::apply(conn)?;
-    migrations_v158::apply(conn)?;
-    migrations_v159::apply(conn)?;
-    migrations_v160::apply(conn)?;
-    migrations_v161::apply(conn)?;
-    migrations_v162::apply(conn)?;
+fn apply_schema_through(conn: &Connection, head: i64) -> rusqlite::Result<()> {
+    type Migration = (i64, fn(&Connection) -> rusqlite::Result<()>);
+    const STEPS: &[Migration] = &[
+        (105, migrations_v105::apply),
+        (110, migrations_v110::apply),
+        (111, migrations_v111::apply),
+        (112, migrations_v112::apply),
+        (113, migrations_v113::apply),
+        (114, migrations_v114::apply),
+        (115, migrations_v115::apply),
+        (116, migrations_v116::apply),
+        (117, migrations_v117::apply),
+        (118, migrations_v118::apply),
+        (119, migrations_v119::apply),
+        (120, migrations_v120::apply),
+        (121, migrations_v121::apply),
+        (122, migrations_v122::apply),
+        (123, migrations_v123::apply),
+        (124, migrations_v124::apply),
+        (125, migrations_v125::apply),
+        (126, migrations_v126::apply),
+        (127, migrations_v127::apply),
+        (128, migrations_v128::apply),
+        (129, migrations_v129::apply),
+        (130, migrations_v130::apply),
+        (131, migrations_v131::apply),
+        (132, migrations_v132::apply),
+        (133, migrations_v133::apply),
+        (134, migrations_v134::apply),
+        (135, migrations_v135::apply),
+        (136, migrations_v136::apply),
+        (137, migrations_v137::apply),
+        (138, migrations_v138::apply),
+        (139, migrations_v139::apply),
+        (140, migrations_v140::apply),
+        (141, migrations_v141::apply),
+        (142, migrations_v142::apply),
+        (143, migrations_v143::apply),
+        (144, migrations_v144::apply),
+        (145, migrations_v145::apply),
+        (146, migrations_v146::apply),
+        (147, migrations_v147::apply),
+        (148, migrations_v148::apply),
+        (149, migrations_v149::apply),
+        (150, migrations_v150::apply),
+        (151, migrations_v151::apply),
+        (152, migrations_v152::apply),
+        (153, migrations_v153::apply),
+        (154, migrations_v154::apply),
+        (155, migrations_v155::apply),
+        (156, migrations_v156::apply),
+        (157, migrations_v157::apply),
+        (158, migrations_v158::apply),
+        (159, migrations_v159::apply),
+        (160, migrations_v160::apply),
+        (161, migrations_v161::apply),
+        (162, migrations_v162::apply),
+    ];
+    schema::apply_core_v2_ddl(conn)?;
+    for &(end, apply) in STEPS {
+        if end > head {
+            break;
+        }
+        apply(conn)?;
+    }
     Ok(())
+}
+
+pub(crate) fn verified_native_schema(path: &Path, head: i64) -> rusqlite::Result<bool> {
+    use rusqlite::OpenFlags;
+    let mut actual = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let snapshot = actual.transaction()?;
+    let expected = Connection::open_in_memory()?;
+    apply_schema_through(&expected, head)?;
+    // Native bootstrap compacts 55..102. A ledger alone cannot establish that baseline.
+    let mut objects = expected.prepare(
+        "SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL"
+    )?;
+    let mut lookup = snapshot.prepare(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type=?1 AND name=?2 AND sql=?3)",
+    )?;
+    let mut rows = objects.query([])?;
+    while let Some(row) = rows.next()? {
+        let object = [row.get::<_, String>(0)?, row.get(1)?, row.get(2)?];
+        if !lookup.query_row(object, |row| row.get::<_, bool>(0))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn apply_startup_pragmas(conn: &Connection) -> rusqlite::Result<()> {

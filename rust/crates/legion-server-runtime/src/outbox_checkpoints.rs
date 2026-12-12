@@ -54,11 +54,12 @@ pub(crate) async fn run_checkpoint_capture(
     let parent = ctx
         .latest_checkpoint_by_scope
         .get(scope_id.as_str())
+        .or_else(|| ctx.latest_checkpoint_by_scope.get("root"))
         .cloned();
     let ordinal = parent
         .as_ref()
         .map_or(1, |cp| cp.ordinal_within_scope.saturating_add(1));
-    let parent_ref_owned = parent.as_ref().map(|cp| cp.r#ref.as_str().to_owned());
+    let parent_checkpoint = parent.clone();
     let scope_missing = !ctx.scope_ids.contains(scope_id);
 
     let orch_clone = Arc::clone(orchestrator);
@@ -74,6 +75,18 @@ pub(crate) async fn run_checkpoint_capture(
             .db()
             .lock()
             .map_err(|_| ServerRuntimeError::Persistence("db mutex poisoned".to_owned()))?;
+        let parent_ref_owned = parent_checkpoint
+            .as_ref()
+            .map(|cp| {
+                crate::git_checkpoints::verified_snapshot(
+                    &conn,
+                    &workspace_root,
+                    &thread_id_owned,
+                    cp.id.as_str(),
+                    cp.r#ref.as_str(),
+                )
+            })
+            .transpose()?;
         let captured = engine.capture_checkpoint(
             &conn,
             &CaptureCheckpointRequest {
@@ -131,8 +144,13 @@ fn build_checkpoint_events(
     captured: CapturedCheckpoint,
     info: &CheckpointEventInputs<'_>,
 ) -> Result<Vec<DomainEvent>, ServerRuntimeError> {
-    let cp_id = CheckpointId::new(format!("cp-{}-{}", info.scope_id.as_str(), info.ordinal))
-        .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
+    let cp_id = CheckpointId::new(format!(
+        "cp-{}-{}-{}",
+        info.scope_id.as_str(),
+        info.ordinal,
+        captured.commit_oid
+    ))
+    .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
     let cp_ref = CheckpointRef::new(&captured.git_ref)
         .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
     let node_id = run.root_node_id.clone().unwrap_or(
@@ -274,6 +292,11 @@ pub(crate) async fn run_checked_rollback(
     let cp = ctx.checkpoint_by_id(params.checkpoint_id).ok_or_else(|| {
         ServerRuntimeError::NotFound(format!("checkpoint `{}` not found", params.checkpoint_id))
     })?;
+    if &cp.scope_id != params.scope_id || cp.thread_id != thread_id {
+        return Err(ServerRuntimeError::Conflict(
+            "Checkpoint belongs to a different thread or scope".into(),
+        ));
+    }
     let scm_intent = RollbackIntent {
         thread_id: thread_id.clone(),
         command_id: params.command_id.clone(),

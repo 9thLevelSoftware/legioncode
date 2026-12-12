@@ -3,10 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use legion_contracts::ids::{CheckpointId, MessageId, RunId, ThreadId};
-use legion_contracts::orchestration::{AppThread, ConversationMessage, DomainEventPayload, Run};
+use legion_contracts::orchestration::{AppThread, ConversationMessage, Run};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::sink::event_codec::load_thread_events;
 use crate::sink::projection_apply::DeciderThreadState;
 use crate::sink::types::SinkError;
 
@@ -109,11 +108,15 @@ fn load_known_checkpoints(
     conn: &Connection,
     thread_id: &ThreadId,
 ) -> Result<HashSet<CheckpointId>, SinkError> {
+    let mut stmt = conn.prepare(
+        "SELECT checkpoint_id FROM orchestration_v2_projection_checkpoints WHERE thread_id = ?1
+         UNION ALL SELECT json_extract(payload_json,'$.id') FROM orchestration_events
+         WHERE stream_id = ?1 AND event_type = 'checkpoint.captured'
+           AND json_extract(payload_json,'$.scopeId') = 'root'",
+    )?;
     let mut set = HashSet::new();
-    for persisted in load_thread_events(conn, thread_id, 0)? {
-        if let DomainEventPayload::CheckpointCaptured(cp) = persisted.event.payload {
-            set.insert(cp.id);
-        }
+    for id in stmt.query_map([thread_id.as_str()], |row| row.get::<_, String>(0))? {
+        set.insert(CheckpointId::new(id?).map_err(|e| SinkError::Codec(e.to_string()))?);
     }
     Ok(set)
 }

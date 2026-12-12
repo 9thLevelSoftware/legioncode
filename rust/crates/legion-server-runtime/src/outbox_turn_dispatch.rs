@@ -86,11 +86,8 @@ pub(crate) async fn dispatch_turn_start(
     crate::workflow_board::record_objective_process_owner(orchestrator, &req.driver_mode, &run)?;
     let attempt = req.ctx.find_attempt(&run);
     let prompt = req.ctx.message_text(&run.user_message_id);
-    let scope_id = match req.ctx.scope_ids.first().cloned() {
-        Some(existing) => existing,
-        None => CheckpointScopeId::new("root")
-            .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?,
-    };
+    let scope_id = CheckpointScopeId::new(crate::git_checkpoints::thread_scope(&req.ctx.thread.id))
+        .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
     let queue_title = req.ctx.thread.title_renamed != Some(true) && run.ordinal <= 1;
     let meta = TurnSharedMeta {
         run,

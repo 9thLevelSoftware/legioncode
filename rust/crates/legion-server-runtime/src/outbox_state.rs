@@ -5,9 +5,12 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use legion_contracts::ids::{CheckpointId, CheckpointScopeId, MessageId, RunId, ThreadId};
-use legion_contracts::orchestration::{AppThread, Checkpoint, DomainEventPayload, Run, RunAttempt};
-use legion_orchestrator::sink::event_codec::load_thread_events;
-use legion_orchestrator::sink::projection_apply::load_decider_state;
+use legion_contracts::orchestration::{
+    AppThread, Checkpoint, ConversationMessage, Run, RunAttempt,
+};
+use legion_orchestrator::sink::projection_apply::{
+    load_thread_messages, load_thread_projection, load_thread_runs,
+};
 use legion_persistence::project_store::find_project_by_id_or_workspace;
 use rusqlite::Connection;
 
@@ -19,7 +22,7 @@ pub(crate) struct LoadedThreadContext {
     pub thread: AppThread,
     pub runs: Vec<Run>,
     pub attempts: Vec<RunAttempt>,
-    pub messages_by_id: BTreeMap<String, String>,
+    pub messages_by_id: BTreeMap<String, ConversationMessage>,
     pub checkpoints_by_id: BTreeMap<String, Checkpoint>,
     pub scope_ids: Vec<CheckpointScopeId>,
     pub latest_checkpoint_by_scope: BTreeMap<String, Checkpoint>,
@@ -28,55 +31,55 @@ pub(crate) struct LoadedThreadContext {
 
 impl LoadedThreadContext {
     pub fn load(conn: &Connection, thread_id: &ThreadId) -> Result<Self, ServerRuntimeError> {
-        let decider = load_decider_state(conn, thread_id)?;
-        let thread = decider.thread.ok_or_else(|| {
+        let thread = load_thread_projection(conn, thread_id)?.ok_or_else(|| {
             ServerRuntimeError::NotFound(format!("thread `{thread_id}` not found"))
         })?;
-        let persisted = load_thread_events(conn, thread_id, 0)?;
-
-        let mut attempts_by_id: BTreeMap<String, RunAttempt> = BTreeMap::new();
-        let mut messages_by_id: BTreeMap<String, String> = BTreeMap::new();
-        let mut checkpoints_by_id: BTreeMap<String, Checkpoint> = BTreeMap::new();
-        let mut scope_ids: Vec<CheckpointScopeId> = Vec::new();
-        let mut latest_checkpoint_by_scope: BTreeMap<String, Checkpoint> = BTreeMap::new();
-        let mut max_item_ordinal = 0_u64;
-
-        for row in persisted {
-            match row.event.payload {
-                DomainEventPayload::RunAttemptUpdated { attempt, .. } => {
-                    attempts_by_id.insert(attempt.id.as_str().to_owned(), attempt);
-                }
-                DomainEventPayload::MessageUpdated(msg) => {
-                    messages_by_id.insert(msg.id.as_str().to_owned(), msg.text);
-                }
-                DomainEventPayload::TurnItemUpdated(item) => {
-                    if item.base.ordinal > max_item_ordinal {
-                        max_item_ordinal = item.base.ordinal;
-                    }
-                }
-                DomainEventPayload::CheckpointScopeCreated(scope) => {
-                    if !scope_ids.contains(&scope.id) {
-                        scope_ids.push(scope.id);
-                    }
-                }
-                DomainEventPayload::CheckpointCaptured(cp) => {
-                    let scope_key = cp.scope_id.as_str().to_owned();
-                    let replace = latest_checkpoint_by_scope
-                        .get(&scope_key)
-                        .is_none_or(|prev| cp.ordinal_within_scope >= prev.ordinal_within_scope);
-                    if replace {
-                        latest_checkpoint_by_scope.insert(scope_key, cp.clone());
-                    }
-                    checkpoints_by_id.insert(cp.id.as_str().to_owned(), cp);
-                }
-                _ => {}
+        let messages_by_id = load_thread_messages(conn, thread_id)?
+            .into_iter()
+            .map(|(id, msg)| (id.as_str().to_owned(), msg))
+            .collect();
+        let fetch = |sql: &str| -> rusqlite::Result<Vec<String>> {
+            conn.prepare_cached(sql)?
+                .query_map([thread_id.as_str()], |row| row.get(0))?
+                .collect()
+        };
+        let attempts = fetch(
+            "SELECT payload_json FROM orchestration_v2_projection_run_attempts
+             WHERE thread_id=?1 ORDER BY attempt_ordinal",
+        )?
+        .into_iter()
+        .map(|raw| serde_json::from_str::<RunAttempt>(&raw))
+        .collect::<Result<Vec<_>, _>>()?;
+        let mut checkpoints_by_id = BTreeMap::new();
+        let mut scope_ids = Vec::new();
+        let mut latest_checkpoint_by_scope = BTreeMap::new();
+        // Root aliases could collide before scoped captures. Preserve per-thread history for recovery.
+        for raw in fetch("SELECT payload_json FROM orchestration_v2_projection_checkpoints
+             WHERE thread_id=?1 AND scope_id!='root'
+             UNION ALL SELECT payload_json FROM orchestration_events WHERE stream_id=?1
+               AND event_type='checkpoint.captured' AND json_extract(payload_json,'$.scopeId')='root'")? {
+            let cp: Checkpoint = serde_json::from_str(&raw)?;
+            let scope = cp.scope_id.as_str().to_owned();
+            if latest_checkpoint_by_scope.get(&scope).is_none_or(|prev: &Checkpoint| cp.ordinal_within_scope >= prev.ordinal_within_scope) {
+                latest_checkpoint_by_scope.insert(scope, cp.clone());
             }
+            checkpoints_by_id.insert(cp.id.as_str().to_owned(), cp);
         }
-
+        for id in fetch(
+            "SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes WHERE thread_id=?1",
+        )? {
+            scope_ids.push(
+                CheckpointScopeId::new(id)
+                    .map_err(|err| ServerRuntimeError::Persistence(err.to_string()))?,
+            );
+        }
+        let max_item_ordinal: u64 = conn.query_row(
+            "SELECT coalesce(max(ordinal),0) FROM orchestration_v2_projection_turn_items WHERE thread_id=?1",
+            [thread_id.as_str()], |row| row.get(0))?;
         Ok(Self {
             thread,
-            runs: decider.runs,
-            attempts: attempts_by_id.into_values().collect(),
+            runs: load_thread_runs(conn, thread_id)?,
+            attempts,
             messages_by_id,
             checkpoints_by_id,
             scope_ids,
@@ -104,7 +107,7 @@ impl LoadedThreadContext {
     pub fn message_text(&self, message_id: &MessageId) -> String {
         self.messages_by_id
             .get(message_id.as_str())
-            .cloned()
+            .map(|message| message.text.clone())
             .unwrap_or_default()
     }
 

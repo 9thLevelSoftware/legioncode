@@ -56,8 +56,8 @@ fn build_replay_thread_cmd(
     Ok(OrchestrationCommand::ThreadCreate(ThreadCreateCommand {
         created_by: OrchestrationActor::User,
         creation_source: CreationSource::Web,
-        command_id: CommandId::new("cmd-create-replay-1")?,
-        thread_id,
+        command_id: CommandId::new(format!("create-{thread_id}"))?,
+        thread_id: thread_id.clone(),
         project_id,
         title: "New thread".to_owned(),
         model_selection: ModelSelection {
@@ -74,7 +74,7 @@ fn build_replay_thread_cmd(
         imported_native_thread: None,
         generate_title: None,
         initial_message: Some(InitialThreadMessage {
-            message_id: MessageId::new("msg-user-1")?,
+            message_id: MessageId::new(format!("msg-{thread_id}"))?,
             text: "Show showcase reply and capture workspace state".to_owned(),
             attachments: Vec::new(),
             context: None,
@@ -146,7 +146,7 @@ async fn replay_turn_captures_git_checkpoint_and_bug02_rollback_restores_workspa
     );
 
     let thread_id = ThreadId::new("thread-replay-1")?;
-    let create_cmd = build_replay_thread_cmd(project_id, thread_id.clone())?;
+    let create_cmd = build_replay_thread_cmd(project_id.clone(), thread_id.clone())?;
     let _ = orchestrator
         .dispatch_command(&create_cmd, "2026-11-20T00:00:01.000Z")
         .await?;
@@ -167,10 +167,39 @@ async fn replay_turn_captures_git_checkpoint_and_bug02_rollback_restores_workspa
         .ok_or("checkpoint_id must be attached after outbox drain")?;
     assert!(state.known_checkpoints.contains(&cp_id));
 
-    let cp_ref = "refs/legioncode/orchestration-v2/checkpoints/root/ordinal/1";
+    let owned_ref = {
+        let conn = db.lock().map_err(|_| "db mutex poisoned")?;
+        legion_server_runtime::GitCheckpointEngine::new()
+            .find_checkpoint_ref(&conn, thread_id.as_str(), cp_id.as_str())?
+            .ok_or("checkpoint ref missing")?
+    };
+    let cp_ref = owned_ref.as_str();
+    let scope = cp_ref.split('/').nth(4).ok_or("missing scope")?;
+    assert_ne!(scope, "root");
     let commit_sha = run_git_ok(repo_dir.path(), &["rev-parse", "--verify", cp_ref])?;
     assert_ne!(commit_sha, "");
     verify_store_and_bug02_guard(&db, &thread_id, &cp_id, cp_ref)?;
+    std::fs::write(repo_dir.path().join("dirty.txt"), "second snapshot")?;
+    let other = ThreadId::new("thread-replay-2")?;
+    let second = build_replay_thread_cmd(project_id, other.clone())?;
+    orchestrator
+        .dispatch_command(&second, "2026-11-20T00:00:01.500Z")
+        .await?;
+    worker.drain().await?;
+    let other_state = orchestrator.load_thread_state(&other)?;
+    assert_ne!(
+        other_state.runs[0]
+            .checkpoint_id
+            .as_ref()
+            .ok_or("missing second checkpoint")?,
+        &cp_id
+    );
+    assert_eq!(
+        commit_sha,
+        run_git_ok(repo_dir.path(), &["rev-parse", "--verify", cp_ref])?
+    );
+    // An alias can move after capture. Restore must still resolve the immutable object.
+    run_git_ok(repo_dir.path(), &["update-ref", cp_ref, "HEAD"])?;
 
     std::fs::write(
         repo_dir.path().join("README.md"),
@@ -189,7 +218,7 @@ async fn replay_turn_captures_git_checkpoint_and_bug02_rollback_restores_workspa
         restore_files: Some(true),
         command_id: CommandId::new("cmd-rollback-1")?,
         thread_id: thread_id.clone(),
-        scope_id: CheckpointScopeId::new("root")?,
+        scope_id: CheckpointScopeId::new(scope)?,
         checkpoint_id: cp_id,
     });
     let _ = orchestrator

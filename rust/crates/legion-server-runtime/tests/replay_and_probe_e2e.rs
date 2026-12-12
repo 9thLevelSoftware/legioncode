@@ -234,8 +234,22 @@ async fn dev_replay_turn_emits_pubsub_events_and_creates_git_checkpoint_refs() -
     assert_eq!(thread_state.runs[0].status, RunStatus::Completed);
     assert!(thread_state.runs[0].checkpoint_id.is_some());
 
+    let native_ref = {
+        let conn = orchestrator.sink().db().lock().map_err(|_| "poisoned")?;
+        legion_server_runtime::GitCheckpointEngine::new()
+            .find_checkpoint_ref(
+                &conn,
+                thread_id.as_str(),
+                thread_state.runs[0]
+                    .checkpoint_id
+                    .as_ref()
+                    .ok_or("checkpoint")?
+                    .as_str(),
+            )?
+            .ok_or("checkpoint ref missing")?
+    };
     for git_ref in [
-        "refs/legioncode/orchestration-v2/checkpoints/root/ordinal/1",
+        native_ref.as_str(),
         "refs/legioncode/checkpoints/thread-replay-e2e/turn-1",
     ] {
         let out = Command::new("git")

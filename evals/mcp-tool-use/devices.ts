@@ -4,6 +4,7 @@
  * DeviceService, whose hosts are fakes holding the world's devices, so every result and error the
  * agent sees is LegionCode's. Launcher files go to a file system that keeps nothing.
  */
+import * as EffectNodePath from "@effect/platform-node/NodePath";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -794,6 +795,7 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       ),
       Layer.provideMerge(config),
       Layer.provideMerge(files),
+      Layer.provideMerge(EffectNodePath.layerPosix),
     ),
   );
   type Entry = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];

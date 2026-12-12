@@ -294,6 +294,17 @@ const state = vi.hoisted(() => ({
   navigations: [] as Array<unknown>,
 }));
 
+vi.mock("@effect/atom-react", async (original) => {
+  const actual = await original<typeof import("@effect/atom-react")>();
+  return {
+    ...actual,
+    useAtomValue: (...args: Parameters<typeof actual.useAtomValue>) => {
+      const value = actual.useAtomValue(...args);
+      return args[0] === canOperateAtom || args[0] === cannotOperateAtom ? state.canOperate : value;
+    },
+  };
+});
+
 const canReadAtom = Atom.make(true);
 const cannotReadAtom = Atom.make(false);
 const canOperateAtom = Atom.make(true);

@@ -37,14 +37,30 @@ const state = vi.hoisted(() => ({
   accept: vi.fn(),
   refresh: vi.fn(),
 }));
+const permissionAtoms = new WeakSet<object>();
+const operationPermission = () => {
+  const atom = Atom.make(state.operate);
+  permissionAtoms.add(atom);
+  return atom;
+};
+vi.mock("@effect/atom-react", async (original) => {
+  const actual = await original<typeof import("@effect/atom-react")>();
+  return {
+    ...actual,
+    useAtomValue: (...args: Parameters<typeof actual.useAtomValue>) => {
+      const value = actual.useAtomValue(...args);
+      return permissionAtoms.has(args[0]) ? state.operate : value;
+    },
+  };
+});
 vi.mock("../../state/workflowBoard", () => ({
   workflowBoard: {
     readPermissionAtom: () => Atom.make(state.read),
     acceptCliOriginalSourceRestoration: {
       kind: "restore",
-      permissionAtom: () => Atom.make(state.operate),
+      permissionAtom: () => operationPermission(),
     },
-    returnCliSourceForRevision: { kind: "return", permissionAtom: () => Atom.make(state.operate) },
+    returnCliSourceForRevision: { kind: "return", permissionAtom: () => operationPermission() },
     previewCliSourceReturn: (scope: unknown) => {
       state.previewReturn(scope);
       return "returnPreview";

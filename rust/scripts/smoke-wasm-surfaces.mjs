@@ -4,10 +4,21 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import crypto from "node:crypto";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const rustRoot = path.resolve(scriptDir, "..");
 const distDir = path.join(rustRoot, "dist");
+const manifest = new Map(fs.readFileSync(path.join(distDir, "SHA256SUMS.txt"), "utf8")
+  .trim().split(/\r?\n/u).map((line) => [line.slice(66), line.slice(0, 64)]));
+function requireCurrentArtifact(relative) {
+  assert.ok(manifest.has(relative), `${relative} was not produced by this build`);
+  const digest = crypto.createHash("sha256").update(fs.readFileSync(path.join(distDir, relative))).digest("hex");
+  assert.equal(digest, manifest.get(relative), `${relative} does not match this build`);
+}
+for (const relative of ["wasm-nodejs/legion_wasm_ffi.js", "wasm-nodejs/legion_wasm_ffi_bg.wasm", "cloudflare-workers/worker_runtime.mjs", "cloudflare-workers/worker_bindings.mjs"]) {
+  requireCurrentArtifact(relative);
+}
 
 const req = createRequire(import.meta.url);
 const wasmNode = req(path.join(distDir, "wasm-nodejs", "legion_wasm_ffi.js"));
@@ -32,7 +43,9 @@ try {
 }
 
 const webAppDir = path.join(distDir, "web-app");
-if (fs.existsSync(webAppDir)) {
+if (manifest.has("web-app/index.html")) {
+  requireCurrentArtifact("web-app/index.html");
+  requireCurrentArtifact("web-app/legion_wasm_ffi.js");
   const webAppIndex = path.join(webAppDir, "index.html");
   assert.ok(fs.existsSync(webAppIndex), `Expected ${webAppIndex} to exist`);
   const html = fs.readFileSync(webAppIndex, "utf8");

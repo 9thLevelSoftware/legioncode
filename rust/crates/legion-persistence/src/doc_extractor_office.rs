@@ -83,7 +83,7 @@ fn is_xml_archive_entry(name: &str) -> bool {
 pub(crate) fn extract_office_or_epub(
     files: &BTreeMap<String, String>,
     ext: &str,
-    parts: &mut Vec<TextPart>,
+    parts: &mut crate::doc_extractor::OutputAccumulator,
 ) -> Result<(), DocInternalErr> {
     let mode = match ext {
         "docx" => MarkupMode::Docx,
@@ -199,7 +199,7 @@ pub(crate) fn read_relations(
 
 fn extract_pptx(
     files: &BTreeMap<String, String>,
-    parts: &mut Vec<TextPart>,
+    parts: &mut crate::doc_extractor::OutputAccumulator,
     notes: &mut Vec<String>,
 ) -> Result<(), DocInternalErr> {
     let rels = read_relations(files, "ppt/_rels/presentation.xml.rels", notes)?;
@@ -333,7 +333,7 @@ fn without_notes_page_placeholders(node: &XmlNode) -> XmlNode {
 
 fn extract_epub(
     files: &BTreeMap<String, String>,
-    parts: &mut Vec<TextPart>,
+    parts: &mut crate::doc_extractor::OutputAccumulator,
     notes: &mut Vec<String>,
 ) -> Result<(), DocInternalErr> {
     let container = read_part(files, "META-INF/container.xml", MarkupMode::Xml, notes)?;

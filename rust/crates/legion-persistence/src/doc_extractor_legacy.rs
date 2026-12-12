@@ -10,7 +10,7 @@ use crate::doc_extractor_xml::{MarkupMode, TextPart, parse_xml};
 pub(crate) fn extract_html_parts(
     bytes: &[u8],
     is_xhtml: bool,
-    parts: &mut Vec<TextPart>,
+    parts: &mut crate::doc_extractor::OutputAccumulator,
 ) -> Result<(), DocInternalErr> {
     let decoded = decode_markup_bytes(bytes);
     let root = if is_xhtml {
@@ -84,7 +84,7 @@ fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 pub(crate) fn extract_ipynb_parts(
     raw: &str,
-    parts: &mut Vec<TextPart>,
+    parts: &mut crate::doc_extractor::OutputAccumulator,
 ) -> Result<(), DocInternalErr> {
     let book: Value = serde_json::from_str(raw)
         .map_err(|err| DocInternalErr::InvalidFormat(format!("Invalid notebook: {err}")))?;
@@ -119,7 +119,7 @@ pub(crate) fn extract_ipynb_parts(
     Ok(())
 }
 
-fn emit_notebook_output(output: &Value, parts: &mut Vec<TextPart>) {
+fn emit_notebook_output(output: &Value, parts: &mut crate::doc_extractor::OutputAccumulator) {
     let Some(obj) = output.as_object() else {
         return;
     };
@@ -149,7 +149,7 @@ fn emit_notebook_output(output: &Value, parts: &mut Vec<TextPart>) {
     parts.push(TextPart::Text("\n".to_owned()));
 }
 
-fn emit_traceback_lines(val: &Value, parts: &mut Vec<TextPart>) {
+fn emit_traceback_lines(val: &Value, parts: &mut crate::doc_extractor::OutputAccumulator) {
     match val {
         Value::String(s) => {
             parts.push(TextPart::Text(strip_vt_control_sequences(s)));
@@ -167,7 +167,7 @@ fn emit_traceback_lines(val: &Value, parts: &mut Vec<TextPart>) {
     }
 }
 
-fn push_string_or_lines(val: &Value, parts: &mut Vec<TextPart>) {
+fn push_string_or_lines(val: &Value, parts: &mut crate::doc_extractor::OutputAccumulator) {
     match val {
         Value::String(s) => parts.push(TextPart::Text(s.clone())),
         Value::Array(arr) => {

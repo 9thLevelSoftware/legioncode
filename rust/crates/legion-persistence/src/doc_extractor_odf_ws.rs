@@ -131,7 +131,10 @@ pub(crate) fn first_matching<'a>(node: &'a XmlNode, name: &str) -> Option<&'a Xm
     None
 }
 
-pub(crate) fn emit_text(node: &XmlNode, out: &mut Vec<TextPart>) -> Result<(), DocInternalErr> {
+pub(crate) fn emit_text(
+    node: &XmlNode,
+    out: &mut crate::doc_extractor::OutputAccumulator,
+) -> Result<(), DocInternalErr> {
     if is_hidden_tag(&node.name) {
         return Ok(());
     }

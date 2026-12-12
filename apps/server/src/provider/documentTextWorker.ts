@@ -190,6 +190,22 @@ function* xstringText(node: XmlNode): Generator<string, void> {
         literal ? `_${literal}` : String.fromCharCode(Number.parseInt(hex!, 16)),
     );
 }
+function filterNotesPlaceholders(node: XmlNode): void {
+  node.children = node.children.filter((child) => {
+    if (typeof child === "string") return true;
+    if (child.name === "sp") {
+      const placeholder = all(child, "ph").next().value;
+      if (
+        placeholder &&
+        ["sldImg", "sldNum", "dt", "hdr", "ftr"].includes(placeholder.attrs.type ?? "")
+      )
+        return false;
+    }
+    filterNotesPlaceholders(child);
+    return true;
+  });
+}
+
 function* paragraphs(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
   for (const child of node.children) {
@@ -691,14 +707,16 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             !target
           )
             continue;
-          yield "Notes:\n";
-          yield* paragraphs(
-            read(
-              target.startsWith("/")
-                ? target.slice(1)
-                : NodePath.posix.join(NodePath.posix.dirname(name), target),
-            ),
+          const notes = read(
+            target.startsWith("/")
+              ? target.slice(1)
+              : NodePath.posix.join(NodePath.posix.dirname(name), target),
           );
+          filterNotesPlaceholders(notes);
+          if (hasCellText(notes)) {
+            yield "Notes:\n";
+            yield* paragraphs(notes);
+          }
         }
       }
     } else if (extension === ".epub") {

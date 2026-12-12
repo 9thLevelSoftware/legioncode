@@ -212,3 +212,73 @@ async fn delayed_retry_wakes_without_an_unrelated_commit() -> TestResult {
     worker.shutdown().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn held_queue_requires_explicit_resume_and_can_start_selected_run() -> TestResult {
+    use legion_contracts::orchestration::{
+        DispatchMode, OrchestrationCommand, RunInterruptCommand, RunStatus,
+    };
+    let orch = new_test_orchestrator()?;
+    let thread = ThreadId::new("held")?;
+    orch.dispatch_now(&create_thread_cmd(
+        "held-create",
+        "held",
+        "project",
+        "Held",
+    )?)
+    .await?;
+    orch.dispatch_now(&send_message_cmd(
+        "held-start",
+        "held",
+        "first",
+        "First",
+        DispatchMode::StartImmediately,
+    )?)
+    .await?;
+    for (cmd, msg) in [("queue-one", "second"), ("queue-two", "third")] {
+        orch.dispatch_now(&send_message_cmd(
+            cmd,
+            "held",
+            msg,
+            msg,
+            DispatchMode::QueueAfterActive,
+        )?)
+        .await?;
+    }
+    let runs = orch.load_thread_state(&thread)?.runs;
+    orch.dispatch_now(&OrchestrationCommand::RunInterrupt(RunInterruptCommand {
+        command_id: CommandId::new("held-stop")?,
+        thread_id: thread.clone(),
+        run_id: runs[0].id.clone(),
+        hold_queue: Some(true),
+        reason: None,
+    }))
+    .await?;
+    assert!(
+        orch.pop_next_queued_run(
+            &CommandId::new("no-auto")?,
+            &thread,
+            "2026-11-20T00:00:00.000Z"
+        )
+        .await
+        .is_err()
+    );
+    orch.dispatch_now(&OrchestrationCommand::QueuedRunStart {
+        command_id: CommandId::new("selected")?,
+        thread_id: thread.clone(),
+        run_id: runs[2].id.clone(),
+    })
+    .await?;
+    let state = orch.load_thread_state(&thread)?;
+    assert_eq!(state.runs[2].status, RunStatus::Running);
+    assert_eq!(state.runs[1].queue_held, Some(true));
+    orch.dispatch_now(&OrchestrationCommand::QueueResume {
+        command_id: CommandId::new("resume")?,
+        thread_id: thread.clone(),
+    })
+    .await?;
+    let state = orch.load_thread_state(&thread)?;
+    assert_eq!(state.runs[1].queue_held, Some(false));
+    assert_eq!(state.runs[1].status, RunStatus::Queued);
+    Ok(())
+}

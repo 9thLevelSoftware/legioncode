@@ -56,6 +56,7 @@ mod output_schema;
 pub mod pr_ops;
 mod queue_edit_ops;
 pub mod queue_ops;
+mod queue_resume;
 mod queue_steer_ops;
 pub mod run_ops;
 mod runtime_ops;
@@ -108,6 +109,15 @@ pub fn decide_command(
             thread_id,
             run_id,
         } => client_ops::decide_queued_run_cancel(state, command_id, thread_id, run_id, now_iso),
+        OrchestrationCommand::QueueResume {
+            command_id,
+            thread_id,
+        } => queue_resume::decide_resume(state, command_id, thread_id, None, now_iso),
+        OrchestrationCommand::QueuedRunStart {
+            command_id,
+            thread_id,
+            run_id,
+        } => queue_resume::decide_resume(state, command_id, thread_id, Some(run_id), now_iso),
         OrchestrationCommand::RunInterrupt(cmd) => {
             run_ops::decide_run_interrupt(state, cmd, now_iso)
         }

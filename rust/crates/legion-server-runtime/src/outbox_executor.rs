@@ -2,6 +2,9 @@
 
 mod dispatch;
 mod queue;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -81,6 +84,7 @@ impl RuntimeOutboxExecutor {
 
     /// Resumes ready durable queues when the server starts after their preceding run settled.
     pub async fn recover_queued_runs(&self) -> Result<(), ServerRuntimeError> {
+        recovery::recover(self.orchestrator.sink())?;
         queue::recover(&self.orchestrator).await
     }
 

@@ -135,6 +135,8 @@ pub const V2_MIGRATION_MANIFEST: &[(i64, &str)] = &[
     (160, "DecisionInvestigationProbe"),
     (161, "ProductDecisionImpactRevision"),
     (162, "HarnessWorkbench"),
+    (163, "ScheduledTaskExecutions"),
+    (164, "CheckpointHistoryIndex"),
 ];
 
 /// Result emitted by [`run_service_preflight`], serializing to exact wire JSON with `"status"` first.

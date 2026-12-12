@@ -194,41 +194,57 @@ pub(crate) fn parse_line_for_kind(
     }
 }
 
-pub(crate) fn send_permission_auto_reply(
+pub(crate) fn send_permission_reply(
     kind: NonAcpSubprocessKind,
     writer: &ChildLineWriter,
     request_id: &str,
     tool_name: &str,
-    runtime_mode: RuntimeMode,
-) {
-    let decision = match runtime_mode {
-        RuntimeMode::FullAccess | RuntimeMode::Auto | RuntimeMode::AutoAcceptEdits => {
-            ProviderApprovalDecision::Accept
-        }
-        RuntimeMode::ApprovalRequired => ProviderApprovalDecision::Decline,
-    };
+    detail: &Value,
+    decision: ProviderApprovalDecision,
+) -> Result<(), ServerRuntimeError> {
     match kind {
         NonAcpSubprocessKind::CodexAppServer => {
             let codex_dec: CodexApprovalDecision = codex_decision_from_approval(decision);
             let rpc_id = request_id
                 .parse::<i64>()
                 .map_or_else(|_| Value::String(request_id.to_owned()), Value::from);
-            let encoded = if tool_name.contains("patch") {
+            let name = tool_name.to_ascii_lowercase();
+            let encoded = if name.contains("patch") || name.contains("filechange") {
                 encode_apply_patch_approval_response(&rpc_id, codex_dec)
             } else {
                 encode_exec_command_approval_response(&rpc_id, codex_dec)
-            };
-            if let Ok(line) = encoded {
-                let _ = writer.write_line(&line);
             }
+            .map_err(|error| ServerRuntimeError::Process(error.to_string()))?;
+            writer.write_line(&encoded)
         }
         NonAcpSubprocessKind::ClaudeStreamJson => {
-            let val = build_claude_permission_control_response(request_id, decision, None);
-            if let Ok(line) = serde_json::to_string(&val) {
-                let _ = writer.write_line(&line);
-            }
+            let val = build_claude_permission_control_response(
+                request_id,
+                decision,
+                detail.get("input").cloned(),
+            );
+            writer.write_line(&serde_json::to_string(&val)?)
         }
-        NonAcpSubprocessKind::CursorSidecar | NonAcpSubprocessKind::PiCli => {}
+        NonAcpSubprocessKind::PiCli => {
+            let accepted = matches!(
+                decision,
+                ProviderApprovalDecision::Accept
+                    | ProviderApprovalDecision::AcceptAlways
+                    | ProviderApprovalDecision::AcceptForSession
+            );
+            let response = match detail.get("method").and_then(Value::as_str) {
+                Some("confirm") => {
+                    serde_json::json!({"type":"extension_ui_response","id":request_id,"confirmed":accepted})
+                }
+                _ => {
+                    serde_json::json!({"type":"extension_ui_response","id":request_id,"cancelled":true})
+                }
+            };
+            writer.write_line(&serde_json::to_string(&response)?)
+        }
+        NonAcpSubprocessKind::CursorSidecar => Err(ServerRuntimeError::Process(
+            "The Cursor sidecar does not support native approval replies".to_owned(),
+        )),
     }
 }
 

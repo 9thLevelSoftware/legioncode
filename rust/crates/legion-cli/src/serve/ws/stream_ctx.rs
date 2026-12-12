@@ -32,6 +32,13 @@ pub(super) struct ClientGuard {
     pub active: ActiveMap,
 }
 
+pub(super) fn notify_access_change(state: &AppState) {
+    state
+        .runtime_http
+        .access_changes
+        .send_modify(|version| *version = version.wrapping_add(1));
+}
+
 impl Drop for ClientGuard {
     fn drop(&mut self) {
         if let Ok(mut map) = self.active.lock() {
@@ -43,6 +50,7 @@ impl Drop for ClientGuard {
         if let Ok(mut live) = self.state.live_clients.lock() {
             live.remove(&self.client_id);
         }
+        notify_access_change(&self.state);
         if let Ok(mut windows) = self.state.output_windows.lock() {
             windows.close_client(self.client_id);
         }

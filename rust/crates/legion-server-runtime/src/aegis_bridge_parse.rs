@@ -109,8 +109,7 @@ pub(crate) fn read_metrics_jsonl(metrics_path: &Path) -> (u64, u64, Vec<AegisRul
             .or_else(|| val.get("decision"))
             .or_else(|| val.get("action"))
             .and_then(Value::as_str)
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
+            .map_or_default(str::to_ascii_lowercase);
         match verdict.as_str() {
             "deny" | "denied" | "block" => denied += 1,
             "ask" | "asked" | "escalate" => asked += 1,

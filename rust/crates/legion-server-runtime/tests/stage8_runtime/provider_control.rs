@@ -25,6 +25,45 @@ use super::{
     worker_opts,
 };
 
+pub(super) async fn approve_requests(
+    orchestrator: &legion_orchestrator::Orchestrator,
+    events: &mut legion_orchestrator::sink::EventSubscriber,
+    count: usize,
+) -> TestResult {
+    let mut approved = 0;
+    while approved < count {
+        let event = events.recv().await.ok_or("approval stream closed")?;
+        if let DomainEventPayload::RuntimeRequestUpdated(request) = event.event.payload
+            && request.status == "pending"
+        {
+            assert!(
+                orchestrator
+                    .load_thread_state(&event.event.thread_id)?
+                    .runs
+                    .iter()
+                    .any(|run| run.status == RunStatus::Waiting)
+            );
+            orchestrator
+                .dispatch_now(&OrchestrationCommand::RuntimeRequestRespond(
+                    legion_contracts::orchestration::RuntimeRequestRespondCommand {
+                        command_id: CommandId::new(format!("approve-{}", request.id))?,
+                        thread_id: event.event.thread_id,
+                        request_id: request.id,
+                        decision: Some(
+                            legion_contracts::orchestration::ProviderApprovalDecision::Accept,
+                        ),
+                        feedback: None,
+                        answers: None,
+                        attachments_by_question_id: None,
+                    },
+                ))
+                .await?;
+            approved += 1;
+        }
+    }
+    Ok(())
+}
+
 async fn interrupt(
     orch: &legion_orchestrator::Orchestrator,
     thread: &ThreadId,
@@ -145,12 +184,12 @@ async fn upstream() -> Result<Server, Box<dyn std::error::Error>> {
         .route("/event", get(|State(state): State<Upstream>| async move {
             let stream = futures_util::stream::once(async move {
                 state.prompt.notified().await;
-                Ok::<_, std::convert::Infallible>(Bytes::from_static(b"data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"controlled\",\"delta\":\"working\"}}\n\n"))
+                Ok::<_, std::convert::Infallible>(Bytes::from_static(b"data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"controlled\",\"delta\":\"working\"}}\n\ndata: {\"type\":\"permission.asked\",\"properties\":{\"sessionID\":\"controlled\",\"id\":\"pending\",\"permission\":\"bash\"}}\n\n"))
             }).chain(futures_util::stream::pending());
             ([(CONTENT_TYPE, "text/event-stream")], Body::from_stream(stream)).into_response()
         }))
         .route("/v1/chat/completions", post(|| async {
-            held_body("data: {\"choices\":[{\"delta\":{\"content\":\"working\"}}]}\n\n")
+            held_body("data: {\"choices\":[{\"delta\":{\"content\":\"work\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"ing\"}}]}\n\n")
         }))
         .with_state(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -203,6 +242,12 @@ async fn interrupt_cancels_silent_http_streams_and_keeps_held_followups_paused()
         assert_eq!(state.runs[0].status, RunStatus::Interrupted);
         assert_eq!(state.runs[1].status, RunStatus::Queued);
         assert_eq!(state.runs[1].queue_held, Some(true));
+        assert!(
+            state
+                .runtime_requests
+                .values()
+                .all(|request| request.status != "pending")
+        );
         worker.shutdown().await?;
     }
     assert_eq!(server.state.aborts.load(Ordering::SeqCst), 1);

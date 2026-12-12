@@ -1,5 +1,7 @@
 //! Normalized translation from `legion_providers::non_acp::NonAcpTurnUpdate` into `Orchestrator` commits.
 
+mod usage;
+
 use legion_contracts::ids::TurnItemId;
 use legion_contracts::orchestration::{
     DomainEvent, DomainEventPayload, TurnItemKind, TurnItemStatus,
@@ -11,7 +13,7 @@ use legion_providers::drivers::claude_lifecycle::{
 };
 use legion_providers::drivers::codex_lifecycle::CodexAppServerRetirementState;
 use legion_providers::non_acp::NonAcpTurnUpdate;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::error::ServerRuntimeError;
 use crate::turn_events::TurnEmitContext;
@@ -104,6 +106,12 @@ pub fn apply_non_acp_update(
     model_name: &str,
 ) -> Result<Vec<DomainEvent>, ServerRuntimeError> {
     let mut events = Vec::new();
+    if !matches!(
+        &update,
+        NonAcpTurnUpdate::AssistantTextDelta { .. } | NonAcpTurnUpdate::ReasoningDelta { .. }
+    ) {
+        events.extend(ctx.collect_stream_events(now_iso, true)?);
+    }
     match update {
         NonAcpTurnUpdate::SessionStarted {
             provider_session_id,
@@ -129,7 +137,7 @@ pub fn apply_non_acp_update(
             summary.finish_thinking_block(ctx.assistant_message_id.as_str());
             if !text.is_empty() {
                 ctx.assistant_text.push_str(&text);
-                events.extend(ctx.build_assistant_message_events(true, now_iso)?);
+                events.extend(ctx.collect_stream_events(now_iso, false)?);
             }
         }
         NonAcpTurnUpdate::ReasoningDelta { text } => {
@@ -139,7 +147,7 @@ pub fn apply_non_acp_update(
             summary.current_thinking_text.push_str(&text);
             if !text.is_empty() {
                 ctx.reasoning_text.push_str(&text);
-                events.push(ctx.build_reasoning_event(true, now_iso)?);
+                events.extend(ctx.collect_stream_events(now_iso, false)?);
             }
         }
         NonAcpTurnUpdate::ToolCallStarted {
@@ -156,7 +164,7 @@ pub fn apply_non_acp_update(
                     ctx.assistant_text.push('\n');
                 }
                 ctx.assistant_text.push_str(pre_tool.trim());
-                events.extend(ctx.build_assistant_message_events(true, now_iso)?);
+                events.extend(ctx.collect_stream_events(now_iso, true)?);
             }
             push_tool_started(ctx, &mut events, call_id, name, input_json, now_iso)?;
         }
@@ -170,21 +178,13 @@ pub fn apply_non_acp_update(
             input_tokens,
             output_tokens,
         } => {
-            summary.usage = Some((input_tokens, output_tokens));
-            ctx.turn_token_usage = Some(json!({
-                "usageScope": "main_agent",
-                "hasSubagents": false,
-                "usageStatus": "complete",
-                "inputTokens": input_tokens,
-                "outputTokens": output_tokens,
-            }));
-            let turn = ctx.build_provider_turn(
-                "running",
-                summary.run_ordinal.max(1),
-                Some(&ctx.started_at),
-                None,
-            );
-            events.push(ctx.wrap_event(now_iso, DomainEventPayload::ProviderTurnUpdated(turn))?);
+            events.push(usage::report(
+                ctx,
+                summary,
+                input_tokens,
+                output_tokens,
+                now_iso,
+            )?);
         }
         NonAcpTurnUpdate::TurnCompleted { .. } => {
             summary.finish_thinking_block(ctx.assistant_message_id.as_str());

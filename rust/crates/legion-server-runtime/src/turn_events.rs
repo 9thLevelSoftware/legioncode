@@ -1,16 +1,18 @@
 //! Shared domain event translation helpers for provider turn drivers (`Replay (dev)` & ACP).
 
+#[path = "turn_events_commit.rs"]
+mod commit;
+pub use commit::commit_runtime_events;
+
 use std::collections::BTreeMap;
 
 use legion_contracts::ids::{
-    CommandId, EventId, MessageId, NodeId, ProviderDriverKind, ProviderInstanceId,
-    ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId, TurnItemId,
+    EventId, MessageId, NodeId, ProviderDriverKind, ProviderInstanceId, ProviderSessionId,
+    ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId, TurnItemId,
 };
 use legion_contracts::orchestration::{
     DomainEvent, DomainEventPayload, Run, RunAttempt, RunStatus, TurnItemKind, TurnItemStatus,
 };
-use legion_orchestrator::outbox::PendingOutboxEffect;
-use legion_orchestrator::sink::{CommitCommandInput, EventSink};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -62,6 +64,7 @@ pub struct TurnEmitContext {
     pub plan_counter: u64,
     /// Cumulative token usage JSON (`TurnTokenUsage`) recorded during the turn.
     pub turn_token_usage: Option<Value>,
+    pub(crate) stream_buffer: crate::stream_coalescer::StreamBuffer,
 }
 
 impl TurnEmitContext {
@@ -107,6 +110,7 @@ impl TurnEmitContext {
             started_at: now_iso,
             plan_counter: 0,
             turn_token_usage: None,
+            stream_buffer: crate::stream_coalescer::StreamBuffer::default(),
         })
     }
 
@@ -350,57 +354,4 @@ impl TurnEmitContext {
         )?);
         Ok(())
     }
-}
-
-/// Commit a batch of orchestration domain events and pending outbox effects atomically.
-pub fn commit_runtime_events(
-    sink: &EventSink,
-    thread_id: &ThreadId,
-    command_type: &str,
-    now_iso: &str,
-    events: Vec<DomainEvent>,
-    outbox_effects: Vec<PendingOutboxEffect>,
-) -> Result<(), ServerRuntimeError> {
-    let command_id = CommandId::new(format!("cmd-rt-{}", Uuid::new_v4()))
-        .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
-    let input = CommitCommandInput {
-        command_id,
-        command_type: command_type.to_owned(),
-        thread_id: thread_id.clone(),
-        actor_kind: "server".to_owned(),
-        causation_event_id: None,
-        correlation_id: None,
-        now_iso: now_iso.to_owned(),
-        events,
-        outbox_effects,
-    };
-    sink.with_tx(|tx| {
-        for event in &input.events {
-            let Some(run_id) = &event.run_id else {
-                continue;
-            };
-            let Some(current) = legion_orchestrator::sink::projection_apply::load_run_projection(
-                tx.conn()?,
-                run_id,
-            )?
-            else {
-                continue;
-            };
-            if matches!(
-                current.status,
-                RunStatus::Interrupted | RunStatus::Cancelled
-            ) && !input.events.iter().any(|candidate| {
-                matches!(
-                    &candidate.payload,
-                    DomainEventPayload::RunUpdated { run, .. }
-                        if run.id == current.id && run.status == current.status
-                )
-            }) {
-                return Ok(());
-            }
-        }
-        tx.commit_command(&input)?;
-        Ok(())
-    })?;
-    Ok(())
 }

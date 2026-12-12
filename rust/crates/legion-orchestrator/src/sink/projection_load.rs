@@ -94,14 +94,37 @@ pub fn load_decider_state(
     }
     let child_threads = load_child_threads(conn, thread_id)?;
     let messages_by_id = load_thread_messages(conn, thread_id)?;
+    let runtime_requests = load_runtime_requests(conn, thread_id)?;
     Ok(DeciderThreadState {
         thread,
         runs,
         known_checkpoints,
         child_threads,
         messages_by_id,
+        runtime_requests,
         has_active_terminal_subprocess: false,
     })
+}
+
+fn load_runtime_requests(
+    conn: &Connection,
+    thread_id: &ThreadId,
+) -> Result<
+    HashMap<
+        legion_contracts::ids::RuntimeRequestId,
+        legion_contracts::orchestration::RuntimeRequest,
+    >,
+    SinkError,
+> {
+    let mut statement = conn.prepare("SELECT payload_json FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ?1")?;
+    let rows = statement.query_map([thread_id.as_str()], |row| row.get::<_, String>(0))?;
+    let mut requests = HashMap::new();
+    for row in rows {
+        let request: legion_contracts::orchestration::RuntimeRequest =
+            serde_json::from_str(&row?).map_err(|error| SinkError::Codec(error.to_string()))?;
+        requests.insert(request.id.clone(), request);
+    }
+    Ok(requests)
 }
 
 fn load_known_checkpoints(

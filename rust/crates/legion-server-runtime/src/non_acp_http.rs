@@ -1,12 +1,16 @@
 //! Live HTTP/SSE turn streaming for `OpenCodeHttp` and `GrokHttp`.
 
+mod approvals;
+mod http;
+mod stream;
+use http::send_spec;
+use stream::consume_sse_response;
 mod control;
 
-use futures_util::StreamExt;
 use legion_contracts::ids::{
     CheckpointScopeId, ProviderDriverKind, ProviderSessionId, ProviderThreadId,
 };
-use legion_contracts::orchestration::{Run, RunAttempt, RunStatus};
+use legion_contracts::orchestration::{Run, RunAttempt};
 use legion_orchestrator::sink::EventSink;
 use legion_providers::non_acp::grok_http::{
     GrokChatMessage, build_grok_chat_completions_request, parse_grok_sse_chunk,
@@ -15,14 +19,10 @@ use legion_providers::non_acp::opencode_sse::{
     build_opencode_create_session_request, build_opencode_event_stream_request,
     build_opencode_prompt_request,
 };
-use legion_providers::non_acp::sse::SseStreamParser;
-use legion_providers::non_acp::{NonAcpHttpRequestSpec, NonAcpParseError, NonAcpTurnUpdate};
 use serde_json::Value;
 
 use crate::error::ServerRuntimeError;
-use crate::non_acp_turn_sink::{
-    NonAcpStreamSummary, apply_non_acp_update, commit_http_turn_finish,
-};
+use crate::non_acp_turn_sink::{NonAcpStreamSummary, commit_http_turn_finish};
 use crate::turn_events::{TurnEmitContext, commit_runtime_events};
 
 /// HTTP streaming target configuration (`OpenCodeHttp` or `GrokHttp`).
@@ -55,6 +55,10 @@ pub struct NonAcpHttpTurnInput {
     pub run: Run,
     /// Attempt record if present.
     pub attempt: Option<RunAttempt>,
+    /// Effective thread permissions.
+    pub runtime_mode: legion_contracts::policy::RuntimeMode,
+    /// Effective interaction policy.
+    pub interaction_mode: legion_contracts::orchestration::ProviderInteractionMode,
     /// Prompt text.
     pub prompt: crate::outbox_turn_dispatch::ProviderInput,
     /// Existing provider thread ID if bound.
@@ -75,6 +79,8 @@ struct HttpStreamState<'a> {
     input: &'a NonAcpHttpTurnInput,
     ctx: &'a mut TurnEmitContext,
     summary: &'a mut NonAcpStreamSummary,
+    opencode_permissions: Option<approvals::OpenCodePermissions>,
+    pending_approvals: approvals::PendingApprovals,
 }
 
 /// Execute one live HTTP/SSE streaming turn (`OpenCodeHttp` or `GrokHttp`) into `Orchestrator`.
@@ -131,6 +137,8 @@ pub async fn execute_non_acp_http_turn(
         input,
         ctx: &mut ctx,
         summary: &mut summary,
+        opencode_permissions: None,
+        pending_approvals: approvals::PendingApprovals::new(),
     };
     let mut opencode_session = None;
     let res = {
@@ -167,68 +175,20 @@ pub async fn execute_non_acp_http_turn(
         }
     };
 
+    approvals::cancel(&mut state)?;
     let Some(res) = res else {
-        let status =
-            control::interrupted_status(sink, &input.run.id)?.unwrap_or(RunStatus::Interrupted);
-        let now = crate::outbox_state::utc_now_iso();
-        let events = ctx.build_finish_events(&input.run, input.attempt.as_ref(), status, &now)?;
-        commit_runtime_events(
+        return control::finish_interrupted(
+            &client,
             sink,
-            &input.run.thread_id,
-            "runtime.http-provider.interrupted",
-            &now,
-            events,
-            Vec::new(),
-        )?;
-        if let (
-            NonAcpHttpDriver::OpenCode {
-                base_url,
-                auth_header,
-                ..
-            },
-            Some(session_id),
-        ) = (driver_cfg, opencode_session)
-        {
-            control::abort_opencode(&client, base_url, auth_header.as_deref(), &session_id).await;
-        }
-        return Ok(());
+            input,
+            &mut ctx,
+            driver_cfg,
+            opencode_session,
+        )
+        .await;
     };
 
     commit_http_turn_finish(sink, input, &mut ctx, &summary, res)
-}
-
-async fn send_spec(
-    client: &reqwest::Client,
-    spec: NonAcpHttpRequestSpec,
-    auth_override: Option<&str>,
-) -> Result<reqwest::Response, ServerRuntimeError> {
-    let method = spec
-        .method
-        .parse::<reqwest::Method>()
-        .map_err(|e| ServerRuntimeError::BadRequest(e.to_string()))?;
-    let mut req = client.request(method, &spec.url);
-    for (k, v) in &spec.headers {
-        req = req.header(k.as_str(), v.as_str());
-    }
-    if let Some(auth) = auth_override {
-        req = req.header("Authorization", auth);
-    }
-    if let Some(body) = spec.body {
-        req = req.json(&body);
-    }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| ServerRuntimeError::Upstream(e.to_string()))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(ServerRuntimeError::Upstream(format!(
-            "HTTP {status} from {}: {text}",
-            spec.url
-        )));
-    }
-    Ok(resp)
 }
 
 async fn run_opencode_http(
@@ -258,6 +218,11 @@ async fn run_opencode_http(
     };
     state.ctx.native_session_id = Some(session_id.clone());
     *session_out = Some(session_id.clone());
+    state.opencode_permissions = Some(approvals::OpenCodePermissions {
+        base_url: base_url.to_owned(),
+        auth_header: auth_header.map(str::to_owned),
+        session_id: session_id.clone(),
+    });
 
     let model_name = model_override.unwrap_or(&state.input.run.model_selection.model);
     let model_pair = model_name.split_once('/');
@@ -271,14 +236,22 @@ async fn run_opencode_http(
         &state.input.prompt.text,
         model_pair,
     );
-    let _ = send_spec(state.client, prompt_spec, auth_header).await?;
-    consume_sse_response(
+    let client = state.client;
+    let stream = consume_sse_response(
         state,
         sse_resp,
         |data| control::parse_opencode_session_frame(data, &session_id),
         model_name,
-    )
-    .await
+    );
+    tokio::try_join!(
+        async {
+            send_spec(client, prompt_spec, auth_header)
+                .await
+                .map(|_| ())
+        },
+        stream
+    )?;
+    Ok(())
 }
 
 async fn run_grok_http(
@@ -306,74 +279,4 @@ async fn run_grok_http(
     let spec = build_grok_chat_completions_request(base, api_key, model, &messages, true, None);
     let resp = send_spec(state.client, spec, None).await?;
     consume_sse_response(state, resp, parse_grok_sse_chunk, model).await
-}
-
-async fn consume_sse_response<F>(
-    state: &mut HttpStreamState<'_>,
-    resp: reqwest::Response,
-    parse_fn: F,
-    model_name: &str,
-) -> Result<(), ServerRuntimeError>
-where
-    F: Fn(&str) -> Result<Vec<NonAcpTurnUpdate>, NonAcpParseError>,
-{
-    let mut parser = SseStreamParser::new();
-    let mut byte_stream = resp.bytes_stream();
-    while let Some(chunk_res) = byte_stream.next().await {
-        let chunk = chunk_res.map_err(|e| ServerRuntimeError::Upstream(e.to_string()))?;
-        let frames = parser
-            .push_bytes(&chunk)
-            .map_err(|e| ServerRuntimeError::Upstream(e.to_string()))?;
-        for frame in frames {
-            if frame.is_done {
-                return Ok(());
-            }
-            let updates =
-                parse_fn(&frame.data).map_err(|e| ServerRuntimeError::Upstream(e.to_string()))?;
-            emit_http_updates(state, updates, model_name)?;
-            if state.summary.terminal_seen {
-                return Ok(());
-            }
-        }
-    }
-    let tail_frames = parser
-        .finish()
-        .map_err(|e| ServerRuntimeError::Upstream(e.to_string()))?;
-    for frame in tail_frames {
-        if frame.is_done {
-            return Ok(());
-        }
-        let updates =
-            parse_fn(&frame.data).map_err(|e| ServerRuntimeError::Upstream(e.to_string()))?;
-        emit_http_updates(state, updates, model_name)?;
-    }
-    Ok(())
-}
-
-fn emit_http_updates(
-    state: &mut HttpStreamState<'_>,
-    updates: Vec<NonAcpTurnUpdate>,
-    model_name: &str,
-) -> Result<(), ServerRuntimeError> {
-    let mut batch = Vec::new();
-    for upd in updates {
-        batch.extend(apply_non_acp_update(
-            state.ctx,
-            state.summary,
-            upd,
-            &state.input.now_iso,
-            model_name,
-        )?);
-    }
-    if !batch.is_empty() {
-        commit_runtime_events(
-            state.sink,
-            &state.input.run.thread_id,
-            "runtime.http-provider.stream",
-            &state.input.now_iso,
-            batch,
-            Vec::new(),
-        )?;
-    }
-    Ok(())
 }

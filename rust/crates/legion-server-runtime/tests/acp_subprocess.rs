@@ -276,12 +276,43 @@ async fn acp_live_subprocess_streams_handles_permissions_and_captures_checkpoint
     );
 
     let thread_id = ThreadId::new("thread-acp-1")?;
-    let cmd = make_thread_create("thread-acp-1", "proj-acp-1", "Run ACP check")?;
+    let mut cmd = make_thread_create("thread-acp-1", "proj-acp-1", "Run ACP check")?;
+    if let OrchestrationCommand::ThreadCreate(create) = &mut cmd {
+        create.runtime_mode = RuntimeMode::ApprovalRequired;
+    }
     let _ = orchestrator
         .dispatch_command(&cmd, "2026-11-20T00:00:01.000Z")
         .await?;
 
-    let drain_stats = worker.drain().await?;
+    let mut requests = orchestrator.subscribe();
+    let response = async {
+        while let Some(event) = requests.recv().await {
+            if let DomainEventPayload::RuntimeRequestUpdated(request) = event.event.payload
+                && request.status == "pending"
+            {
+                orchestrator
+                    .dispatch_now(&OrchestrationCommand::RuntimeRequestRespond(
+                        legion_contracts::orchestration::RuntimeRequestRespondCommand {
+                            command_id: CommandId::new("approve-acp")?,
+                            thread_id: thread_id.clone(),
+                            request_id: request.id,
+                            decision: Some(
+                                legion_contracts::orchestration::ProviderApprovalDecision::Accept,
+                            ),
+                            feedback: None,
+                            answers: None,
+                            attachments_by_question_id: None,
+                        },
+                    ))
+                    .await?;
+                return Ok::<(), Box<dyn std::error::Error>>(());
+            }
+        }
+        Err("missing ACP request".into())
+    };
+    let (drain_stats, approval) = tokio::join!(worker.drain(), response);
+    approval?;
+    let drain_stats = drain_stats?;
     assert!(drain_stats.completed >= 2);
     assert_eq!(executor.acp_registry().active_count(), 0);
 

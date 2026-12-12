@@ -61,8 +61,8 @@ pub(super) async fn advance(
         .pop_next_queued_run(&command_id, thread_id, &crate::outbox_state::utc_now_iso())
         .await
     {
-        Ok(_) => Ok(()),
-        Err(legion_orchestrator::OrchestratorError::Decider(
+        Ok(_)
+        | Err(legion_orchestrator::OrchestratorError::Decider(
             legion_orchestrator::DeciderError::Conflict(_)
             | legion_orchestrator::DeciderError::InvalidRunState(_),
         )) => Ok(()),

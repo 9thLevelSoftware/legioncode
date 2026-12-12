@@ -1,34 +1,26 @@
 //! Live external ACP subprocess turn runner over stdio NDJSON.
 
+mod approvals;
+mod protocol;
+use protocol::drive_acp_protocol;
+
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex as StdMutex};
 
 use legion_contracts::ids::{
     CheckpointScopeId, ProviderDriverKind, ProviderSessionId, ProviderThreadId,
 };
-use legion_contracts::orchestration::{
-    DomainEventPayload, ProviderInteractionMode, Run, RunAttempt, RunStatus,
-};
+use legion_contracts::orchestration::{ProviderInteractionMode, Run, RunAttempt, RunStatus};
 use legion_contracts::policy::RuntimeMode;
 use legion_orchestrator::sink::{EventSink, EventSubscriber};
 use legion_process_ffi::env::SanitizedChildEnv;
 use legion_process_ffi::pipes::PipeSetConfig;
 use legion_process_ffi::supervisor::{JobProcessSupervisor, SpawnSpec};
-use legion_providers::acp::codec::{JsonRpcEnvelope, JsonRpcId};
-use legion_providers::acp::protocol::{
-    ACP_PROTOCOL_VERSION, ClientCapabilities, FileSystemCapabilities, ImplementationInfo,
-    InitializeRequest, InitializeResponse, METHOD_INITIALIZE, METHOD_SESSION_NEW,
-    METHOD_SESSION_PROMPT, NewSessionRequest, NewSessionResponse, PromptContentBlock,
-    PromptRequest, PromptResponse, StopReason,
-};
-use serde::de::DeserializeOwned;
-use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
 
 use crate::acp_protocol_io::{
-    AcpIoEvent, AcpWriter, decode_session_update, finalize_acp_turn,
-    handle_agent_request_for_driver, spawn_stderr_collector, spawn_stdout_reader,
+    AcpIoEvent, AcpWriter, finalize_acp_turn, spawn_stderr_collector, spawn_stdout_reader,
 };
 use crate::acp_registry::{AcpDriverSpec, AcpProcessRegistry, ActiveTurnEntry};
 use crate::error::ServerRuntimeError;
@@ -67,6 +59,7 @@ struct AcpLoopIo<'a> {
     registry: &'a AcpProcessRegistry,
     input: &'a AcpTurnInput,
     managed_mcp: Option<ManagedSpecMcpLease>,
+    pending_approvals: approvals::PendingApprovals,
     writer: &'a AcpWriter,
     rx: &'a mut mpsc::UnboundedReceiver<AcpIoEvent>,
     sub: &'a mut Option<EventSubscriber>,
@@ -213,6 +206,7 @@ pub(crate) async fn execute_acp_turn_with_mcp(
         registry,
         input,
         managed_mcp: None,
+        pending_approvals: approvals::PendingApprovals::new(),
         writer: &spawned.writer,
         rx: &mut spawned.rx,
         sub: &mut sub,
@@ -222,6 +216,8 @@ pub(crate) async fn execute_acp_turn_with_mcp(
         interrupt_notify: &interrupt_notify,
     };
     let result = drive_acp_protocol(&mut io, managed_mcp).await;
+    let cleanup = approvals::cancel(&mut io);
+    let result = result.and_then(|stop| cleanup.map(|()| stop));
     let lease = io.managed_mcp.take();
 
     registry.remove(&input.run.id);
@@ -238,235 +234,4 @@ pub(crate) async fn execute_acp_turn_with_mcp(
             Some(Arc::new(StdMutex::new(lease.redact(&raw))))
         });
     finalize_acp_turn(sink, input, &mut ctx, result, &interrupted, stderr.as_ref())
-}
-
-async fn drive_acp_protocol(
-    io: &mut AcpLoopIo<'_>,
-    broker: Option<&ManagedSpecMcp>,
-) -> Result<StopReason, ServerRuntimeError> {
-    let init_req = InitializeRequest {
-        protocol_version: ACP_PROTOCOL_VERSION,
-        client_capabilities: ClientCapabilities {
-            fs: FileSystemCapabilities {
-                read_text_file: false,
-                write_text_file: false,
-            },
-            terminal: false,
-        },
-        client_info: Some(ImplementationInfo {
-            name: "legion-server-runtime".to_owned(),
-            title: Some("LegionCode Server Runtime".to_owned()),
-            version: crate::SERVER_RUNTIME_VERSION.to_owned(),
-        }),
-        meta: None,
-    };
-    let init_id = io.writer.send_request(METHOD_INITIALIZE, Some(&init_req))?;
-    let init_resp: InitializeResponse = await_response(io, init_id, false).await?;
-    if init_resp
-        .agent_capabilities
-        .as_ref()
-        .and_then(|caps| caps.pointer("/mcpCapabilities/http"))
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        io.managed_mcp = broker.and_then(|broker| {
-            let conn = io.sink.db().lock().ok()?;
-            broker
-                .lease_for_thread(&conn, io.input.run.thread_id.as_str())
-                .ok()
-                .flatten()
-        });
-    }
-
-    let new_req = NewSessionRequest {
-        cwd: io.input.workspace_root.to_string_lossy().into_owned(),
-        mcp_servers: io
-            .managed_mcp
-            .as_ref()
-            .map_or_default(|lease| vec![lease.server()]),
-        meta: None,
-    };
-    let supports = |path: &str| {
-        init_resp
-            .agent_capabilities
-            .as_ref()
-            .and_then(|c| c.pointer(path))
-            .and_then(Value::as_bool)
-            == Some(true)
-    };
-    if !io.input.prompt.images.is_empty() && !supports("/promptCapabilities/image") {
-        return Err(ServerRuntimeError::Process(
-            "The ACP provider does not support image attachments".into(),
-        ));
-    }
-    let resume = io
-        .input
-        .prompt
-        .resume_id
-        .clone()
-        .filter(|_| supports("/loadSession"));
-    let (session_id, text) = if let Some(id) = resume {
-        let mut request = serde_json::to_value(&new_req)?;
-        request["sessionId"] = Value::String(id.clone());
-        let load_id = io
-            .writer
-            .send_request(legion_providers::acp::METHOD_SESSION_LOAD, Some(&request))?;
-        let _: Value = await_response(io, load_id, false).await?;
-        (id, io.input.prompt.text.clone())
-    } else {
-        let new_id = io.writer.send_request(METHOD_SESSION_NEW, Some(&new_req))?;
-        let response: NewSessionResponse = await_response(io, new_id, false).await?;
-        (response.session_id, io.input.prompt.with_history())
-    };
-    io.ctx.native_session_id = Some(session_id.clone());
-    if let Ok(mut guard) = io.acp_session_id.lock() {
-        *guard = Some(session_id.clone());
-    }
-    let mut prompt = vec![PromptContentBlock::Text { text }];
-    prompt.extend(io.input.prompt.images.iter().map(|(mime_type, data)| {
-        PromptContentBlock::Image {
-            mime_type: mime_type.clone(),
-            data: data.clone(),
-        }
-    }));
-    let prompt_req = PromptRequest {
-        session_id,
-        prompt,
-        meta: None,
-    };
-    let prompt_id = io
-        .writer
-        .send_request(METHOD_SESSION_PROMPT, Some(&prompt_req))?;
-    let prompt_resp: PromptResponse = await_response(io, prompt_id, true).await?;
-    Ok(prompt_resp.stop_reason)
-}
-
-async fn await_response<T: DeserializeOwned>(
-    io: &mut AcpLoopIo<'_>,
-    expected_id: JsonRpcId,
-    accept_updates: bool,
-) -> Result<T, ServerRuntimeError> {
-    loop {
-        if io.interrupted.load(Ordering::SeqCst) {
-            return Err(ServerRuntimeError::Process("turn interrupted".to_owned()));
-        }
-        let next = tokio::select! {
-            () = io.interrupt_notify.notified() => {
-                return Err(ServerRuntimeError::Process("turn interrupted".to_owned()));
-            }
-            ev = recv_pubsub_interrupt(io.sub, &io.input.run.id) => {
-                if ev {
-                    let _ = io.registry.interrupt_matching(
-                        &io.input.run.thread_id,
-                        Some(&io.input.run.id),
-                        None,
-                        None,
-                    );
-                    return Err(ServerRuntimeError::Process("turn interrupted".to_owned()));
-                }
-                continue;
-            }
-            ev = io.rx.recv() => ev,
-        };
-        let next = next
-            .map(|event| redact_managed_event(event, io.managed_mcp.as_ref()))
-            .transpose()?;
-        match next {
-            Some(AcpIoEvent::Envelope(env)) => match env {
-                JsonRpcEnvelope::Response(resp) if resp.id == expected_id => {
-                    if let Some(err) = resp.error {
-                        return Err(ServerRuntimeError::Process(format!(
-                            "ACP JSON-RPC error {}: {}",
-                            err.code, err.message
-                        )));
-                    }
-                    let val = resp.result.unwrap_or(Value::Null);
-                    return serde_json::from_value::<T>(val)
-                        .map_err(|e| ServerRuntimeError::Process(e.to_string()));
-                }
-                JsonRpcEnvelope::Response(_) => {}
-                JsonRpcEnvelope::Request(req) => {
-                    handle_agent_request_for_driver(
-                        io.writer,
-                        &req,
-                        io.input.runtime_mode,
-                        io.input.interaction_mode,
-                        Some(io.ctx.driver.as_str()),
-                    )?;
-                }
-                JsonRpcEnvelope::Notification(notif) => {
-                    if !accept_updates {
-                        continue;
-                    }
-                    if let Some(update) =
-                        decode_session_update(&notif.method, notif.params.as_ref())
-                    {
-                        let events = io.ctx.translate_update(&update.update, &io.input.now_iso)?;
-                        if !events.is_empty() {
-                            commit_runtime_events(
-                                io.sink,
-                                &io.input.run.thread_id,
-                                "runtime.acp.stream",
-                                &io.input.now_iso,
-                                events,
-                                Vec::new(),
-                            )?;
-                        }
-                    }
-                }
-            },
-            Some(AcpIoEvent::Eof) | None => {
-                return Err(ServerRuntimeError::Process(
-                    "ACP subprocess closed stdout before responding".to_owned(),
-                ));
-            }
-            Some(AcpIoEvent::Error(msg)) => {
-                return Err(ServerRuntimeError::Process(msg));
-            }
-        }
-    }
-}
-
-fn redact_managed_event(
-    event: AcpIoEvent,
-    lease: Option<&ManagedSpecMcpLease>,
-) -> Result<AcpIoEvent, ServerRuntimeError> {
-    let Some(lease) = lease else {
-        return Ok(event);
-    };
-    match event {
-        AcpIoEvent::Envelope(envelope) => {
-            let value = envelope.to_value().map_err(|_| {
-                ServerRuntimeError::Process("Could not redact ACP envelope".to_owned())
-            })?;
-            let encoded = serde_json::to_string(&value)?;
-            let output = lease.redact(&encoded);
-            let value = serde_json::from_str(&output)?;
-            JsonRpcEnvelope::from_value(value)
-                .map(AcpIoEvent::Envelope)
-                .map_err(|_| {
-                    ServerRuntimeError::Process("Could not decode redacted ACP envelope".to_owned())
-                })
-        }
-        AcpIoEvent::Error(message) => Ok(AcpIoEvent::Error(lease.redact(&message))),
-        AcpIoEvent::Eof => Ok(AcpIoEvent::Eof),
-    }
-}
-
-async fn recv_pubsub_interrupt(
-    sub: &mut Option<EventSubscriber>,
-    run_id: &legion_contracts::ids::RunId,
-) -> bool {
-    let Some(rx) = sub.as_mut() else {
-        return std::future::pending().await;
-    };
-    let Some(persisted) = rx.recv().await else {
-        *sub = None;
-        return false;
-    };
-    matches!(
-        &persisted.event.payload,
-        DomainEventPayload::RunUpdated { run, .. }
-            if &run.id == run_id && matches!(run.status, RunStatus::Interrupted | RunStatus::Cancelled)
-    )
 }

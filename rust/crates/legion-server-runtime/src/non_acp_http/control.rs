@@ -78,3 +78,36 @@ pub(super) fn parse_opencode_session_frame(
     }
     legion_providers::non_acp::opencode_sse::parse_opencode_sse_data(data)
 }
+
+pub(super) async fn finish_interrupted(
+    client: &reqwest::Client,
+    sink: &EventSink,
+    input: &super::NonAcpHttpTurnInput,
+    context: &mut crate::turn_events::TurnEmitContext,
+    driver: &super::NonAcpHttpDriver,
+    session_id: Option<String>,
+) -> Result<(), ServerRuntimeError> {
+    let status = interrupted_status(sink, &input.run.id)?.unwrap_or(RunStatus::Interrupted);
+    let now = crate::outbox_state::utc_now_iso();
+    let events = context.build_finish_events(&input.run, input.attempt.as_ref(), status, &now)?;
+    crate::turn_events::commit_runtime_events(
+        sink,
+        &input.run.thread_id,
+        "runtime.http-provider.interrupted",
+        &now,
+        events,
+        Vec::new(),
+    )?;
+    if let (
+        super::NonAcpHttpDriver::OpenCode {
+            base_url,
+            auth_header,
+            ..
+        },
+        Some(session),
+    ) = (driver, session_id)
+    {
+        abort_opencode(client, base_url, auth_header.as_deref(), &session).await;
+    }
+    Ok(())
+}

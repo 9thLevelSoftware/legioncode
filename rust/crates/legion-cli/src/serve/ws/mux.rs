@@ -20,7 +20,9 @@ use tokio::sync::{Notify, mpsc};
 
 use super::auth::WsPrincipal;
 use super::frame_parts::{InboundAssembly, assemble_inbound_text, encode_server_texts};
-use super::stream_ctx::{ActiveMap, ActiveRequest, ClientGuard, OutboundItem, StreamContext};
+use super::stream_ctx::{
+    ActiveMap, ActiveRequest, ClientGuard, OutboundItem, StreamContext, notify_access_change,
+};
 use crate::serve::AppState;
 
 /// Runs the multiplexed reader loop + dedicated outbound writer task for one WebSocket connection.
@@ -34,6 +36,7 @@ pub(super) async fn run_ws_connection(
     if let Ok(mut live) = state.live_clients.lock() {
         live.insert(client_id);
     }
+    notify_access_change(&state);
 
     let active: ActiveMap = Arc::new(Mutex::new(HashMap::new()));
     let guard = ClientGuard {

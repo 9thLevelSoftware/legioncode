@@ -118,9 +118,10 @@ fn load_health_db_snapshot(
         })?;
         vec![safe.to_owned()]
     } else {
-        get_board_snapshot(conn, &proj.id, &utc_now_iso())
-            .map(|b| b.cards.into_iter().map(|c| c.card_id).collect())
-            .unwrap_or_default()
+        get_board_snapshot(conn, &proj.id, &utc_now_iso()).map_or_else(
+            |_| Vec::new(),
+            |b| b.cards.into_iter().map(|c| c.card_id).collect(),
+        )
     };
 
     let mut check_summaries = Vec::new();

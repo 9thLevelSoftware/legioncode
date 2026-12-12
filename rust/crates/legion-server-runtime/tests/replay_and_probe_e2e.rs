@@ -136,51 +136,7 @@ fn make_dev_replay_thread_cmd(
     }))
 }
 
-#[tokio::test]
-async fn dev_replay_turn_emits_pubsub_events_and_creates_git_checkpoint_refs() -> TestResult {
-    let dir = TempDir::new()?;
-    let repo_dir = dir.path().join("repo");
-    std::fs::create_dir_all(&repo_dir)?;
-    init_git_repo(&repo_dir)?;
-
-    let store = SqliteStore::open_in_memory()?;
-    let _ = create_project(
-        store.connection(),
-        &CreateProjectInput::new(repo_dir.to_string_lossy().as_ref())
-            .with_project_id("proj-replay-git")
-            .with_title("Replay Git")
-            .with_now_iso("2026-11-22T00:00:00.000Z"),
-    )?;
-
-    let db = Arc::new(Mutex::new(store.into_connection()));
-    let orchestrator = Arc::new(Orchestrator::new(Arc::clone(&db)));
-    let mut subscriber = orchestrator.subscribe();
-
-    // No manual register_driver call: canonical `"devReplay"` works out of the box.
-    let executor = RuntimeOutboxExecutor::new(Arc::clone(&orchestrator));
-    let worker = orchestrator.manual_outbox_worker(
-        executor,
-        OutboxWorkerOptions {
-            worker_id: "replay-e2e-worker".to_owned(),
-            max_attempts: 1,
-            retry_delay_ms: 0,
-        },
-    );
-
-    let thread_id = ThreadId::new("thread-replay-e2e")?;
-    let cmd = make_dev_replay_thread_cmd(
-        "thread-replay-e2e",
-        "proj-replay-git",
-        "Run command tool showcase",
-    )?;
-    let _ = orchestrator
-        .dispatch_command(&cmd, "2026-11-22T00:00:01.000Z")
-        .await?;
-
-    let drain_stats = worker.drain().await?;
-    assert_eq!(drain_stats.failed_attempts, 0);
-    assert!(drain_stats.completed >= 2);
-
+fn assert_replay_events(subscriber: &mut legion_orchestrator::sink::EventSubscriber) {
     let mut saw_delta = false;
     let mut saw_final_msg = false;
     let mut saw_tool_item = false;
@@ -229,6 +185,54 @@ async fn dev_replay_turn_emits_pubsub_events_and_creates_git_checkpoint_refs() -
         saw_checkpoint,
         "expected CheckpointCaptured via EventPubSub"
     );
+}
+
+#[tokio::test]
+async fn dev_replay_turn_emits_pubsub_events_and_creates_git_checkpoint_refs() -> TestResult {
+    let dir = TempDir::new()?;
+    let repo_dir = dir.path().join("repo");
+    std::fs::create_dir_all(&repo_dir)?;
+    init_git_repo(&repo_dir)?;
+
+    let store = SqliteStore::open_in_memory()?;
+    let _ = create_project(
+        store.connection(),
+        &CreateProjectInput::new(repo_dir.to_string_lossy().as_ref())
+            .with_project_id("proj-replay-git")
+            .with_title("Replay Git")
+            .with_now_iso("2026-11-22T00:00:00.000Z"),
+    )?;
+
+    let db = Arc::new(Mutex::new(store.into_connection()));
+    let orchestrator = Arc::new(Orchestrator::new(Arc::clone(&db)));
+    let mut subscriber = orchestrator.subscribe();
+
+    // No manual register_driver call: canonical `"devReplay"` works out of the box.
+    let executor = RuntimeOutboxExecutor::new(Arc::clone(&orchestrator));
+    let worker = orchestrator.manual_outbox_worker(
+        executor,
+        OutboxWorkerOptions {
+            worker_id: "replay-e2e-worker".to_owned(),
+            max_attempts: 1,
+            retry_delay_ms: 0,
+        },
+    );
+
+    let thread_id = ThreadId::new("thread-replay-e2e")?;
+    let cmd = make_dev_replay_thread_cmd(
+        "thread-replay-e2e",
+        "proj-replay-git",
+        "Run command tool showcase",
+    )?;
+    let _ = orchestrator
+        .dispatch_command(&cmd, "2026-11-22T00:00:01.000Z")
+        .await?;
+
+    let drain_stats = worker.drain().await?;
+    assert_eq!(drain_stats.failed_attempts, 0);
+    assert!(drain_stats.completed >= 2);
+
+    assert_replay_events(&mut subscriber);
 
     let thread_state = orchestrator.load_thread_state(&thread_id)?;
     assert_eq!(thread_state.runs[0].status, RunStatus::Completed);

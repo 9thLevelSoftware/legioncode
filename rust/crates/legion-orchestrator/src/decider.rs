@@ -58,6 +58,7 @@ mod queue_edit_ops;
 pub mod queue_ops;
 mod queue_steer_ops;
 pub mod run_ops;
+mod runtime_ops;
 pub mod state_ops;
 pub mod thread_ops;
 pub mod title_ops;
@@ -80,6 +81,9 @@ pub fn decide_command(
         return res;
     }
     match command {
+        OrchestrationCommand::RuntimeRequestRespond(cmd) => {
+            runtime_ops::decide_runtime_request_response(state, cmd, now_iso)
+        }
         OrchestrationCommand::MessageDispatch(cmd) => {
             message_ops::decide_message_dispatch(state, cmd, now_iso)
         }

@@ -1,5 +1,7 @@
 //! Async streaming read loop & finalization for non-ACP subprocess turns.
 
+mod approvals;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -25,7 +27,7 @@ use crate::error::ServerRuntimeError;
 use crate::non_acp_subprocess::NonAcpSubprocessInput;
 use crate::non_acp_subprocess_proto::{
     ChildLineWriter, LineIoEvent, LineReceiver, NonAcpSubprocessKind, parse_line_for_kind,
-    send_codex_turn_start, send_permission_auto_reply, spawn_line_reader,
+    send_codex_turn_start, spawn_line_reader,
 };
 use crate::non_acp_turn_sink::{NonAcpStreamSummary, apply_non_acp_update};
 use crate::turn_events::{TurnEmitContext, commit_runtime_events};
@@ -99,19 +101,41 @@ pub(crate) struct SubprocessLoopCtx<'a> {
 pub(crate) async fn drive_non_acp_lines(
     loop_ctx: &mut SubprocessLoopCtx<'_>,
 ) -> Result<(), ServerRuntimeError> {
+    let mut pending = approvals::PendingApprovals::new();
+    let result = drive_lines(loop_ctx, &mut pending).await;
+    let cleanup = approvals::cancel(loop_ctx, pending);
+    result.and(cleanup)
+}
+
+async fn drive_lines(
+    loop_ctx: &mut SubprocessLoopCtx<'_>,
+    pending: &mut approvals::PendingApprovals,
+) -> Result<(), ServerRuntimeError> {
     let mut codex_turn_sent = loop_ctx.input.kind != NonAcpSubprocessKind::CodexAppServer;
     loop {
         if loop_ctx.interrupted.load(Ordering::SeqCst) {
             return Err(ServerRuntimeError::Process("turn interrupted".to_owned()));
         }
+        let deadline = loop_ctx.ctx.stream_deadline();
         let next = tokio::select! {
+            () = crate::stream_coalescer::wait(deadline) => {
+                crate::stream_coalescer::flush(loop_ctx.sink, loop_ctx.ctx)?;
+                continue;
+            }
             () = loop_ctx.interrupt_notify.notified() => {
                 return Err(ServerRuntimeError::Process("turn interrupted".to_owned()));
             }
-            ev = recv_pubsub_interrupt(loop_ctx.sub, &loop_ctx.input.run.id) => {
-                if ev {
-                    loop_ctx.interrupted.store(true, Ordering::SeqCst);
-                    return Err(ServerRuntimeError::Process("turn interrupted".to_owned()));
+            event = crate::approvals::next_event(loop_ctx.sub) => {
+                if let Some(event) = event {
+                    match &event.event.payload {
+                        DomainEventPayload::RunUpdated { run, .. }
+                            if run.id == loop_ctx.input.run.id && matches!(run.status, RunStatus::Interrupted | RunStatus::Cancelled) => {
+                                loop_ctx.interrupted.store(true, Ordering::SeqCst);
+                                return Err(ServerRuntimeError::Process("turn interrupted".to_owned()));
+                            },
+                        DomainEventPayload::RuntimeRequestUpdated(request) => approvals::respond(loop_ctx, pending, request)?,
+                        _ => {},
+                    }
                 }
                 continue;
             }
@@ -123,7 +147,7 @@ pub(crate) async fn drive_non_acp_lines(
                     Some(lease) => lease.redact(&line),
                     None => line,
                 };
-                if process_non_acp_line(loop_ctx, &line, &mut codex_turn_sent)? {
+                if process_non_acp_line(loop_ctx, &line, &mut codex_turn_sent, pending)? {
                     return Ok(());
                 }
             }
@@ -152,7 +176,9 @@ fn process_non_acp_line(
     loop_ctx: &mut SubprocessLoopCtx<'_>,
     line: &str,
     codex_turn_sent: &mut bool,
+    pending: &mut approvals::PendingApprovals,
 ) -> Result<bool, ServerRuntimeError> {
+    let now_iso = crate::outbox_state::utc_now_iso();
     if line.trim().is_empty() {
         return Ok(false);
     }
@@ -201,16 +227,10 @@ fn process_non_acp_line(
         if let NonAcpTurnUpdate::PermissionRequested {
             ref request_id,
             ref tool_name,
-            ..
+            ref detail,
         } = upd
         {
-            send_permission_auto_reply(
-                loop_ctx.input.kind,
-                loop_ctx.writer,
-                request_id,
-                tool_name,
-                loop_ctx.input.runtime_mode,
-            );
+            approvals::request(loop_ctx, pending, request_id, tool_name, detail)?;
         }
         if let NonAcpTurnUpdate::SessionStarted {
             ref provider_session_id,
@@ -225,7 +245,7 @@ fn process_non_acp_line(
             loop_ctx.ctx,
             loop_ctx.summary,
             upd,
-            &loop_ctx.input.now_iso,
+            &now_iso,
             &loop_ctx.input.run.model_selection.model,
         )?);
     }
@@ -234,7 +254,7 @@ fn process_non_acp_line(
             loop_ctx.sink,
             &loop_ctx.input.run.thread_id,
             "runtime.non-acp.stream",
-            &loop_ctx.input.now_iso,
+            &now_iso,
             batch,
             Vec::new(),
         )?;
@@ -376,22 +396,4 @@ fn extract_codex_thread_id(line: &str, expected_rpc_id: u64) -> Option<String> {
         .and_then(Value::as_str)
         .map(ToOwned::to_owned)
         .or_else(|| Some("codex-thread-1".to_owned()))
-}
-
-async fn recv_pubsub_interrupt(
-    sub: &mut Option<EventSubscriber>,
-    run_id: &legion_contracts::ids::RunId,
-) -> bool {
-    let Some(rx) = sub.as_mut() else {
-        return std::future::pending().await;
-    };
-    let Some(persisted) = rx.recv().await else {
-        *sub = None;
-        return false;
-    };
-    matches!(
-        &persisted.event.payload,
-        DomainEventPayload::RunUpdated { run, .. }
-            if &run.id == run_id && matches!(run.status, RunStatus::Interrupted | RunStatus::Cancelled)
-    )
 }

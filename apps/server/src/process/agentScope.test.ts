@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeEffectPath from "@effect/platform-node/NodePath";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { AgentScope } from "@legioncode/shared/AgentScope";
 import * as HostProcess from "@legioncode/shared/HostProcess";
@@ -25,6 +26,16 @@ const memory = vi.hoisted(() => ({ total: 16 * 1024 ** 3, swapKb: 2 * 1024 ** 2 
 vi.mock("node:os", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:os")>()),
   totalmem: () => memory.total,
+}));
+
+// The systemd runner is simulated; executable discovery uses its native fixture directory.
+vi.mock("@legioncode/shared/shell", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@legioncode/shared/shell")>()),
+  resolveCommandPath: (command: string, options: { env?: NodeJS.ProcessEnv }) =>
+    Effect.sync(() => {
+      const candidate = NodePath.join(options.env?.PATH ?? "", command);
+      return NodeFS.existsSync(candidate) ? candidate : null;
+    }),
 }));
 
 const running: ScopeState = {
@@ -129,6 +140,7 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeEffectPath.layerPosix),
       Effect.provideService(HostProcess.Environment, { PATH: bin, XDG_RUNTIME_DIR: "/run/user/1" }),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,

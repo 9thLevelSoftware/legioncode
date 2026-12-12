@@ -186,17 +186,31 @@ async fn stay_open_quiet() -> RpcExit {
 }
 
 async fn stream_scheduled_tasks(ctx: &StreamContext) -> RpcExit {
-    let tasks_res: Result<Vec<Value>, String> = {
-        let Ok(conn) = ctx.state.orchestrator.sink().db().lock() else {
-            return rpc_fail("ScheduledTaskError", "db mutex poisoned");
+    let service = crate::serve::rpc::tasks_sessions_mcp::task_service(&ctx.state);
+    let mut changes = service.subscribe();
+    loop {
+        changes.borrow_and_update();
+        let tasks_res: Result<Vec<Value>, String> = {
+            let Ok(conn) = ctx.state.orchestrator.sink().db().lock() else {
+                return rpc_fail("ScheduledTaskError", "db mutex poisoned");
+            };
+            load_scheduled_tasks_json(&conn)
         };
-        load_scheduled_tasks_json(&conn).map_err(|err| err.to_string())
-    };
-    let tasks = match tasks_res {
-        Ok(list) => list,
-        Err(msg) => return rpc_fail("ScheduledTaskError", &msg),
-    };
-    stay_open_with(ctx, json!({ "tasks": tasks, "timeZone": "UTC" })).await
+        let tasks = match tasks_res {
+            Ok(list) => list,
+            Err(msg) => return rpc_fail("ScheduledTaskError", &msg),
+        };
+        if !ctx
+            .send_chunk(json!({ "tasks": tasks, "timeZone": service.time_zone() }))
+            .await
+        {
+            break;
+        }
+        if changes.changed().await.is_err() {
+            break;
+        }
+    }
+    RpcExit::Success { value: Value::Null }
 }
 
 #[derive(Debug, Default, Deserialize)]

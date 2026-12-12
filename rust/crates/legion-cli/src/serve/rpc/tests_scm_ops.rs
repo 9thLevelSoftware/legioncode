@@ -152,29 +152,17 @@ async fn scheduled_tasks_mcp_sessions_preview_and_misc_rpcs_work() {
         "runNow",
     );
     assert_eq!(ran["task"]["id"], "task-1");
-
-    let deliveries = assert_ok(
-        dispatch(
-            &state,
-            "scheduledTasks.listWebhookDeliveries",
-            json!({ "taskId": "task-1" }),
-        )
-        .await,
-        "listWebhookDeliveries",
-    );
-    assert!(deliveries["deliveries"].is_array());
-
-    let deleted = assert_ok(
-        dispatch(
-            &state,
-            "scheduledTasks.delete",
-            json!({ "taskId": "task-1" }),
-        )
-        .await,
-        "scheduledTasks.delete",
-    );
-    assert_eq!(deleted["id"], "task-1");
-
+    assert_eq!(ran["task"]["runCount"], 1);
+    {
+        let conn = state.orchestrator.sink().db().lock().expect("db");
+        let task_id: String = conn.query_row(
+            "SELECT json_extract(payload_json,'$.scheduledTaskId') FROM orchestration_v2_projection_messages WHERE role='user' ORDER BY rowid DESC LIMIT 1",
+            [], |r|r.get(0),
+        ).expect("linked scheduled message");
+        assert_eq!(task_id, "task-1");
+    }
+    check_task_binding(&state).await;
+    check_task_cleanup(&state).await;
     let _ = assert_ok(
         dispatch(
             &state,
@@ -192,72 +180,126 @@ async fn scheduled_tasks_mcp_sessions_preview_and_misc_rpcs_work() {
     );
 }
 
-#[tokio::test]
-async fn server_ops_preview_device_peers_secrets_and_guest_share_work() {
-    let (_tmp, state) = build_test_state();
+#[path = "tests_server_ops.rs"]
+mod tests_server_ops;
 
-    let scanned = assert_ok(
-        dispatch(&state, "agentSessions.scan", json!({})).await,
-        "agentSessions.scan",
+async fn check_task_binding(state: &std::sync::Arc<super::AppState>) {
+    let binding = json!({
+        "taskId":"bound-task","commandId":"save-bound","title":"Bound", "prompt":"Inspect", "projectId":"proj-s",
+        "schedule":{"type":"interval","everyMs":3_600_000},"threadMode":"continue",
+        "runtimeMode":"auto-accept-edits","interactionMode":"plan",
+        "modelSelection":{"instanceId":"dev-replay","model":"dev-replay"},"workspaceStrategy":{"type":"root","branch":null}
+    });
+    let saved = assert_ok(
+        dispatch(state, "scheduledTasks.upsert", binding.clone()).await,
+        "bound task",
     );
-    assert!(scanned["candidates"].is_array());
-
-    let _ = assert_ok(
-        dispatch(&state, "server.getStorageCleanupReport", json!({})).await,
-        "getStorageCleanupReport",
+    assert_eq!(
+        assert_ok(
+            dispatch(state, "scheduledTasks.upsert", binding.clone()).await,
+            "idempotent edit"
+        ),
+        saved
     );
-    let db_storage = assert_ok(
-        dispatch(&state, "server.getDatabaseStorage", json!({})).await,
-        "getDatabaseStorage",
-    );
-    assert!(db_storage["databaseBytes"].is_number());
-    let _ = assert_ok(
-        dispatch(&state, "server.reclaimDatabaseSpace", json!({})).await,
-        "reclaimDatabaseSpace",
-    );
-    let _ = assert_ok(
-        dispatch(&state, "server.getUsageSummary", json!({})).await,
-        "getUsageSummary",
-    );
-    let _ = assert_ok(
-        dispatch(&state, "cloud.getRelayClientStatus", json!({})).await,
-        "getRelayClientStatus",
-    );
-    let preview = assert_ok(
-        dispatch(&state, "preview.list", json!({})).await,
-        "preview.list",
-    );
-    assert!(preview["sessions"].is_array());
-    let device = assert_ok(
-        dispatch(&state, "device.list", json!({})).await,
-        "device.list",
-    );
-    assert!(device["hosts"].is_array());
-    let _ = assert_ok(
-        dispatch(&state, "peerLinks.list", json!({})).await,
-        "peerLinks.list",
-    );
-    let _ = assert_ok(
+    let started = assert_ok(
         dispatch(
-            &state,
-            "secrets.answerRequest",
-            json!({
-                "threadId": "thread-1",
-                "turnItemId": "item-1",
-                "answer": { "type": "save", "secret": "s3cr3t" }
-            }),
+            state,
+            "scheduledTasks.runNow",
+            json!({"taskId":"bound-task"}),
         )
         .await,
-        "secrets.answerRequest",
+        "first bound run",
     );
-    let _ = assert_err_tag(
+    let bound = started["task"]["threadId"]
+        .as_str()
+        .expect("bound thread")
+        .to_owned();
+    let mut edit = binding.clone();
+    edit["commandId"] = json!("save-bound-again");
+    edit["requireExisting"] = json!(true);
+    edit.as_object_mut().expect("object").remove("threadMode");
+    let edited = assert_ok(
+        dispatch(state, "scheduledTasks.upsert", edit.clone()).await,
+        "retain concurrently bound thread",
+    );
+    assert_eq!(edited["task"]["threadId"], bound);
+    let continued = assert_ok(
         dispatch(
-            &state,
-            "guestShare.create",
-            json!({ "threadId": "nonexistent-thread" }),
+            state,
+            "scheduledTasks.runNow",
+            json!({"taskId":"bound-task"}),
         )
         .await,
-        "GuestShareCreateError",
-        "guestShare missing thread",
+        "continue bound run",
     );
+    assert_eq!(continued["task"]["threadId"], bound);
+    assert_eq!(continued["task"]["runCount"], 2);
+    {
+        let conn = state.orchestrator.sink().db().lock().expect("db");
+        let modes:(String,String)=conn.query_row("SELECT runtime_mode,interaction_mode FROM orchestration_v2_projection_threads WHERE thread_id=?1",[&bound],|r|Ok((r.get(0)?,r.get(1)?))).expect("thread settings");
+        assert_eq!(modes, ("auto-accept-edits".to_owned(), "plan".to_owned()));
+    }
+    assert_ok(
+        dispatch(
+            state,
+            "scheduledTasks.delete",
+            json!({"taskId":"bound-task"}),
+        )
+        .await,
+        "delete bound",
+    );
+    edit["commandId"] = json!("save-after-delete");
+    assert_err_tag(
+        dispatch(state, "scheduledTasks.upsert", edit).await,
+        "ScheduledTaskError",
+        "reject resurrecting deleted task",
+    );
+    let mut invalid = binding;
+    invalid["taskId"] = json!("invalid-project");
+    invalid["commandId"] = json!("save-invalid-project");
+    invalid["projectId"] = json!("missing-project");
+    assert_ok(
+        dispatch(state, "scheduledTasks.upsert", invalid).await,
+        "save unavailable project",
+    );
+    assert_err_tag(
+        dispatch(
+            state,
+            "scheduledTasks.runNow",
+            json!({"taskId":"invalid-project"}),
+        )
+        .await,
+        "ScheduledTaskError",
+        "propagate launch failure",
+    );
+    let failed = super::tasks_sessions_mcp::task_service(state)
+        .task("invalid-project")
+        .expect("load task")
+        .expect("task");
+    assert_eq!(failed["runCount"], 0);
+    assert_eq!(failed["lastRunStatus"], "failed");
+}
+
+async fn check_task_cleanup(state: &std::sync::Arc<super::AppState>) {
+    let deliveries = assert_ok(
+        dispatch(
+            state,
+            "scheduledTasks.listWebhookDeliveries",
+            json!({ "taskId": "task-1" }),
+        )
+        .await,
+        "listWebhookDeliveries",
+    );
+    assert!(deliveries["deliveries"].is_array());
+
+    let deleted = assert_ok(
+        dispatch(
+            state,
+            "scheduledTasks.delete",
+            json!({ "taskId": "task-1" }),
+        )
+        .await,
+        "scheduledTasks.delete",
+    );
+    assert_eq!(deleted["id"], "task-1");
 }

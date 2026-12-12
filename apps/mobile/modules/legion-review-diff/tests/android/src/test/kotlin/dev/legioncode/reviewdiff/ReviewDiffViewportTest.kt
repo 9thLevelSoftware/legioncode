@@ -228,7 +228,12 @@ class ReviewDiffViewportTest {
 
       pullDown(view, 40f, 90f, 180f)
       assertEquals(1, pullRefreshCount(appContext))
-      assertEquals(emptyMap<String, Any>(), appContext.events.last { it.first == "onPullToRefresh" }.second)
+      assertEquals(
+        emptyMap<String, Any>(),
+        appContext.events.last {
+          it.first == "onPullToRefresh"
+        }.second
+      )
       assertEquals(0, verticalOffset(canvas))
 
       pullDown(view, 40f, 180f)

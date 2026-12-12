@@ -23,7 +23,10 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
-class LegionReviewDiffView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class LegionReviewDiffView(context: Context, appContext: AppContext) : ExpoView(
+  context,
+  appContext
+) {
   private val canvasView = DiffCanvasView(context)
   private val onDebug by EventDispatcher()
   private val onVisibleFileChange by EventDispatcher()
@@ -578,12 +581,30 @@ class LegionReviewDiffView(context: Context, appContext: AppContext) : ExpoView(
     if (axis == DragAxis.VERTICAL) {
       val velocity = -(velocityTracker?.yVelocity ?: 0f).toInt()
       if (abs(velocity) < minimumFlingVelocity) return
-      verticalScroller.fling(0, canvasView.verticalOffset(), 0, velocity, 0, 0, 0, canvasView.maxVerticalOffset())
+      verticalScroller.fling(
+        0,
+        canvasView.verticalOffset(),
+        0,
+        velocity,
+        0,
+        0,
+        0,
+        canvasView.maxVerticalOffset()
+      )
       postInvalidateOnAnimation()
     } else if (horizontalDragTarget?.kind == HorizontalPanKind.CODE) {
       val velocity = -(velocityTracker?.xVelocity ?: 0f).toInt()
       if (abs(velocity) < minimumFlingVelocity) return
-      horizontalScroller.fling(canvasView.horizontalOffset(), 0, velocity, 0, 0, canvasView.maxHorizontalOffset(), 0, 0)
+      horizontalScroller.fling(
+        canvasView.horizontalOffset(),
+        0,
+        velocity,
+        0,
+        0,
+        canvasView.maxHorizontalOffset(),
+        0,
+        0
+      )
       postInvalidateOnAnimation()
     }
   }

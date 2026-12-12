@@ -171,6 +171,10 @@ const types = { entry: Entry };
 const width = 254;
 const height = 116;
 
+function loadLayoutWorker() {
+  return Promise.all([import("elkjs/lib/elk-api.js"), import("elkjs/lib/elk-worker.min.js?url")]);
+}
+
 function initialPositions(topology: string): Record<string, Box> {
   const graph = JSON.parse(topology) as {
     children: { id: string }[];
@@ -228,7 +232,7 @@ export function StageCanvas(props: {
   const { layout, entries, edges, onChange, flowRef } = props;
   const [positions, setPositions] = useState<Record<string, Box>>({});
   const [interaction, setInteraction] = useState<Record<string, Box>>({});
-  const oldLayout = useRef(layout.viewport);
+  const fittedArrange = useRef<number | null>(layout.viewport && props.arrange === 0 ? 0 : null);
   const topology = JSON.stringify({
     id: "layout",
     layoutOptions: {
@@ -254,10 +258,7 @@ export function StageCanvas(props: {
 
     let terminate: (() => void) | undefined;
     async function run() {
-      const [{ default: ELK }, { default: workerUrl }] = await Promise.all([
-        import("elkjs/lib/elk-api.js"),
-        import("elkjs/lib/elk-worker.min.js?url"),
-      ]);
+      const [{ default: ELK }, { default: workerUrl }] = await loadLayoutWorker();
       if (cancelled) return;
       const elk = new ELK({ workerUrl });
       terminate = () => elk.terminateWorker();
@@ -287,7 +288,8 @@ export function StageCanvas(props: {
   const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode> | null>(null);
   // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- fit once after the automatic layout is measured, or on an explicit arrange request
   useEffect(() => {
-    if (!ready || !flow || (oldLayout.current && props.arrange === 0)) return;
+    if (!ready || !flow || fittedArrange.current === props.arrange) return;
+    fittedArrange.current = props.arrange;
     void flow.fitView({ padding: 0.18, maxZoom: 1, minZoom: 0.18 });
   }, [flow, ready, props.arrange]);
   const focusTarget = props.focusTarget;

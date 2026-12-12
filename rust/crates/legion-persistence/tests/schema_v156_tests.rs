@@ -36,16 +36,28 @@ fn v156_objects(conn: &Connection) -> rusqlite::Result<u64> {
 fn failed_v156_upgrade_preserves_prior_native_state_and_recovers_atomically() -> TestResult {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("prior-v155.sqlite");
-    let store = SqliteStore::open(&path)?;
-    support::setup_approved_execute_card(store.connection(), "prior-card")?;
-    seed_product(store.connection())?;
-    let prior_card = workflow_board_repo::get_card_detail(store.connection(), "prior-card")?;
-    let prior_product =
-        legion_persistence::product_target_repo::get_product(store.connection(), "proj-1")?;
-    let prior_history = history(store.connection())?;
+    let prior = Connection::open(&path)?;
+    prior.execute_batch(
+        "CREATE TABLE effect_sql_migrations (
+        migration_id integer PRIMARY KEY NOT NULL,
+        created_at datetime NOT NULL DEFAULT current_timestamp,
+        name VARCHAR(255) NOT NULL
+    );
+    CREATE TRIGGER fail_v156_record BEFORE INSERT ON effect_sql_migrations
+    WHEN NEW.migration_id=156 BEGIN SELECT RAISE(ABORT,'injected v156 failure'); END;",
+    )?;
+    let initial = SqliteStore::open(&path)
+        .err()
+        .ok_or("v156 unexpectedly succeeded")?;
+    assert!(initial.to_string().contains("injected v156 failure"));
+    let store = prior;
+    support::setup_approved_execute_card(&store, "prior-card")?;
+    seed_product(&store)?;
+    let prior_card = workflow_board_repo::get_card_detail(&store, "prior-card")?;
+    let prior_product = legion_persistence::product_target_repo::get_product(&store, "proj-1")?;
+    let prior_history = history(&store)?;
     assert!(prior_history.len() >= 3);
-    store.connection().execute_batch("DROP TABLE workflow_board_cli_title_reconciliations; DELETE FROM effect_sql_migrations WHERE migration_id=156; CREATE TRIGGER fail_v156_record BEFORE INSERT ON effect_sql_migrations WHEN NEW.migration_id=156 BEGIN SELECT RAISE(ABORT,'injected v156 failure'); END;")?;
-    store.close()?;
+    drop(store);
     let failure = SqliteStore::open(&path)
         .err()
         .ok_or("injected upgrade unexpectedly succeeded")?;

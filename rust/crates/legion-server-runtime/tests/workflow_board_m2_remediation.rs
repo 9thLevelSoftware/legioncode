@@ -31,11 +31,18 @@ use serde_json::Value;
 use workflow_board_m2_support::{TestResult, replay_model, setup_m2_board};
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Tracks artifact and task recovery across the same approved card"
+)]
 async fn custom_wireframe_recovery_orphan_tasks_and_external_task_edits() -> TestResult {
     let (_tmp, orch, board, repo_str) = setup_m2_board()?;
     let repo_dir = Path::new(&repo_str);
-    let (cid, rev) =
-        setup_spec_approved_card(&board, PatchValue::Set("mockups/main.html".to_owned())).await?;
+    let (cid, rev) = Box::pin(setup_spec_approved_card(
+        &board,
+        PatchValue::Set("mockups/main.html".to_owned()),
+    ))
+    .await?;
     let card_dir = repo_dir.join(".legion/workflows").join(cid.as_str());
     let custom_wf = card_dir.join("mockups/main.html");
     let wf_bytes = fs::read(&custom_wf)?;
@@ -208,7 +215,7 @@ async fn custom_wireframe_recovery_orphan_tasks_and_external_task_edits() -> Tes
 async fn noop_wireframes_card_json_sync_and_explore_post_approve_spec() -> TestResult {
     let (_tmp, _orch, board, repo_str) = setup_m2_board()?;
     let repo_dir = Path::new(&repo_str);
-    let (cid, rev) = setup_spec_approved_card(&board, PatchValue::Null).await?;
+    let (cid, rev) = Box::pin(setup_spec_approved_card(&board, PatchValue::Null)).await?;
     let card_dir = repo_dir.join(".legion/workflows").join(cid.as_str());
 
     let noop_null = board
@@ -316,7 +323,7 @@ async fn noop_wireframes_card_json_sync_and_explore_post_approve_spec() -> TestR
 async fn update_plan_in_execute_transitions_to_plan_and_return_notifies() -> TestResult {
     let (_tmp, _orch, board, repo_str) = setup_m2_board()?;
     let repo_dir = Path::new(&repo_str);
-    let (cid, spec_rev) = setup_spec_approved_card(&board, PatchValue::Null).await?;
+    let (cid, spec_rev) = Box::pin(setup_spec_approved_card(&board, PatchValue::Null)).await?;
     let plan_up = board
         .update_plan(&make_plan_input(
             cid.clone(),
@@ -386,7 +393,7 @@ async fn approve_plan_rejects_pre_approve_tampered_or_missing_task_contract_and_
 -> TestResult {
     let (_tmp, _orch, board, repo_str) = setup_m2_board()?;
     let repo_dir = Path::new(&repo_str);
-    let (cid, spec_rev) = setup_spec_approved_card(&board, PatchValue::Null).await?;
+    let (cid, spec_rev) = Box::pin(setup_spec_approved_card(&board, PatchValue::Null)).await?;
     let planned = board
         .update_plan(&make_plan_input(
             cid.clone(),

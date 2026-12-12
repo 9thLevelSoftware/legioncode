@@ -344,6 +344,18 @@ fn safe_source_input(input: &ProductDesignSourceInput) -> bool {
         && scrub_feedback_text(&input.path, &[], 1024).text == input.path
 }
 
+pub(super) fn current_identity(
+    conn: &Connection,
+    project: &str,
+    governed: bool,
+) -> Result<Option<AcceptedDesignIdentity>, WorkflowBoardRequestError> {
+    if !governed {
+        return Ok(None);
+    }
+    legion_persistence::product_design_repo::get_current_accepted_design_identity(conn, project)
+        .map_err(|error| internal(error.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,16 +551,4 @@ mod tests {
         assert!(context.truncated);
         Ok(())
     }
-}
-
-pub(super) fn current_identity(
-    conn: &Connection,
-    project: &str,
-    governed: bool,
-) -> Result<Option<AcceptedDesignIdentity>, WorkflowBoardRequestError> {
-    if !governed {
-        return Ok(None);
-    }
-    legion_persistence::product_design_repo::get_current_accepted_design_identity(conn, project)
-        .map_err(|error| internal(error.to_string()))
 }

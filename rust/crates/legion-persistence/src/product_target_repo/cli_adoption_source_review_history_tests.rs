@@ -135,7 +135,7 @@ fn source_review_rejects_resealed_downgrades_scope_disposition_and_private_field
                     .cli_adoption_history
                     .as_mut()
                     .expect("history")
-                    .schema_version = "legioncode-cli-adoption-history/v6".into()
+                    .schema_version = "legioncode-cli-adoption-history/v6".into();
             }
             2 => changed
                 .intent
@@ -149,26 +149,26 @@ fn source_review_rejects_resealed_downgrades_scope_disposition_and_private_field
                     3 => p["actorSession"] = json!("private-session"),
                     4 => {
                         p["input"]["proposal"]["proof"]["receipt"]["subject"]["cardId"] =
-                            json!("foreign")
+                            json!("foreign");
                     }
                     5 => p["input"]["decision"] = json!("reject"),
                     6 => {
-                        p["sourceRevision"]["sourceDigest"] = json!(super::hash(b"foreign source"))
+                        p["sourceRevision"]["sourceDigest"] = json!(super::hash(b"foreign source"));
                     }
                     7 => p["input"]["reason"] = json!(" "),
                     8 => p["input"]["proposal"]["proof"]["status"] = json!("blocked"),
                     9 => {
                         p["input"]["proposal"]["proof"]["originalCapture"]["omittedFileCount"] =
-                            json!(1)
+                            json!(1);
                     }
                     10 => {
                         p["input"]["proposal"]["proof"]["receipt"]["acceptedBySession"] =
-                            json!("private nested session")
+                            json!("private nested session");
                     }
                     11 => p["reviewedAt"] = json!("not-a-date"),
                     _ => {
                         p["input"]["proposal"]["proof"]["reconstructedSourceDigest"] =
-                            json!(super::hash(b"wrong reconstruction"))
+                            json!(super::hash(b"wrong reconstruction"));
                     }
                 }
                 if !matches!(change, 3 | 10) {

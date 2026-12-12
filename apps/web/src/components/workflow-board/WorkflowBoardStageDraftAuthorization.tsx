@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import type {
@@ -75,21 +76,24 @@ export function WorkflowBoardStageDraftAuthorization({
     inFlight.current = true;
     setPending(true);
     setError(null);
-    try {
-      const result = await (revoking ? revoke : authorize)({ environmentId, input });
-      if (result._tag === "Failure") {
-        setError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            (isPlan
-              ? gt("Could not change the linked Plan draft authorization.")
-              : gt("Could not change the linked Spec draft authorization.")),
-        );
-      }
-      query.refresh();
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await (revoking ? revoke : authorize)({ environmentId, input });
+        if (result._tag === "Failure") {
+          setError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              (isPlan
+                ? gt("Could not change the linked Plan draft authorization.")
+                : gt("Could not change the linked Spec draft authorization.")),
+          );
+        }
+        query.refresh();
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
 
   return (

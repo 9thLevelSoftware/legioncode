@@ -81,7 +81,12 @@ async fn exact_stdout_predicate_distinguishes_check_success_from_the_expected_ob
 -> TestResult {
     let (_temp, _orch, board, root) = setup_m2_board()?;
     let script = std::path::Path::new(&root).join("observe.cjs");
-    std::fs::write(&script, r#"process.stdout.write("ready\n")"#)?;
+    let product = std::path::Path::new(&root).join("observation.txt");
+    std::fs::write(&product, "ready\n")?;
+    std::fs::write(
+        &script,
+        r"process.stdout.write(require('node:fs').readFileSync('observation.txt'))",
+    )?;
     let definition = json!({
         "id":"actual-output",
         "procedure":"Run the status interface and observe its complete output.",
@@ -99,7 +104,7 @@ async fn exact_stdout_predicate_distinguishes_check_success_from_the_expected_ob
     let (id, _) = Box::pin(setup_approved_m3_card(
         &board,
         None,
-        vec![m3_task("TSK-1", vec!["src/session.rs"], vec![], &[])],
+        vec![m3_task("TSK-1", vec!["observation.txt"], vec![], &[])],
         vec![check],
         vec![mapping],
     ))
@@ -113,7 +118,7 @@ async fn exact_stdout_predicate_distinguishes_check_success_from_the_expected_ob
     assert_eq!(first["checkReceipts"][0]["status"], "passed");
     assert_eq!(first["acObservations"][0]["status"], "fail");
 
-    std::fs::write(&script, r#"process.stdout.write("ready")"#)?;
+    std::fs::write(&product, "ready")?;
     let second = serde_json::to_value(
         board
             .run_planned_check(id.as_str(), "observe", None)
@@ -123,6 +128,15 @@ async fn exact_stdout_predicate_distinguishes_check_success_from_the_expected_ob
     assert_eq!(
         second["acObservations"][0]["acceptanceProcedure"]["expectedObservation"],
         definition["expectedObservation"]
+    );
+    std::fs::write(&script, "process.stdout.write('tampered')")?;
+    let tampered = board
+        .run_planned_check(id.as_str(), "observe", None)
+        .await
+        .expect_err("verification input must remain protected");
+    assert_eq!(
+        tampered.code,
+        legion_contracts::workflow_board::WorkflowBoardRequestErrorCode::ContractConflict
     );
     Ok(())
 }

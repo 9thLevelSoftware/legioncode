@@ -69,6 +69,11 @@ export function MobileProjectStageWorkspace(props: {
     design: design.data,
   });
   const selected = graph.nodes.find((node) => node.id === selection);
+  const cardsById = new Map(props.cards.map((card) => [card.cardId, card]));
+  const [limit, setLimit] = useState(100);
+  const visible = graph.nodes.slice(0, limit);
+  if (selected && !visible.some((node) => node.id === selected.id)) visible.push(selected);
+  const visibleIds = new Set(visible.map((node) => node.id));
   return (
     <View className="gap-3">
       <View className="flex-row items-center justify-between gap-2">
@@ -92,8 +97,8 @@ export function MobileProjectStageWorkspace(props: {
       ) : null}
       <MobileStageMap
         label={gt("Connected work")}
-        nodes={graph.nodes.map((node) => {
-          const feature = props.cards.find((card) => card.cardId === node.cardId);
+        nodes={visible.map((node) => {
+          const feature = node.cardId ? cardsById.get(node.cardId) : undefined;
           return node.kind === "feature" && feature
             ? {
                 ...node,
@@ -103,7 +108,9 @@ export function MobileProjectStageWorkspace(props: {
               }
             : node;
         })}
-        edges={graph.edges}
+        edges={graph.edges.filter(
+          (edge) => visibleIds.has(edge.source) && visibleIds.has(edge.target),
+        )}
         selectedId={selection}
         onSelect={(id) => {
           setSelection(id);
@@ -111,6 +118,9 @@ export function MobileProjectStageWorkspace(props: {
           if (node?.kind === "feature" && node.cardId) setFocus(node.cardId);
         }}
       />
+      {graph.nodes.length > limit ? (
+        <Button label={gt("Show more")} size="compact" onPress={() => setLimit(limit + 100)} />
+      ) : null}
       {focusedCard ? (
         <Button
           label={gt("Open focused tools")}

@@ -21,13 +21,29 @@ const state = vi.hoisted(() => ({
   revoke: vi.fn(),
 }));
 
+const permissionAtoms = new WeakSet<object>();
+const operationPermission = () => {
+  const atom = Atom.make(state.operator);
+  permissionAtoms.add(atom);
+  return atom;
+};
+vi.mock("@effect/atom-react", async (original) => {
+  const actual = await original<typeof import("@effect/atom-react")>();
+  return {
+    ...actual,
+    useAtomValue: (...args: Parameters<typeof actual.useAtomValue>) => {
+      const value = actual.useAtomValue(...args);
+      return permissionAtoms.has(args[0]) ? state.operator : value;
+    },
+  };
+});
 vi.mock("../../state/workflowBoard", () => ({
   workflowBoard: {
     stageDraftAuthorization: state.read,
-    stageDraftAuthorizationPermissionAtom: () => Atom.make(state.operator),
-    authorizeStageDraft: { permissionAtom: () => Atom.make(state.operator), name: "authorize" },
+    stageDraftAuthorizationPermissionAtom: () => operationPermission(),
+    authorizeStageDraft: { permissionAtom: () => operationPermission(), name: "authorize" },
     revokeStageDraftAuthorization: {
-      permissionAtom: () => Atom.make(state.operator),
+      permissionAtom: () => operationPermission(),
       name: "revoke",
     },
   },

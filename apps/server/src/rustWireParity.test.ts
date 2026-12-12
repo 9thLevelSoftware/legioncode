@@ -454,7 +454,6 @@ it.live(
         );
       }).pipe(Effect.scoped);
 
-      // Verify SQLite v111 migrations & tables persisted cleanly in statev2.sqlite.
       const dbPath = NodePath.join(homeDir, "userdata", "statev2.sqlite");
       assert.isTrue(NodeFS.existsSync(dbPath), `Expected statev2.sqlite at ${dbPath}`);
       const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
@@ -462,7 +461,13 @@ it.live(
         const headRow = db
           .prepare("SELECT MAX(migration_id) AS head FROM effect_sql_migrations")
           .get() as { readonly head?: number } | undefined;
-        assert.strictEqual(headRow?.head, 115);
+        const sqliteModule = NodeFS.readFileSync(
+          NodePath.join(resolveRepoRoot(), "rust/crates/legion-persistence/src/sqlite.rs"),
+          "utf8",
+        );
+        const expectedHead = /pub const BUILD_MIGRATION_HEAD: i64 = (\d+);/.exec(sqliteModule);
+        assert.isNotNull(expectedHead, "Expected the native migration head declaration");
+        assert.strictEqual(headRow?.head, Number(expectedHead?.[1]));
 
         const tables = new Set(
           (
@@ -472,6 +477,7 @@ it.live(
           ).map((row) => row.name),
         );
         for (const requiredTable of [
+          "scheduled_task_executions",
           "agent_feedback",
           "issue_tracker_accounts",
           "workflow_runs",

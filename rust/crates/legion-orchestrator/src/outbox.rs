@@ -84,7 +84,7 @@ pub use worker_types::{
     OutboxEffectExecutor, OutboxSignal, OutboxWorkerError, OutboxWorkerOptions, OutboxWorkerStats,
 };
 
-use crate::time::now_iso_utc;
+use crate::time::{now_iso_utc, parse_iso_millis};
 
 struct LoopGuard {
     handle: Mutex<Option<JoinHandle<()>>>,
@@ -175,7 +175,7 @@ impl EffectOutboxWorker {
 
     /// Attempts to claim and execute at most one claimable outbox row. Returns `true` if one ran.
     pub async fn run_once(&self) -> Result<bool, OutboxWorkerError> {
-        let now_iso = now_iso_utc();
+        let now_iso = self.inner.now_iso();
         let claimed = store::with_locked_conn(&self.inner.db, |conn| {
             store::claim_next_effect(conn, &self.inner.worker_id, &now_iso)
         })?;
@@ -183,12 +183,13 @@ impl EffectOutboxWorker {
             return Ok(false);
         };
         lock_unpoison(&self.inner.coord).in_flight += 1;
-        execute_and_settle(&self.inner, effect).await?;
+        let result = execute_and_settle(&self.inner, effect).await;
         let mut st = lock_unpoison(&self.inner.coord);
         st.in_flight = st.in_flight.saturating_sub(1);
         if st.in_flight == 0 {
             self.inner.signal.drained.notify_waiters();
         }
+        result?;
         Ok(true)
     }
 
@@ -208,7 +209,7 @@ impl EffectOutboxWorker {
                     return Err(OutboxWorkerError::Closed);
                 }
                 let has_work = store::with_locked_conn(&self.inner.db, |conn| {
-                    store::has_claimable_work(conn, &now_iso_utc())
+                    store::has_claimable_work(conn, &self.inner.now_iso())
                 })?;
                 if st.in_flight == 0 && !has_work {
                     return Ok(stats_from(&st));
@@ -260,6 +261,8 @@ fn make_inner<E: OutboxEffectExecutor>(
         max_attempts: options.max_attempts.max(1),
         retry_delay_ms: options.retry_delay_ms.max(0),
         signal,
+        clock_start: tokio::time::Instant::now(),
+        clock_start_ms: parse_iso_millis(&now_iso_utc()).unwrap_or(0),
         coord: Mutex::new(CoordState {
             in_flight: 0,
             completed: 0,

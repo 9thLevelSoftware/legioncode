@@ -552,11 +552,11 @@ it.live(
                 cardId: uiCardId,
                 expectedRevision: resumed.revision,
                 action: "step",
-                answers: unresolvedIds.map((decisionId, idx) =>
-                  idx === 0
-                    ? { decisionId, action: "edit", answer: operatorExploreAnswer }
-                    : { decisionId, action: "recommend" },
-                ),
+                answers: unresolvedIds.map((decisionId) => ({
+                  decisionId,
+                  action: "edit",
+                  answer: operatorExploreAnswer,
+                })),
               }),
             );
             assert.strictEqual(answeredExplore.exploration.unresolvedIds.length, 0);

@@ -19,6 +19,7 @@ pub(crate) fn discover(
     options: &AnalysisOptions,
     previous: Option<&Cache>,
     progress: &mut impl FnMut(AnalysisProgress),
+    cancelled: &dyn Fn() -> bool,
 ) -> DiscoveredFiles {
     let mut coverage = AnalysisCoverage::default();
     let mut files = BTreeMap::new();
@@ -31,6 +32,9 @@ pub(crate) fn discover(
         total: 0,
     });
     for entry in walker {
+        if cancelled() {
+            break;
+        }
         let Ok(entry) = entry else {
             coverage.skipped_files += 1;
             continue;

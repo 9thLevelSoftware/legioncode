@@ -16,6 +16,11 @@ use crate::git_checkpoints_cli::{
     is_git_workspace, list_tracked_paths, resolve_commit_oid,
 };
 
+pub(crate) fn thread_scope(thread_id: &ThreadId) -> String {
+    use sha2::{Digest, Sha256};
+    format!("thread-{:x}", Sha256::digest(thread_id.as_str().as_bytes()))
+}
+
 /// Request to capture a git checkpoint for a workspace and persist its diff blob.
 #[derive(Debug, Clone)]
 pub struct CaptureCheckpointRequest<'a> {
@@ -78,10 +83,16 @@ impl GitCheckpointEngine {
         conn: &Connection,
         req: &CaptureCheckpointRequest<'_>,
     ) -> Result<CapturedCheckpoint, ServerRuntimeError> {
-        let git_ref = build_checkpoint_ref(req.scope, req.ordinal)?;
+        let owned_scope = thread_scope(req.thread_id);
+        let scope = if req.scope == "root" {
+            &owned_scope
+        } else {
+            req.scope
+        };
+        let git_ref = build_checkpoint_ref(scope, req.ordinal)?;
         let message = format!(
             "legioncode checkpoint scope={} ordinal={}",
-            req.scope, req.ordinal
+            scope, req.ordinal
         );
         let commit_oid = capture_snapshot_commit(req.workspace_root, &git_ref, &message)?;
         let (mut files, diff) =
@@ -143,10 +154,17 @@ impl GitCheckpointEngine {
                 workspace_root.display()
             )));
         }
+        let oid = verified_snapshot(
+            conn,
+            workspace_root,
+            &intent.thread_id,
+            intent.checkpoint_id.as_str(),
+            &resolved_ref,
+        )?;
         let tracked = list_tracked_paths(workspace_root)?;
         let tracked_refs: Vec<&str> = tracked.iter().map(String::as_str).collect();
         let plan = RollbackCoordinator::plan_git_restore(&verified, &tracked_refs, true);
-        let restored_commit_oid = execute_restore_to_ref(workspace_root, &resolved_ref, &plan)?;
+        let restored_commit_oid = execute_restore_to_ref(workspace_root, &oid, &plan)?;
 
         Ok(RollbackExecutionOutcome {
             verified,
@@ -232,3 +250,71 @@ fn annotate_file_change_kinds(
         }
     }
 }
+
+pub(crate) fn verified_snapshot(
+    conn: &Connection,
+    root: &Path,
+    thread: &ThreadId,
+    id: &str,
+    git_ref: &str,
+) -> Result<String, ServerRuntimeError> {
+    let unavailable = || {
+        ServerRuntimeError::Conflict(format!(
+            "Cannot verify ownership of checkpoint {id} for thread {thread}. Restore is blocked. Preserve the repository and recover from a verified snapshot or backup."
+        ))
+    };
+    let (prefix, raw) = git_ref.rsplit_once("/ordinal/").ok_or_else(unavailable)?;
+    let n = raw
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(unavailable)?;
+    let scope = thread_scope(thread);
+    if git_ref == build_checkpoint_ref(&scope, u64::from(n))? {
+        let oid = id
+            .strip_prefix(&format!("cp-{scope}-{n}-"))
+            .ok_or_else(unavailable)?;
+        if matches!(oid.len(), 40 | 64)
+            && oid.bytes().all(|b| b.is_ascii_hexdigit())
+            && resolve_commit_oid(root, oid).as_deref() == Some(oid)
+        {
+            return Ok(oid.to_owned());
+        }
+        return Err(unavailable());
+    }
+    if prefix != "refs/legioncode/orchestration-v2/checkpoints/root" || id != format!("cp-root-{n}")
+    {
+        return Err(unavailable());
+    }
+    // Legacy root refs were shared. Authenticate the surviving per-thread alias against its saved diff.
+    let alias = |ordinal| {
+        let name = legion_scm::checkpoints::checkpoint_ref_for_turn(thread, ordinal).ok()?;
+        resolve_commit_oid(root, name.as_str())
+    };
+    let oid = alias(n).ok_or_else(unavailable)?;
+    let message =
+        crate::git_checkpoints_cli::run_git(root, &["show", "-s", "--format=%s", &oid], &[])?;
+    if String::from_utf8_lossy(&message).trim()
+        != format!("legioncode checkpoint scope=root ordinal={n}")
+    {
+        return Err(unavailable());
+    }
+    let prior = if n > 1 {
+        alias(n - 1)
+    } else {
+        resolve_commit_oid(root, &format!("{oid}^1"))
+    }
+    .ok_or_else(unavailable)?;
+    let saved = CheckpointStore::new(conn)
+        .get_diff_blob(thread, n - 1, n)?
+        .ok_or_else(unavailable)?;
+    let (_, diff) = compute_checkpoint_diff(root, Some(&prior), &oid)?;
+    if saved.diff != diff || diff.contains("Binary files ") {
+        return Err(unavailable());
+    }
+    Ok(oid)
+}
+
+#[cfg(test)]
+#[path = "legacy_checkpoint_tests.rs"]
+mod legacy_checkpoint_tests;

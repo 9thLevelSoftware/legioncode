@@ -8,7 +8,9 @@ use super::support_board::{
     require_board, require_m3_execute_ship, setup_approved_plan_card, setup_spec_approved_card,
     start_stage_settled, start_stage_settled_with_model,
 };
-use super::support_board_ship::{setup_worktree_plan_card, setup_worktree_plan_card_t1};
+use super::support_board_ship::{
+    await_card_stage_settled, setup_worktree_plan_card, setup_worktree_plan_card_t1,
+};
 use super::support_m3_mocks::{
     HttpGate, install_mock_providers, valid_plan_tasks, valid_plan_update_payload,
 };
@@ -385,7 +387,8 @@ async fn f21_t2_5_cancelling_stage_job_keeps_card_resumable() -> TestResult<()> 
         .call_ok(&next_id("g"), "workflows.get", json!({ "runId": run_1 }))
         .await?;
     assert_eq!(wf["run"]["status"], "cancelled");
-    let card = get_card(&mut ws, &card_id).await?;
+    let stage_run = s1["stageRunId"].as_str().ok_or("missing stage run")?;
+    let card = await_card_stage_settled(&mut ws, &card_id, stage_run).await?;
     let s2 = ws
         .call_ok(
             &next_id("s2"),

@@ -218,6 +218,7 @@ async function installOver(input: {
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     env: {
       ...process.env,
+      PROCESSOR_ARCHITECTURE: "AMD64",
       LEGIONCODE_CHANNEL: "",
       LEGIONCODE_VERSION: "1.2.3",
       LEGIONCODE_HOME: input.home,
@@ -354,87 +355,82 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
 describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
   "install.ps1 legioncode command",
   () => {
-    it("replaces only its own legioncode.cmd, also in non-ASCII and bracketed paths", async () => {
-      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "legioncode-install-ps1-"));
-      try {
-        // Windows PowerShell 5.1 reads files as ANSI by default and expands wildcards in paths.
-        const home = NodePath.join(root, "José", ".legioncode");
-        const binDir = NodePath.join(root, "bin[legioncode]");
-        const shim = NodePath.join(binDir, "legioncode.cmd");
-        await NodeFSP.mkdir(binDir, { recursive: true });
-
-        const desktopShim =
-          '@echo off\r\n"C:\\Program Files\\LegionCode\\LegionCode.exe" "x" %*\r\n';
-        await NodeFSP.writeFile(shim, desktopShim);
-        const foreign = await installOver({ script: "install.ps1", home, binDir });
-        expect(foreign.code).not.toBe(0);
-        expect(foreign.output).toContain("another legioncode is already at");
-        expect(await NodeFSP.readFile(shim, "utf8")).toBe(desktopShim);
-
-        // A hand-edited wrapper may set its own environment; replacing it would drop that.
-        const edited = `@echo off\r\nset "LEGIONCODE_HOME=D:\\other"\r\n"${NodePath.join(home, "runtime", "versions", "1.0.0", "legioncode.exe")}" %*`;
-        await NodeFSP.writeFile(shim, edited, "utf8");
-        const wrapper = await installOver({ script: "install.ps1", home, binDir });
-        expect(wrapper.code).not.toBe(0);
-        expect(await NodeFSP.readFile(shim, "utf8")).toBe(edited);
-
-        const climbing = `@echo off\r\n"${NodePath.join(home, "runtime", "versions")}\\..\\other\\legioncode.exe" %*`;
-        await NodeFSP.writeFile(shim, climbing, "utf8");
-        const outside = await installOver({ script: "install.ps1", home, binDir });
-        expect(outside.code).not.toBe(0);
-        expect(await NodeFSP.readFile(shim, "utf8")).toBe(climbing);
-
-        const older = NodePath.join(home, "runtime", "versions", "1.0.0", "legioncode.exe");
-        await NodeFSP.writeFile(shim, `@echo off\r\n"${older}" %*`, "utf8");
-        const upgrade = await installOver({ script: "install.ps1", home, binDir });
-        expect(upgrade.code, upgrade.output).toBe(0);
-        expect(await NodeFSP.readFile(shim, "utf8")).toContain(
-          NodePath.join(upgrade.target, "legioncode.exe"),
+    it.each([
+      "foreign",
+      "edited",
+      "climbing",
+      "upgrade",
+      "again",
+      "shadowed",
+      "slashed",
+      "bothSlashed",
+    ] as const)(
+      "preserves launcher ownership and PATH for %s in a non-ASCII bracketed home",
+      async (scenario) => {
+        const root = await NodeFSP.mkdtemp(
+          NodePath.join(NodeOS.tmpdir(), "legioncode-install-ps1-"),
         );
-
-        const again = await installOver({ script: "install.ps1", home, binDir });
-        expect(again.code, again.output).toBe(0);
-
-        // Another legioncode first on PATH still runs, so the installer names this one in full.
-        const otherBin = NodePath.join(root, "other");
-        await NodeFSP.mkdir(otherBin);
-        await NodeFSP.writeFile(NodePath.join(otherBin, "legioncode.cmd"), "@echo off\r\n");
-        // Windows spells it Path; a second PATH key would be ambiguous.
-        const pathKey =
-          Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
-        const shadowed = await installOver({
-          script: "install.ps1",
-          home,
-          binDir,
-          env: { [pathKey]: `${otherBin};${process.env[pathKey] ?? ""}` },
-        });
-        expect(shadowed.code, shadowed.output).toBe(0);
-        expect(shadowed.output).toContain(
-          `Another legioncode at ${NodePath.join(otherBin, "legioncode.cmd")} runs first`,
-        );
-
-        // Its own folder on PATH with a trailing separator is already on PATH.
-        const slashed = await installOver({
-          script: "install.ps1",
-          home,
-          binDir,
-          env: { [pathKey]: `${binDir}\\;${process.env[pathKey] ?? ""}` },
-        });
-        expect(slashed.code, slashed.output).toBe(0);
-        expect(slashed.output).toContain("to use LegionCode here");
-        // The same when the install folder itself is given with a trailing separator.
-        const bothSlashed = await installOver({
-          script: "install.ps1",
-          home,
-          binDir: `${binDir}\\`,
-          env: { [pathKey]: `${binDir}\\;${process.env[pathKey] ?? ""}` },
-        });
-        expect(bothSlashed.code, bothSlashed.output).toBe(0);
-        expect(bothSlashed.output).toContain("to use LegionCode here");
-      } finally {
-        await NodeFSP.rm(root, { recursive: true, force: true });
-      }
-    });
+        try {
+          const home = NodePath.join(root, "José", ".legioncode");
+          const binDir = NodePath.join(root, "bin[legioncode]");
+          const shim = NodePath.join(binDir, "legioncode.cmd");
+          await NodeFSP.mkdir(binDir, { recursive: true });
+          const older = NodePath.join(home, "runtime", "versions", "1.0.0", "legioncode.exe");
+          const launcher =
+            scenario === "foreign"
+              ? '@echo off\r\n"C:\\Program Files\\LegionCode\\LegionCode.exe" "x" %*\r\n'
+              : scenario === "edited"
+                ? `@echo off\r\nset "LEGIONCODE_HOME=D:\\other"\r\n"${older}" %*`
+                : scenario === "climbing"
+                  ? `@echo off\r\n"${NodePath.join(home, "runtime", "versions")}\\..\\other\\legioncode.exe" %*`
+                  : `@echo off\r\n"${older}" %*`;
+          await NodeFSP.writeFile(shim, launcher, "utf8");
+          const pathKey =
+            Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+          const otherBin = NodePath.join(root, "other");
+          if (scenario === "shadowed") {
+            await NodeFSP.mkdir(otherBin);
+            await NodeFSP.writeFile(NodePath.join(otherBin, "legioncode.cmd"), "@echo off\r\n");
+          }
+          const env =
+            scenario === "shadowed"
+              ? { [pathKey]: `${otherBin};${process.env[pathKey] ?? ""}` }
+              : scenario === "slashed" || scenario === "bothSlashed"
+                ? { [pathKey]: `${binDir}\\;${process.env[pathKey] ?? ""}` }
+                : undefined;
+          const input = {
+            script: "install.ps1" as const,
+            home,
+            binDir: scenario === "bothSlashed" ? `${binDir}\\` : binDir,
+            ...(env ? { env } : {}),
+          };
+          const result = await installOver(input);
+          if (scenario === "foreign" || scenario === "edited" || scenario === "climbing") {
+            expect(result.code).not.toBe(0);
+            expect(await NodeFSP.readFile(shim, "utf8")).toBe(launcher);
+            if (scenario === "foreign")
+              expect(result.output).toContain("another legioncode is already at");
+          } else {
+            expect(result.code, result.output).toBe(0);
+            expect(await NodeFSP.readFile(shim, "utf8")).toContain(
+              NodePath.join(result.target, "legioncode.exe"),
+            );
+            if (scenario === "again") {
+              const again = await installOver(input);
+              expect(again.code, again.output).toBe(0);
+            }
+            if (scenario === "shadowed")
+              expect(result.output).toContain(
+                `Another legioncode at ${NodePath.join(otherBin, "legioncode.cmd")} runs first`,
+              );
+            if (scenario === "slashed" || scenario === "bothSlashed")
+              expect(result.output).toContain("to use LegionCode here");
+          }
+        } finally {
+          await NodeFSP.rm(root, { recursive: true, force: true });
+        }
+      },
+    );
   },
 );
 

@@ -1338,7 +1338,7 @@ describe("WorkflowBoard mobile screens", () => {
         sourceReviewAvailable
         sourceReturnAvailable
         environmentId={ENV_1}
-        card={card}
+        card={{ ...card }}
       />
     );
     act(() => root.render(view(false)));

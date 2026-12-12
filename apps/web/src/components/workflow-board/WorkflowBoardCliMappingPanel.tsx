@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
   buildWorkflowBoardCliMappingConfirmation,
@@ -66,22 +67,25 @@ export function WorkflowBoardCliMappingPanel(props: {
     attempt.current = { key, receiptId };
     setSubmitting(true);
     props.onActionError(null);
-    try {
-      const result =
-        request.phase === "spec"
-          ? await confirmSpec({ environmentId, input: request.input })
-          : await confirmPlan({ environmentId, input: request.input });
-      if (result._tag === "Failure") {
-        props.onActionError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not confirm the CLI source mapping."),
-        );
-      } else {
-        setCompletedKey(key);
-      }
-    } finally {
-      setSubmitting(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result =
+          request.phase === "spec"
+            ? await confirmSpec({ environmentId, input: request.input })
+            : await confirmPlan({ environmentId, input: request.input });
+        if (result._tag === "Failure") {
+          props.onActionError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not confirm the CLI source mapping."),
+          );
+        } else {
+          setCompletedKey(key);
+        }
+      },
+      () => {
+        setSubmitting(false);
+      },
+    );
   };
 
   return (

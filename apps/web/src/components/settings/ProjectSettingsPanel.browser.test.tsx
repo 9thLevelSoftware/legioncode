@@ -421,6 +421,8 @@ describe("project settings permissions", () => {
 
   it("moves a draft on the removed checkout to a remaining checkout of the group", async () => {
     setup();
+    const initialDrafts = useComposerDraftStore.getState();
+    using _drafts = { [Symbol.dispose]: () => useComposerDraftStore.setState(initialDrafts, true) };
     const draftId = DraftId.make("draft-handed-off");
     const [primaryProject, remoteProject] = state.projects;
     const drafts = useComposerDraftStore.getState();

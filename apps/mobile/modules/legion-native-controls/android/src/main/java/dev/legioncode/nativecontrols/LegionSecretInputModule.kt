@@ -35,7 +35,9 @@ class LegionSecretInputModule : Module() {
       Prop("inputLabel") { view: LegionSecretInputView, value: String ->
         view.input.contentDescription = value
       }
-      Prop("textColor") { view: LegionSecretInputView, value: Int -> view.input.setTextColor(value) }
+      Prop("textColor") { view: LegionSecretInputView, value: Int ->
+        view.input.setTextColor(value)
+      }
       Prop("placeholderColor") { view: LegionSecretInputView, value: Int ->
         view.input.setHintTextColor(value)
       }
@@ -43,7 +45,9 @@ class LegionSecretInputModule : Module() {
       Prop("fontSize") { view: LegionSecretInputView, value: Float ->
         view.input.setTextSize(TypedValue.COMPLEX_UNIT_DIP, value)
       }
-      Prop("editable") { view: LegionSecretInputView, value: Boolean -> view.input.isEnabled = value }
+      Prop("editable") { view: LegionSecretInputView, value: Boolean ->
+        view.input.isEnabled = value
+      }
       Prop("revealed") { view: LegionSecretInputView, value: Boolean -> view.setRevealed(value) }
       Prop("returnKey") { view: LegionSecretInputView, value: String ->
         view.input.imeOptions =
@@ -61,7 +65,10 @@ class LegionSecretInputModule : Module() {
  * credential autofill, so password managers offer logins above the keyboard; this view owns the
  * EditText so it can.
  */
-class LegionSecretInputView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class LegionSecretInputView(
+  context: Context,
+  appContext: AppContext
+) : ExpoView(context, appContext) {
   // Yoga sizes this view; the EditText inside is laid out by Android.
   override val shouldUseAndroidLayout = true
 

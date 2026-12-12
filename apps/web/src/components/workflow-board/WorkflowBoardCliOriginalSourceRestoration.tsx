@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import {
@@ -128,33 +129,36 @@ function Restoration({ card, environmentId, historyOnly, acceptedReview }: Props
     if (attempt.current?.key !== key) attempt.current = { key, id: CommandId.make(randomUUID()) };
     const commandId = attempt.current.id;
     const failure = gt("Could not accept the original CLI source restoration.");
-    try {
-      const result = await accept({
-        environmentId,
-        input: { commandId, subject, reason: explanation },
-      });
-      if (
-        result._tag === "Success" &&
-        result.value.input.commandId === commandId &&
-        result.value.input.subject.subjectDigest === subject.subjectDigest &&
-        result.value.input.subject.projectId === card.projectId &&
-        result.value.input.subject.cardId === card.cardId &&
-        result.value.input.reason === explanation
-      ) {
-        setRecorded(result.value);
-        setPrepared(false);
-        setConfirmedDigest(null);
-        history.refresh();
-      } else
-        setError(
-          result._tag === "Failure"
-            ? (workflowBoardErrorMessage(Cause.squash(result.cause), messages) ?? failure)
-            : failure,
-        );
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await accept({
+          environmentId,
+          input: { commandId, subject, reason: explanation },
+        });
+        if (
+          result._tag === "Success" &&
+          result.value.input.commandId === commandId &&
+          result.value.input.subject.subjectDigest === subject.subjectDigest &&
+          result.value.input.subject.projectId === card.projectId &&
+          result.value.input.subject.cardId === card.cardId &&
+          result.value.input.reason === explanation
+        ) {
+          setRecorded(result.value);
+          setPrepared(false);
+          setConfirmedDigest(null);
+          history.refresh();
+        } else
+          setError(
+            result._tag === "Failure"
+              ? (workflowBoardErrorMessage(Cause.squash(result.cause), messages) ?? failure)
+              : failure,
+          );
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
   if (!canRead) return null;
   const rows = (history.data?.receipts ?? []).filter(

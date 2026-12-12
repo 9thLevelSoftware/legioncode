@@ -77,7 +77,10 @@ fn empty_spec_resume_restores_authoring_instead_of_execution() -> TestResult {
     assert_eq!(card.stage, "spec");
     assert_eq!(card.status, "active");
     assert_eq!(card.next_action.as_deref(), Some("draft_spec"));
-    assert!(resumed.planning.card_detail.approvals.is_empty());
+    assert_eq!(
+        resumed.planning.card_detail.approvals,
+        [] as [crate::workflow_board_repo::types::ApprovalRow; 0]
+    );
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&card.spec_json)?["acceptanceCriteria"],
         json!([])

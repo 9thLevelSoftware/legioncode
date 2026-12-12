@@ -6,6 +6,7 @@ import * as HostProcess from "@legioncode/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
 import type * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
+import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -133,6 +134,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
       const abandoned = path.join(installRoot, ".install-abandoned");
       yield* fs.makeDirectory(active);
       yield* fs.makeDirectory(abandoned);
+      // Windows clamps pre-epoch filesystem timestamps, while the test clock starts at epoch.
+      yield* TestClock.adjust("1 day");
       const twoHoursAgo = DateTime.toDate(DateTime.subtract(yield* DateTime.now, { hours: 2 }));
       yield* fs.utimes(abandoned, twoHoursAgo, twoHoursAgo);
       expect(yield* browser.installed).toEqual(Option.none());

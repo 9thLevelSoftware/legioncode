@@ -91,7 +91,7 @@ pub fn extract_document_text(path: &Path, extension: &str) -> Result<String, Doc
     }
 
     let mut truncated = false;
-    let mut parts = Vec::new();
+    let mut parts = OutputAccumulator::default();
     match extract_parts(path, &ext, &mut parts) {
         Ok(()) => {}
         Err(DocInternalErr::Truncated) => truncated = true,
@@ -104,7 +104,7 @@ pub fn extract_document_text(path: &Path, extension: &str) -> Result<String, Doc
 /// EPUB chapters and markup-entity unit tests).
 pub fn extract_html_fragment_text(bytes: &[u8], is_xhtml: bool) -> Result<String, DocExtractError> {
     let mut truncated = false;
-    let mut parts = Vec::new();
+    let mut parts = OutputAccumulator::default();
     match extract_html_parts(bytes, is_xhtml, &mut parts) {
         Ok(()) => {}
         Err(DocInternalErr::Truncated) => truncated = true,
@@ -125,14 +125,10 @@ fn map_internal_err(err: DocInternalErr) -> DocExtractError {
 }
 
 fn finalize_extracted_parts(
-    parts: &[TextPart],
-    mut truncated: bool,
+    acc: &OutputAccumulator,
+    truncated: bool,
 ) -> Result<String, DocExtractError> {
-    let mut acc = OutputAccumulator::default();
-    if let Err(DocInternalErr::Truncated) = acc.consume_all(parts) {
-        truncated = true;
-    }
-
+    let truncated = truncated || acc.truncated;
     let cleaned = collapse_blank_lines(&acc.result);
     let trimmed = cleaned.trim();
     if trimmed.is_empty() && !truncated {
@@ -145,7 +141,11 @@ fn finalize_extracted_parts(
     }
 }
 
-fn extract_parts(path: &Path, ext: &str, parts: &mut Vec<TextPart>) -> Result<(), DocInternalErr> {
+fn extract_parts(
+    path: &Path,
+    ext: &str,
+    parts: &mut OutputAccumulator,
+) -> Result<(), DocInternalErr> {
     match ext {
         "ipynb" => {
             let raw = fs::read_to_string(path)?;
@@ -163,7 +163,8 @@ fn extract_parts(path: &Path, ext: &str, parts: &mut Vec<TextPart>) -> Result<()
     }
 }
 
-struct OutputAccumulator {
+pub(crate) struct OutputAccumulator {
+    truncated: bool,
     result: String,
     remaining_utf16: usize,
     cell_depth: usize,
@@ -174,6 +175,7 @@ struct OutputAccumulator {
 impl Default for OutputAccumulator {
     fn default() -> Self {
         Self {
+            truncated: false,
             result: String::new(),
             remaining_utf16: DOC_MAX_OUTPUT_CHARS,
             cell_depth: 0,
@@ -184,36 +186,44 @@ impl Default for OutputAccumulator {
 }
 
 impl OutputAccumulator {
-    fn consume_all(&mut self, parts: &[TextPart]) -> Result<(), DocInternalErr> {
-        for part in parts {
-            match part {
-                TextPart::CellStart => {
-                    if self.cell_depth == 0 {
-                        self.started = false;
-                        self.space = false;
-                    } else if self.started {
-                        self.space = true;
-                    }
-                    self.cell_depth += 1;
-                }
-                TextPart::CellEnd => {
-                    self.cell_depth = self.cell_depth.saturating_sub(1);
-                    if self.cell_depth > 0 && self.started {
-                        self.space = true;
-                    }
-                }
-                TextPart::Fallback(raw) => {
-                    if !self.started {
-                        self.push_text(raw)?;
-                    }
-                }
-                TextPart::Text(raw) => self.push_text(raw)?,
-            }
+    pub(crate) fn check_budget(&self) -> Result<(), DocInternalErr> {
+        if self.truncated {
+            Err(DocInternalErr::Truncated)
+        } else {
+            Ok(())
         }
-        Ok(())
     }
 
-    fn push_text(&mut self, raw: &str) -> Result<(), DocInternalErr> {
+    pub(crate) fn push(&mut self, part: TextPart) {
+        if self.truncated {
+            return;
+        }
+        match part {
+            TextPart::CellStart => {
+                if self.cell_depth == 0 {
+                    self.started = false;
+                    self.space = false;
+                } else if self.started {
+                    self.space = true;
+                }
+                self.cell_depth += 1;
+            }
+            TextPart::CellEnd => {
+                self.cell_depth = self.cell_depth.saturating_sub(1);
+                if self.cell_depth > 0 && self.started {
+                    self.space = true;
+                }
+            }
+            TextPart::Fallback(raw) => {
+                if !self.started {
+                    self.push_text(&raw);
+                }
+            }
+            TextPart::Text(raw) => self.push_text(&raw),
+        }
+    }
+
+    fn push_text(&mut self, raw: &str) {
         let mut taken_u16 = 0usize;
         let mut byte_end = 0usize;
         for ch in raw.chars() {
@@ -244,10 +254,7 @@ impl OutputAccumulator {
             self.result.push_str(&value);
         }
 
-        if hit_budget && (!raw.is_empty() || self.remaining_utf16 == 0) {
-            return Err(DocInternalErr::Truncated);
-        }
-        Ok(())
+        self.truncated = hit_budget;
     }
 }
 

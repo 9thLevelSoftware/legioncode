@@ -51,7 +51,7 @@ import {
   Undo2Icon,
   XIcon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../ui/button";
 import { isSafeWorkflowBoardNonGitPath } from "../workflowBoard.logic";
 import { StageCanvas, type CanvasNode, type VisualNode } from "./StageCanvas";
@@ -105,6 +105,7 @@ export interface StageWorkspaceProps {
   onFocus: (stage: WorkflowBoardStage, card: WorkflowCardId | null) => void;
   feature: (openAgent: (thread: ThreadId) => void) => ReactNode;
   initialTool: ProjectTool | "feature" | undefined;
+  toolRequest: string;
   projectTools: Partial<Record<ProjectTool, ReactNode>>;
   workbench: ((layer: WorkbenchLayer) => void) | undefined;
   artifactDependencies: boolean;
@@ -394,6 +395,10 @@ function WorkspaceMap(
       );
   });
   const openAgent = useStableCallback((id: ThreadId) => open({ kind: "agent", threadId: id }));
+  // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- route and inspection requests reveal tools in an already mounted canvas
+  useEffect(() => {
+    if (props.initialTool && props.toolRequest) open({ kind: props.initialTool });
+  }, [props.initialTool, props.toolRequest, open]);
   function moveScope(next: string | null) {
     setScope(next);
     setQuery("");

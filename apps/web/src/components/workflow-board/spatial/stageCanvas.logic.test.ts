@@ -38,12 +38,30 @@ describe("stage canvas", () => {
         boxes: {},
         pinned: [],
       }),
+      [stageLayoutKey("home", "one", "spec", null), active],
     );
     expect(tools.map((t) => [t.stage, t.cardId, t.kind])).toEqual([
       ["spec", null, "product"],
       ["execute", "A", "terminal"],
     ]);
     expect(JSON.stringify(tools)).not.toContain("secret");
+    let reads = 0;
+    boardToolInventory(
+      "home",
+      "one",
+      ["spec", "execute"],
+      Array.from({ length: 1000 }, (_, index) => ({ cardId: String(index) })),
+      () => {
+        reads++;
+        return { tools: [], collapsed: [], boxes: {}, pinned: [] };
+      },
+      [
+        stageLayoutKey("home", "one", "spec", null),
+        stageLayoutKey("other", "one", "spec", null),
+        "invalid",
+      ],
+    );
+    expect(reads).toBe(1);
   });
   it("previews downstream checks before adding or removing a dependency", () => {
     const graph = {

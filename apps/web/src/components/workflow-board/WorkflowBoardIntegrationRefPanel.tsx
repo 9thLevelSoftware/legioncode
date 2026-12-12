@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import type {
@@ -83,25 +84,28 @@ export function WorkflowBoardIntegrationRefPanel(props: {
     setPending(true);
     setSubmittedSubject(subjectKey);
     setError(null);
-    try {
-      const result = await advance({
-        environmentId,
-        input: { projectId: snapshot.projectId, commandId: randomUUID(), subject },
-      });
-      if (result._tag === "Failure") {
-        setError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt(
-              "The integration ref request outcome is unavailable. Inspect the existing claim before taking another action.",
-            ),
-        );
-      } else setReceipt({ receipt: result.value, previewStamp: previewQuery.dataUpdatedAt });
-      props.onRefresh();
-      previewQuery.refresh();
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await advance({
+          environmentId,
+          input: { projectId: snapshot.projectId, commandId: randomUUID(), subject },
+        });
+        if (result._tag === "Failure") {
+          setError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt(
+                "The integration ref request outcome is unavailable. Inspect the existing claim before taking another action.",
+              ),
+          );
+        } else setReceipt({ receipt: result.value, previewStamp: previewQuery.dataUpdatedAt });
+        props.onRefresh();
+        previewQuery.refresh();
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   };
   if (!candidate) return null;
   return (

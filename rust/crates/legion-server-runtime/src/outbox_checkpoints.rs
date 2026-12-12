@@ -54,11 +54,12 @@ pub(crate) async fn run_checkpoint_capture(
     let parent = ctx
         .latest_checkpoint_by_scope
         .get(scope_id.as_str())
+        .or_else(|| ctx.latest_checkpoint_by_scope.get("root"))
         .cloned();
     let ordinal = parent
         .as_ref()
         .map_or(1, |cp| cp.ordinal_within_scope.saturating_add(1));
-    let parent_ref_owned = parent.as_ref().map(|cp| cp.r#ref.as_str().to_owned());
+    let parent_checkpoint = parent.clone();
     let scope_missing = !ctx.scope_ids.contains(scope_id);
 
     let orch_clone = Arc::clone(orchestrator);
@@ -74,6 +75,18 @@ pub(crate) async fn run_checkpoint_capture(
             .db()
             .lock()
             .map_err(|_| ServerRuntimeError::Persistence("db mutex poisoned".to_owned()))?;
+        let parent_ref_owned = parent_checkpoint
+            .as_ref()
+            .map(|cp| {
+                crate::git_checkpoints::verified_snapshot(
+                    &conn,
+                    &workspace_root,
+                    &thread_id_owned,
+                    cp.id.as_str(),
+                    cp.r#ref.as_str(),
+                )
+            })
+            .transpose()?;
         let captured = engine.capture_checkpoint(
             &conn,
             &CaptureCheckpointRequest {
@@ -131,8 +144,13 @@ fn build_checkpoint_events(
     captured: CapturedCheckpoint,
     info: &CheckpointEventInputs<'_>,
 ) -> Result<Vec<DomainEvent>, ServerRuntimeError> {
-    let cp_id = CheckpointId::new(format!("cp-{}-{}", info.scope_id.as_str(), info.ordinal))
-        .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
+    let cp_id = CheckpointId::new(format!(
+        "cp-{}-{}-{}",
+        info.scope_id.as_str(),
+        info.ordinal,
+        captured.commit_oid
+    ))
+    .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
     let cp_ref = CheckpointRef::new(&captured.git_ref)
         .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
     let node_id = run.root_node_id.clone().unwrap_or(
@@ -270,37 +288,18 @@ pub(crate) async fn run_checked_rollback(
     workspace_root: PathBuf,
     params: &RollbackExecParams<'_>,
 ) -> Result<(), ServerRuntimeError> {
+    if ctx.thread.rollback_request_id.as_ref() != Some(params.command_id) {
+        return Ok(());
+    }
+    let result = restore_request(orchestrator, engine, &ctx, workspace_root, params).await;
     let thread_id = ctx.thread.id.clone();
-    let cp = ctx.checkpoint_by_id(params.checkpoint_id).ok_or_else(|| {
-        ServerRuntimeError::NotFound(format!("checkpoint `{}` not found", params.checkpoint_id))
-    })?;
-    let scm_intent = RollbackIntent {
-        thread_id: thread_id.clone(),
-        command_id: params.command_id.clone(),
-        checkpoint_id: params.checkpoint_id.clone(),
-        scope_id: Some(params.scope_id.clone()),
-        checkpoint_ref: cp.r#ref.clone(),
-        restore_files: params.restore_files,
-        worktree_is_shared: false,
-    };
-    let cp_ordinal = cp.app_run_ordinal.unwrap_or(cp.ordinal_within_scope);
-
-    let orch_clone = Arc::clone(orchestrator);
-    tokio::task::spawn_blocking(move || -> Result<(), ServerRuntimeError> {
-        let conn = orch_clone
-            .sink()
-            .db()
-            .lock()
-            .map_err(|_| ServerRuntimeError::Persistence("db mutex poisoned".to_owned()))?;
-        let _outcome = engine.rollback_checked(&conn, &workspace_root, &scm_intent, None)?;
-        Ok(())
-    })
-    .await
-    .map_err(|e| ServerRuntimeError::Process(format!("rollback task failed: {e}")))??;
-
     let mut cleared_thread = ctx.thread;
     cleared_thread.rollback_request_id = None;
-    cleared_thread.rollback_failure = None;
+    cleared_thread.rollback_failure = result.as_ref().err().map(|error| {
+        Some(serde_json::json!({
+            "requestId":params.command_id,"message":format!("Restore failed: {error}")
+        }))
+    });
     params.now_iso.clone_into(&mut cleared_thread.updated_at);
     let mut events = vec![wrap_system_event(
         &thread_id,
@@ -311,6 +310,16 @@ pub(crate) async fn run_checked_rollback(
             thread: Box::new(cleared_thread),
         },
     )?];
+    let Ok(cp_ordinal) = result else {
+        return commit_runtime_events(
+            orchestrator.sink(),
+            &thread_id,
+            "runtime.checkpoint.rollback-failed",
+            params.now_iso,
+            events,
+            Vec::new(),
+        );
+    };
     for run in &ctx.runs {
         if run.ordinal > cp_ordinal && run.status != RunStatus::RolledBack {
             let mut rb = run.clone();
@@ -335,4 +344,47 @@ pub(crate) async fn run_checked_rollback(
         events,
         Vec::new(),
     )
+}
+
+async fn restore_request(
+    orchestrator: &Arc<Orchestrator>,
+    engine: GitCheckpointEngine,
+    ctx: &LoadedThreadContext,
+    workspace_root: PathBuf,
+    params: &RollbackExecParams<'_>,
+) -> Result<u64, ServerRuntimeError> {
+    let thread_id = ctx.thread.id.clone();
+    let cp = ctx.checkpoint_by_id(params.checkpoint_id).ok_or_else(|| {
+        ServerRuntimeError::NotFound(format!("checkpoint `{}` not found", params.checkpoint_id))
+    })?;
+    if &cp.scope_id != params.scope_id || cp.thread_id != thread_id {
+        return Err(ServerRuntimeError::Conflict(
+            "Checkpoint belongs to a different thread or scope. Choose a verified checkpoint for this thread or restore from a backup.".into(),
+        ));
+    }
+    let scm_intent = RollbackIntent {
+        thread_id: thread_id.clone(),
+        command_id: params.command_id.clone(),
+        checkpoint_id: params.checkpoint_id.clone(),
+        scope_id: Some(params.scope_id.clone()),
+        checkpoint_ref: cp.r#ref.clone(),
+        restore_files: params.restore_files,
+        worktree_is_shared: false,
+    };
+    let cp_ordinal = cp.app_run_ordinal.unwrap_or(cp.ordinal_within_scope);
+
+    let orch_clone = Arc::clone(orchestrator);
+    tokio::task::spawn_blocking(move || -> Result<(), ServerRuntimeError> {
+        let conn = orch_clone
+            .sink()
+            .db()
+            .lock()
+            .map_err(|_| ServerRuntimeError::Persistence("db mutex poisoned".to_owned()))?;
+        let _outcome = engine.rollback_checked(&conn, &workspace_root, &scm_intent, None)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| ServerRuntimeError::Process(format!("rollback task failed: {e}")))??;
+
+    Ok(cp_ordinal)
 }

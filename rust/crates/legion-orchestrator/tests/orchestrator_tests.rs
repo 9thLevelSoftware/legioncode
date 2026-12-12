@@ -6,7 +6,9 @@ mod orchestrator_tests {
     mod helpers;
     mod locks_and_sink;
     mod outbox_and_projections;
+    mod outbox_control;
     mod proptests;
+    mod runtime_requests;
     mod shell_tests;
     mod wave2_output;
     mod wave2_queue;

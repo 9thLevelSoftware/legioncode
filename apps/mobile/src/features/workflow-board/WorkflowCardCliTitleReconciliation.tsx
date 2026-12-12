@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { WorkflowCardCliTitleSourceReview } from "./WorkflowCardCliTitleSourceReview";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
@@ -98,26 +99,30 @@ function TitleInspection({
     setError(null);
     if (attempt.current?.digest !== subject.subjectDigest)
       attempt.current = { digest: subject.subjectDigest, commandId: CommandId.make(uuidv4()) };
-    try {
-      const result = await accept({
-        environmentId,
-        input: {
-          commandId: attempt.current.commandId,
-          subject,
-        },
-      });
-      if (result._tag === "Success") {
-        setAccepted(true);
-        if (historyOpened) history.refresh();
-      } else
-        setError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not accept the CLI title."),
-        );
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    const currentAttempt = attempt.current;
+    return runWithCleanup(
+      async () => {
+        const result = await accept({
+          environmentId,
+          input: {
+            commandId: currentAttempt.commandId,
+            subject,
+          },
+        });
+        if (result._tag === "Success") {
+          setAccepted(true);
+          if (historyOpened) history.refresh();
+        } else
+          setError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not accept the CLI title."),
+          );
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
 
   return (

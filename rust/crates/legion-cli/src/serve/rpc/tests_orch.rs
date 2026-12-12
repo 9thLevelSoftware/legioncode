@@ -1,6 +1,9 @@
 //! Orchestration v2 parity tests (`dispatchCommand`, `launchThread`, `searchThreads`, `searchThread`,
 //! `getTurnDiff`, `getShellSnapshot`, `getArchivedShellSnapshot`, `getThreadFamily`, `forceStopThread`, etc.).
 
+#[path = "tests_attachments.rs"]
+mod attachments;
+
 use std::sync::Arc;
 
 use serde_json::json;
@@ -319,6 +322,7 @@ async fn projects_create_search_entries_attachments_trackers_and_git_commit() {
         "assets.persistChatAttachments",
     );
     assert_eq!(persisted["attachments"][0]["id"], "att-1.png");
+    attachments::verify_attachment_persistence(&state).await;
     let _ = assert_ok(
         dispatch(
             &state,

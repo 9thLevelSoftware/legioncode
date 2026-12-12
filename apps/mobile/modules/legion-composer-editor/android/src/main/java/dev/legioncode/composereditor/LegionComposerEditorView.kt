@@ -485,8 +485,10 @@ class LegionComposerEditorView(context: Context, appContext: AppContext) : ExpoV
       } else {
         layout.getLineRight(line)
       }
-    return y >= layout.getLineTop(line) && y <= layout.getLineBottom(line) &&
-      x >= minOf(left, right) && x <= maxOf(left, right)
+    return y >= layout.getLineTop(line) &&
+      y <= layout.getLineBottom(line) &&
+      x >= minOf(left, right) &&
+      x <= maxOf(left, right)
   }
 
   private fun applyTokenSpans() {
@@ -846,9 +848,10 @@ internal class SelectionAwareEditText(
 
   override fun onDragEvent(event: DragEvent): Boolean = when {
     readOnly || !isEnabled -> false
-    event.action == DragEvent.ACTION_DROP && event.clipDescription?.hasMimeType(
-      "image/*"
-    ) == true ->
+    event.action == DragEvent.ACTION_DROP &&
+      event.clipDescription?.hasMimeType(
+        "image/*"
+      ) == true ->
       dropImages(event)
     else -> super.onDragEvent(event)
   }

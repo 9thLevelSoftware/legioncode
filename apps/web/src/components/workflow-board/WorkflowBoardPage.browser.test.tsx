@@ -294,6 +294,17 @@ const state = vi.hoisted(() => ({
   navigations: [] as Array<unknown>,
 }));
 
+vi.mock("@effect/atom-react", async (original) => {
+  const actual = await original<typeof import("@effect/atom-react")>();
+  return {
+    ...actual,
+    useAtomValue: (...args: Parameters<typeof actual.useAtomValue>) => {
+      const value = actual.useAtomValue(...args);
+      return args[0] === canOperateAtom || args[0] === cannotOperateAtom ? state.canOperate : value;
+    },
+  };
+});
+
 const canReadAtom = Atom.make(true);
 const cannotReadAtom = Atom.make(false);
 const canOperateAtom = Atom.make(true);
@@ -2868,6 +2879,32 @@ describe("WorkflowBoardPage", () => {
     await screen.rerender(<WorkflowBoardPage />);
     await expect
       .element(screen.getByRole("heading", { name: "Acceptance readiness" }))
+      .toBeVisible();
+  });
+
+  it("opens requested project tools without changing the mounted stage", async () => {
+    setup({
+      projectProductWorkflowVersion: 68,
+      productTargetSnapshot: {
+        projectId: PROJECT_ID,
+        revision: NonNegativeInt.make(0),
+        draft: null,
+        accepted: null,
+        coverage: [],
+        legacyCardIds: [],
+      },
+    });
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage spatialDefault />);
+    state.search = { stage: "spec", product: true };
+    await screen.rerender(<WorkflowBoardPage spatialDefault />);
+    await expect
+      .element(screen.getByRole("heading", { name: "Product target", exact: true }))
+      .toBeVisible();
+    state.search = { stage: "spec", decisions: true };
+    await screen.rerender(<WorkflowBoardPage spatialDefault />);
+    await expect
+      .element(screen.getByRole("group", { name: "Decision status", exact: true }))
       .toBeVisible();
   });
 

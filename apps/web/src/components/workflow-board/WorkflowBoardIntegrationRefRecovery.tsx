@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import type {
@@ -288,25 +289,28 @@ export function WorkflowBoardIntegrationRefRecovery(props: {
     inFlight.current = true;
     setPending(true);
     setError(null);
-    try {
-      const response = await reconcile({
-        environmentId,
-        input: { projectId, claimId, expectedReceiptDigest },
-      });
-      if (response._tag === "Failure")
-        setError(
-          workflowBoardErrorMessage(Cause.squash(response.cause), messages) ??
-            gt(
-              "Could not reconcile the original integration claim. Preserve it and inspect again.",
-            ),
-        );
-      else setResult(response.value);
-      props.onRefresh();
-      query.refresh();
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const response = await reconcile({
+          environmentId,
+          input: { projectId, claimId, expectedReceiptDigest },
+        });
+        if (response._tag === "Failure")
+          setError(
+            workflowBoardErrorMessage(Cause.squash(response.cause), messages) ??
+              gt(
+                "Could not reconcile the original integration claim. Preserve it and inspect again.",
+              ),
+          );
+        else setResult(response.value);
+        props.onRefresh();
+        query.refresh();
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   };
   return (
     <section

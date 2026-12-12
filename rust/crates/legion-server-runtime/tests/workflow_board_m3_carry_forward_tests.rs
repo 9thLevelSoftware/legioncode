@@ -29,7 +29,8 @@ use workflow_board_m2_support::{TestResult, setup_m2_board};
 #[tokio::test]
 async fn existing_decision_advice_preserves_approved_work() -> TestResult {
     let (_tmp, orch, board, repo_str) = setup_m2_board()?;
-    let (card_id, spec_revision) = setup_spec_approved_card(&board, PatchValue::Null).await?;
+    let (card_id, spec_revision) =
+        Box::pin(setup_spec_approved_card(&board, PatchValue::Null)).await?;
     let accepted_answer = "Keep the storage format";
     let request = |revision, action, answer: Option<&str>| WorkflowBoardExploreStepInput {
         card_id: card_id.clone(),
@@ -58,7 +59,12 @@ async fn existing_decision_advice_preserves_approved_work() -> TestResult {
             [card_id.as_str()],
         )?;
     }
-    let planned = approve_explored_card_plan(&board, &card_id, chosen.revision).await?;
+    let planned = Box::pin(approve_explored_card_plan(
+        &board,
+        &card_id,
+        chosen.revision,
+    ))
+    .await?;
     let mut revision = planned.revision;
     for (action, answer) in [
         (
@@ -152,7 +158,7 @@ async fn approve_explored_card_plan(
 async fn carry_forward_approve_plan_syncs_card_json_and_explore_regression_guards() -> TestResult {
     let (_tmp, orch, board, repo_str) = setup_m2_board()?;
     let repo_dir = Path::new(&repo_str);
-    let (cid, spec_rev) = setup_spec_approved_card(&board, PatchValue::Null).await?;
+    let (cid, spec_rev) = Box::pin(setup_spec_approved_card(&board, PatchValue::Null)).await?;
 
     // Non-regressing `explore_step` in `plan` stage must reject WITHOUT seeding decisions.
     let err_non_reg = board
@@ -235,13 +241,13 @@ async fn carry_forward_approve_plan_syncs_card_json_and_explore_regression_guard
     assert_eq!(card_json["status"], "blocked");
     assert_eq!(card_json["nextAction"], "reconcile_external_action");
 
-    verify_already_stale_spec_explore_regression(
+    Box::pin(verify_already_stale_spec_explore_regression(
         &orch,
         &board,
         &cid,
         app_plan.revision,
         &card_json_path,
-    )
+    ))
     .await
 }
 

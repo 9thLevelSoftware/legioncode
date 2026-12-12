@@ -253,12 +253,12 @@ async fn authorized_objective_rechecks_marker_and_preserves_its_unstarted_reserv
     let (_temp, orchestrator, board, root) = setup_m2_board()?;
     let (cli, id) = import_ready(&board, Path::new(&root), None)?;
     let returned = board.return_for_revision(&serde_json::from_value(serde_json::json!({"cardId":id,"expectedRevision":1,"targetStage":"spec","reason":"Native review before authorized continuation"}))?).await?;
-    super::reapprove_spec_and_plan_after_return(
+    Box::pin(super::reapprove_spec_and_plan_after_return(
         &board,
         &id,
         returned.revision,
         returned.card.spec.spec_digest.clone(),
-    )
+    ))
     .await?;
     let session = {
         let conn = orchestrator.sink().db().lock().map_err(|_| "db")?;

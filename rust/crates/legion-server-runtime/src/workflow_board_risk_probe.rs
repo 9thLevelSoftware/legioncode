@@ -9,62 +9,6 @@ fn blocked(message: impl Into<String>) -> Error {
     Error::new(Code::ContractConflict, message)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn outcomes_preserve_omission_and_require_explicit_clear()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let groups = serde_json::json!([{"id":"O1","statement":"Deliver outcome","criterionIds":["AC1"],"taskIds":["T1"]}]);
-        let original: Metadata = serde_json::from_value(serde_json::json!({"outcomes":groups}))?;
-        let omitted: Metadata =
-            serde_json::from_value(serde_json::json!({"uncertainty":"Updated"}))?;
-        assert_eq!(
-            serde_json::to_value(merge(Some(&original), &omitted))?["outcomes"],
-            groups
-        );
-        let clear: Metadata = serde_json::from_value(serde_json::json!({"outcomes":null}))?;
-        assert!(
-            serde_json::to_value(merge(Some(&original), &clear))?
-                .get("outcomes")
-                .is_none()
-        );
-        let empty: Metadata = serde_json::from_value(serde_json::json!({"outcomes":[]}))?;
-        assert_eq!(
-            serde_json::to_value(merge(Some(&original), &empty))?["outcomes"],
-            serde_json::json!([])
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn probe_exit_requires_explicit_clear_and_preserves_older_metadata_updates()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let original: Metadata = serde_json::from_value(
-            serde_json::json!({"probeExitCriterion":{"checkId":"probe-check","expectedExitCode":0},"uncertainty":"Original question","probeTaskId":"probe","dependentTaskIds":["dependent"]}),
-        )?;
-        let omitted: Metadata = serde_json::from_value(
-            serde_json::json!({"uncertainty":"Updated question","probeTaskId":"probe","dependentTaskIds":["dependent"]}),
-        )?;
-        let preserved = merge(Some(&original), &omitted);
-        assert_eq!(
-            preserved.probe_exit_criterion(),
-            original.probe_exit_criterion()
-        );
-        let clear: Metadata = serde_json::from_value(
-            serde_json::json!({"probeExitCriterion":null,"uncertainty":"Explicit revised methodology"}),
-        )?;
-        let cleared = merge(Some(&original), &clear);
-        assert!(
-            serde_json::to_value(cleared)?
-                .get("probeExitCriterion")
-                .is_none()
-        );
-        Ok(())
-    }
-}
-
 pub(crate) fn merge(previous: Option<&Metadata>, incoming: &Metadata) -> Metadata {
     let mut next = incoming.clone();
     next.probe_exit_criterion = match &incoming.probe_exit_criterion {
@@ -229,4 +173,60 @@ pub(crate) fn require_task_check(
         return Err(fail());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outcomes_preserve_omission_and_require_explicit_clear()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let groups = serde_json::json!([{"id":"O1","statement":"Deliver outcome","criterionIds":["AC1"],"taskIds":["T1"]}]);
+        let original: Metadata = serde_json::from_value(serde_json::json!({"outcomes":groups}))?;
+        let omitted: Metadata =
+            serde_json::from_value(serde_json::json!({"uncertainty":"Updated"}))?;
+        assert_eq!(
+            serde_json::to_value(merge(Some(&original), &omitted))?["outcomes"],
+            groups
+        );
+        let clear: Metadata = serde_json::from_value(serde_json::json!({"outcomes":null}))?;
+        assert!(
+            serde_json::to_value(merge(Some(&original), &clear))?
+                .get("outcomes")
+                .is_none()
+        );
+        let empty: Metadata = serde_json::from_value(serde_json::json!({"outcomes":[]}))?;
+        assert_eq!(
+            serde_json::to_value(merge(Some(&original), &empty))?["outcomes"],
+            serde_json::json!([])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn probe_exit_requires_explicit_clear_and_preserves_older_metadata_updates()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let original: Metadata = serde_json::from_value(
+            serde_json::json!({"probeExitCriterion":{"checkId":"probe-check","expectedExitCode":0},"uncertainty":"Original question","probeTaskId":"probe","dependentTaskIds":["dependent"]}),
+        )?;
+        let omitted: Metadata = serde_json::from_value(
+            serde_json::json!({"uncertainty":"Updated question","probeTaskId":"probe","dependentTaskIds":["dependent"]}),
+        )?;
+        let preserved = merge(Some(&original), &omitted);
+        assert_eq!(
+            preserved.probe_exit_criterion(),
+            original.probe_exit_criterion()
+        );
+        let clear: Metadata = serde_json::from_value(
+            serde_json::json!({"probeExitCriterion":null,"uncertainty":"Explicit revised methodology"}),
+        )?;
+        let cleared = merge(Some(&original), &clear);
+        assert!(
+            serde_json::to_value(cleared)?
+                .get("probeExitCriterion")
+                .is_none()
+        );
+        Ok(())
+    }
 }

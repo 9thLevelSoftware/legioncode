@@ -176,31 +176,43 @@ pub(crate) fn load_card_detail_inner(
     conn: &Connection,
     card_id: &str,
 ) -> Result<CardDetail, WorkflowBoardRepoError> {
+    load_card_detail_with_history(conn, card_id, true)
+}
+
+pub(crate) fn load_card_detail_with_history(
+    conn: &Connection,
+    card_id: &str,
+    include_history: bool,
+) -> Result<CardDetail, WorkflowBoardRepoError> {
     let card = load_card_row(conn, card_id)?;
 
-    let mut rev_stmt = conn
-        .prepare(
-            "SELECT id, card_id, revision, stage, kind, actor_kind, summary, spec_digest,
+    let revisions = if include_history {
+        let mut rev_stmt = conn
+            .prepare(
+                "SELECT id, card_id, revision, stage, kind, actor_kind, summary, spec_digest,
                     plan_digest, payload_json, created_at
              FROM workflow_board_revisions
              WHERE card_id = ?1
              ORDER BY revision ASC",
-        )
-        .map_err(|source| WorkflowBoardRepoError::Sqlite {
-            operation: "prepare_list_revisions",
-            source,
-        })?;
-    let revisions = rev_stmt
-        .query_map(params![card_id], map_revision_row)
-        .map_err(|source| WorkflowBoardRepoError::Sqlite {
-            operation: "query_list_revisions",
-            source,
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| WorkflowBoardRepoError::Sqlite {
-            operation: "collect_revisions",
-            source,
-        })?;
+            )
+            .map_err(|source| WorkflowBoardRepoError::Sqlite {
+                operation: "prepare_list_revisions",
+                source,
+            })?;
+        rev_stmt
+            .query_map(params![card_id], map_revision_row)
+            .map_err(|source| WorkflowBoardRepoError::Sqlite {
+                operation: "query_list_revisions",
+                source,
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|source| WorkflowBoardRepoError::Sqlite {
+                operation: "collect_revisions",
+                source,
+            })?
+    } else {
+        Vec::new()
+    };
 
     let mut app_stmt = conn
         .prepare(

@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { WorkflowBoardReleaseExceptions } from "./WorkflowBoardReleaseExceptions";
 import { useAtomValue } from "@effect/atom-react";
 import { IsoDateTime } from "@legioncode/contracts";
@@ -847,31 +848,34 @@ function ConfiguredLocalDelivery(
       return null;
     inFlight.current = true;
     setPending(true);
-    try {
-      const result = await (kind === "run" ? run : reconcile)({
-        environmentId: props.environmentId,
-        input: {
-          projectId: props.snapshot.projectId,
-          operationId: current.operationId,
-          operationDigest: current.digest,
-        },
-      });
-      if (result._tag === "Failure") {
-        const failure = Cause.squash(result.cause);
-        return failure instanceof Error
-          ? failure.message
-          : kind === "run"
-            ? gt("Could not run local artifact delivery.")
-            : gt("Could not reconcile local artifact delivery.");
-      }
-      if (result.value.release.projectId !== props.snapshot.projectId)
-        return gt("Could not reconcile local artifact delivery.");
-      return result.value.observation.kind === "unknown" ? result.value.observation.note : null;
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-      props.onRefresh();
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await (kind === "run" ? run : reconcile)({
+          environmentId: props.environmentId,
+          input: {
+            projectId: props.snapshot.projectId,
+            operationId: current.operationId,
+            operationDigest: current.digest,
+          },
+        });
+        if (result._tag === "Failure") {
+          const failure = Cause.squash(result.cause);
+          return failure instanceof Error
+            ? failure.message
+            : kind === "run"
+              ? gt("Could not run local artifact delivery.")
+              : gt("Could not reconcile local artifact delivery.");
+        }
+        if (result.value.release.projectId !== props.snapshot.projectId)
+          return gt("Could not reconcile local artifact delivery.");
+        return result.value.observation.kind === "unknown" ? result.value.observation.note : null;
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+        props.onRefresh();
+      },
+    );
   }
   return (
     <WorkflowBoardReleaseDelivery
@@ -957,30 +961,33 @@ export function WorkflowBoardReleaseWorkspace(props: {
     nativeCheckInFlight.current = true;
     setPending(true);
     setError(null);
-    try {
-      const result = await runNativeCheck({
-        environmentId: props.environmentId,
-        input: {
-          projectId: snapshot.projectId,
-          commandId: randomUUID(),
-          expectedRevision: snapshot.revision,
-          expectedBaselineId: snapshot.currentBaselineId,
-          candidateId: candidate.candidateId,
-          candidateDigest: candidate.digest,
-          criterionId,
-        },
-      });
-      if (result._tag === "Failure") {
-        const failure = Cause.squash(result.cause);
-        setError(
-          failure instanceof Error ? failure.message : gt("Could not run the release check."),
-        );
-      }
-    } finally {
-      nativeCheckInFlight.current = false;
-      setPending(false);
-      props.onRefresh();
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await runNativeCheck({
+          environmentId: props.environmentId,
+          input: {
+            projectId: snapshot.projectId,
+            commandId: randomUUID(),
+            expectedRevision: snapshot.revision,
+            expectedBaselineId: snapshot.currentBaselineId,
+            candidateId: candidate.candidateId,
+            candidateDigest: candidate.digest,
+            criterionId,
+          },
+        });
+        if (result._tag === "Failure") {
+          const failure = Cause.squash(result.cause);
+          setError(
+            failure instanceof Error ? failure.message : gt("Could not run the release check."),
+          );
+        }
+      },
+      () => {
+        nativeCheckInFlight.current = false;
+        setPending(false);
+        props.onRefresh();
+      },
+    );
   }
 
   const apply = async (action: ReleaseAction, version: ReleaseVersion, reportError = true) => {

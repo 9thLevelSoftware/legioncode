@@ -42,6 +42,10 @@ fn plan_artifact_inputs_and_source_version_absence_remain_distinct_from_native_p
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps source contract fields and their native obligation assertions together"
+)]
 fn scanned_task_obligations_keep_owner_hierarchy_scope_commands_and_missing_method()
 -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;

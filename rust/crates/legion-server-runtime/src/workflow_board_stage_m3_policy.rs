@@ -107,37 +107,99 @@ pub(crate) fn copy_card_dir_if_new_worktree(
     src_card_dir: &Path,
     new_ws_root: &Path,
     card_id: &str,
-) {
-    let Ok(dst_card_dir) = ensure_confined_card_dir(new_ws_root, card_id) else {
-        return;
-    };
-    if src_card_dir == dst_card_dir {
-        return;
+) -> Result<(), WorkflowBoardRequestError> {
+    let dst_card_dir = ensure_confined_card_dir(new_ws_root, card_id)?;
+    if src_card_dir != dst_card_dir {
+        copy_card_artifacts(src_card_dir, src_card_dir, &dst_card_dir)?;
     }
-    copy_dir_missing(src_card_dir, &dst_card_dir, 0);
+    Ok(())
 }
 
-fn copy_dir_missing(src: &Path, dst: &Path, depth: usize) {
-    if depth > 3 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(src) else {
-        return;
-    };
-    for entry in entries.flatten() {
+fn copy_card_artifacts(
+    source: &Path,
+    directory: &Path,
+    destination: &Path,
+) -> Result<(), WorkflowBoardRequestError> {
+    use crate::workflow_board_fs::validate_artifact_key_strict;
+    use crate::workflow_board_journal::ensure_confined_deliverable_target;
+    use crate::workflow_board_types::internal;
+    for entry in fs::read_dir(directory).map_err(|error| internal(error.to_string()))? {
+        let entry = entry.map_err(|error| internal(error.to_string()))?;
         let from = entry.path();
-        let to = dst.join(entry.file_name());
-        let Ok(meta) = fs::symlink_metadata(&from) else {
+        let name = entry.file_name();
+        if name.to_string_lossy().ends_with(".tmp") || name.to_string_lossy().starts_with(".tmp-") {
             continue;
-        };
+        }
+        let relative = from
+            .strip_prefix(source)
+            .map_err(|error| internal(error.to_string()))?;
+        let key = relative.to_string_lossy().replace('\\', "/");
+        validate_artifact_key_strict(&key)?;
+        let meta = fs::symlink_metadata(&from).map_err(|error| internal(error.to_string()))?;
         if is_symlink_or_reparse_point(&meta) {
-            continue;
+            return Err(WorkflowBoardRequestError::new(
+                WorkflowBoardRequestErrorCode::InvalidArtifactKey,
+                format!("Workflow artifact `{key}` must not be a symlink or directory junction"),
+            ));
         }
         if meta.is_dir() {
-            let _ = fs::create_dir_all(&to);
-            copy_dir_missing(&from, &to, depth + 1);
-        } else if meta.is_file() && !to.exists() {
-            let _ = fs::copy(&from, &to);
+            ensure_confined_deliverable_target(
+                destination,
+                &destination.join(relative).join(".copy-boundary"),
+                true,
+            )?;
+            copy_card_artifacts(source, &from, destination)?;
+        } else if meta.is_file() {
+            let to =
+                ensure_confined_deliverable_target(destination, &destination.join(relative), true)?;
+            if to.exists() {
+                if key != "card.json"
+                    && fs::read(&from).map_err(|error| internal(error.to_string()))?
+                        != fs::read(&to).map_err(|error| internal(error.to_string()))?
+                {
+                    return Err(WorkflowBoardRequestError::new(
+                        WorkflowBoardRequestErrorCode::ExternalEditDetected,
+                        format!(
+                            "Workflow artifact `{key}` differs in the selected worktree. Reconcile the destination with the approved source before starting this stage."
+                        ),
+                    ));
+                }
+            } else {
+                fs::copy(&from, &to).map_err(|error| {
+                    internal(format!("Could not copy workflow artifact `{key}`: {error}"))
+                })?;
+            }
         }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn worktree_handoff_preserves_nested_artifacts() -> Result<(), Box<dyn std::error::Error>> {
+        let temporary = tempfile::tempdir()?;
+        let source = temporary.path().join("source");
+        let root = temporary.path().join("worktree");
+        fs::create_dir_all(source.join("wireframes/a/b/c"))?;
+        fs::create_dir_all(&root)?;
+        fs::write(source.join("wireframes/a/b/c/index.html"), "approved")?;
+        copy_card_dir_if_new_worktree(&source, &root, "card")?;
+        assert_eq!(
+            fs::read_to_string(root.join(".legion/workflows/card/wireframes/a/b/c/index.html"))?,
+            "approved"
+        );
+        fs::write(source.join("spec.md"), "approved specification")?;
+        let target = root.join(".legion/workflows/card/spec.md");
+        fs::write(&target, "older committed specification")?;
+        let error = copy_card_dir_if_new_worktree(&source, &root, "card")
+            .expect_err("a divergent target must block launch");
+        assert_eq!(
+            error.code,
+            WorkflowBoardRequestErrorCode::ExternalEditDetected
+        );
+        assert_eq!(fs::read_to_string(target)?, "older committed specification");
+        Ok(())
     }
 }

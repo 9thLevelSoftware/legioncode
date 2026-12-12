@@ -2,8 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use legion_contracts::ids::{CheckpointId, MessageId};
-use legion_contracts::orchestration::{AppThread, ConversationMessage, DomainEventPayload, Run};
+use legion_contracts::ids::{CheckpointId, MessageId, RuntimeRequestId};
+use legion_contracts::orchestration::{
+    AppThread, ConversationMessage, DomainEventPayload, Run, RuntimeRequest,
+};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
@@ -30,6 +32,8 @@ pub struct DeciderThreadState {
     pub child_threads: Vec<AppThread>,
     /// Known thread messages indexed by [`MessageId`] (used for queued-sender ordering/selection).
     pub messages_by_id: HashMap<MessageId, ConversationMessage>,
+    /// Interactive requests available to commands scoped to this thread.
+    pub runtime_requests: HashMap<RuntimeRequestId, RuntimeRequest>,
     /// True when any PTY terminal on this thread still has an active subprocess (`#39835`).
     pub has_active_terminal_subprocess: bool,
 }

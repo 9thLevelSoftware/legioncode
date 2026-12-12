@@ -22,17 +22,23 @@ impl TurnEmitContext {
         now_iso: &str,
     ) -> Result<Vec<DomainEvent>, ServerRuntimeError> {
         let mut out = Vec::new();
+        if !matches!(
+            update,
+            SessionUpdateKind::AgentMessageChunk(_) | SessionUpdateKind::AgentThoughtChunk(_)
+        ) {
+            out.extend(self.collect_stream_events(now_iso, true)?);
+        }
         match update {
             SessionUpdateKind::AgentMessageChunk(block) => {
                 if let Some(delta) = prompt_block_text(block) {
                     self.assistant_text.push_str(&delta);
-                    out.extend(self.build_assistant_message_events(true, now_iso)?);
+                    out.extend(self.collect_stream_events(now_iso, false)?);
                 }
             }
             SessionUpdateKind::AgentThoughtChunk(block) => {
                 if let Some(delta) = prompt_block_text(block) {
                     self.reasoning_text.push_str(&delta);
-                    out.push(self.build_reasoning_event(true, now_iso)?);
+                    out.extend(self.collect_stream_events(now_iso, false)?);
                 }
             }
             SessionUpdateKind::ToolCall(tc) | SessionUpdateKind::ToolCallUpdate(tc) => {

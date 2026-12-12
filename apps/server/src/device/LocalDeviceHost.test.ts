@@ -170,6 +170,7 @@ describe("AgentDevice startup", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "legion-device-sdk-" });
+      const path = yield* Path.Path;
       const standard = `${home}/Library/Android/sdk`;
       const profile = `${home}/profile-sdk`;
       for (const root of [standard, profile]) {
@@ -198,7 +199,7 @@ describe("AgentDevice startup", () => {
       const ready = yield* host.ensureAgentReady(() => Effect.void);
       yield* ready.run("emulator", ["-list-avds"]);
 
-      const emulator = `${profile}/emulator/emulator`;
+      const emulator = path.join(profile, "emulator", "emulator");
       const sdkRuns = runs.filter(
         (run) => run.command === emulator || run.args.includes("devices"),
       );
@@ -211,7 +212,9 @@ describe("AgentDevice startup", () => {
       ]);
       for (const run of sdkRuns) {
         expect(run.env?.ANDROID_HOME).toBe(profile);
-        expect(run.env?.PATH?.split(":")[0]).toBe(`${profile}/platform-tools`);
+        expect(run.env?.PATH).toBe(
+          [path.join(profile, "platform-tools"), path.join(profile, "emulator"), ""].join(":"),
+        );
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -676,6 +679,7 @@ it.effect.each([
   },
 ])("configures supported emulator cameras for $name", ({ front, back, code, extra, expected }) =>
   Effect.gen(function* () {
+    const path = yield* Path.Path;
     const result = yield* LocalDeviceHost.__testing
       .hubEnvironment({ ANDROID_HOME: "/sdk", EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: extra })
       .pipe(
@@ -683,25 +687,29 @@ it.effect.each([
         Effect.provideService(HostProcess.UserId, 1000),
         Effect.provideService(ProcessRunner.ProcessRunner, {
           run: (input) => {
-            expect(input.command).toBe("/sdk/emulator/emulator");
+            expect(input.command).toBe(path.join("/sdk", "emulator", "emulator"));
             expect(input.args[0]).toMatch(/^-help-camera-(front|back)$/);
             return Effect.succeed(
               processOutput(code, input.args[0] === "-help-camera-front" ? front : back),
             );
           },
         }),
-        Effect.provide(NodeServices.layer),
       );
     expect(result.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBe(expected);
-  }),
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("keeps local Android and iOS available without ffmpeg", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "legion-device-ffmpeg-" });
+    const path = yield* Path.Path;
+    const workingDirectory = yield* HostProcess.WorkingDirectory;
+    const baseDir = yield* fs.makeTempDirectoryScoped({
+      directory: workingDirectory,
+      prefix: ".legion-device-ffmpeg-",
+    });
     yield* fs.makeDirectory(`${baseDir}/bin`);
-    yield* fs.writeFileString(`${baseDir}/bin/xcrun`, "#!/bin/sh\nexit 0\n");
+    yield* fs.writeFileString(`${baseDir}/bin/xcrun`, "");
     yield* fs.chmod(`${baseDir}/bin/xcrun`, 0o755);
     for (const [directory, tool] of [
       ["platform-tools", "adb"],
@@ -715,7 +723,7 @@ it.effect("keeps local Android and iOS available without ffmpeg", () =>
       effect.pipe(
         Effect.provideService(HostProcess.Environment, {
           HOME: baseDir,
-          PATH: `${baseDir}/bin`,
+          PATH: path.relative(workingDirectory, path.join(baseDir, "bin")),
           ANDROID_HOME: `${baseDir}/sdk`,
         }),
         Effect.provideService(HostProcess.Platform, "darwin"),

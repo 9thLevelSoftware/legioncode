@@ -2,6 +2,7 @@
 //! attachment upload URLs (`attachments.createUploadUrl`, `attachments.delete`).
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -94,7 +95,7 @@ fn persist_chat_attachments(state: &AppState, payload: Value) -> RpcExit {
     let mut persisted = Vec::with_capacity(req.attachments.len());
     for att in req.attachments {
         let Some(mut obj) = att.as_object().cloned() else {
-            continue;
+            return rpc_fail("AttachmentPersistError", "Attachment must be an object.");
         };
         if obj
             .get("id")
@@ -106,13 +107,18 @@ fn persist_chat_attachments(state: &AppState, payload: Value) -> RpcExit {
                 json!(format!("{thread_seg}-{}", Uuid::new_v4())),
             );
         }
-        if let Some(data_url) = obj.get("dataUrl").and_then(Value::as_str)
-            && let Some(id) = obj.get("id").and_then(Value::as_str)
-            && !id.contains('/')
-            && !id.contains('\\')
-            && !id.contains("..")
-        {
-            let _ = write_data_url_if_base64(&state.paths.attachments_dir, id, data_url);
+        if let Some(data) = obj.get("dataUrl") {
+            let Some(data_url) = data.as_str() else {
+                return rpc_fail(
+                    "AttachmentPersistError",
+                    "Attachment data URL must be a string.",
+                );
+            };
+            let id = obj["id"].as_str().expect("assigned attachment ID");
+            if let Err(error) = write_data_url_if_base64(&state.paths.attachments_dir, id, data_url)
+            {
+                return rpc_fail("AttachmentPersistError", &error);
+            }
         }
         persisted.push(Value::Object(obj));
     }
@@ -219,41 +225,31 @@ fn sanitize_thread_segment(thread_id: &str) -> String {
     }
 }
 
-fn write_data_url_if_base64(dir: &Path, id: &str, data_url: &str) -> Option<()> {
-    let (_, b64) = data_url.split_once(";base64,")?;
-    let bytes = decode_standard_base64(b64)?;
-    let path = dir.join(format!("{id}.bin"));
-    fs::write(path, bytes).ok()
+fn write_data_url_if_base64(dir: &Path, id: &str, data_url: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.contains("..")
+        || id.ends_with(['.', ' '])
+        || id
+            .chars()
+            .any(|c| c.is_control() || "/\\<>:\"|?*".contains(c))
+    {
+        return Err("Invalid attachment ID.".to_owned());
+    }
+    let (_, b64) = data_url
+        .strip_prefix("data:")
+        .and_then(|data| data.split_once(";base64,"))
+        .ok_or_else(|| "Expected a base64 data URL.".to_owned())?;
+    let bytes =
+        decode_standard_base64(b64).ok_or_else(|| "Invalid base64 attachment data.".to_owned())?;
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|error| error.to_string())?;
+    file.write_all(&bytes).map_err(|error| error.to_string())?;
+    file.persist(dir.join(format!("{id}.bin")))
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 fn decode_standard_base64(input: &str) -> Option<Vec<u8>> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
     let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if !clean.len().is_multiple_of(4) {
-        return None;
-    }
-    let val = |b: u8| -> Option<u8> {
-        match b {
-            b'A'..=b'Z' => Some(b - b'A'),
-            b'a'..=b'z' => Some(b - b'a' + 26),
-            b'0'..=b'9' => Some(b - b'0' + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
-    };
-    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
-    for chunk in clean.as_chunks::<4>().0 {
-        let c0 = val(chunk[0])?;
-        let c1 = val(chunk[1])?;
-        out.push((c0 << 2) | (c1 >> 4));
-        if chunk[2] != b'=' {
-            let c2 = val(chunk[2])?;
-            out.push((c1 << 4) | (c2 >> 2));
-            if chunk[3] != b'=' {
-                let c3 = val(chunk[3])?;
-                out.push((c2 << 6) | c3);
-            }
-        }
-    }
-    Some(out)
+    STANDARD.decode(clean).ok()
 }

@@ -394,7 +394,10 @@ export function resolveDefaultBoardLaunchConfig(input: {
 }
 
 export function canStartWorkflowBoardPlan(input: {
-  readonly detail: Pick<WorkflowCardDetail, "specApproval"> | null;
+  readonly detail:
+    | (Pick<WorkflowCardDetail, "specApproval"> &
+        Partial<Pick<WorkflowCardDetail, "status" | "deliveryStatus">>)
+    | null;
   readonly canOperate: boolean;
   readonly workflowsEnabled: boolean;
 }): boolean {
@@ -402,7 +405,16 @@ export function canStartWorkflowBoardPlan(input: {
     input.canOperate &&
     input.workflowsEnabled &&
     input.detail !== null &&
+    canStartWorkflowBoardAuthoring(input.detail) &&
     input.detail.specApproval?.status === "valid"
+  );
+}
+
+export function canStartWorkflowBoardAuthoring(
+  card: Partial<Pick<WorkflowCardDetail, "status" | "deliveryStatus">>,
+) {
+  return (
+    card.status !== "paused" && card.status !== "completed" && card.deliveryStatus !== "shipped"
   );
 }
 

@@ -224,7 +224,8 @@ describe("question answer paths", () => {
           return execFile(
             file,
             ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, ...args],
-            options,
+            // The preload patches the Node parser's read, which the native parser never calls.
+            { ...options, env: { ...options.env, LEGIONCODE_LEGACY_NODE: "1" } },
             callback,
           );
         }) as typeof NodeChildProcess.execFile);
@@ -1007,7 +1008,7 @@ describe("question answer paths", () => {
             "Slide text",
             `[Skipped document part: ppt/notesSlides/${missing ? "missing" : "bad"}.xml (missing or invalid XML).]`,
           ],
-          absent: ["Discard broken notes", "[Extracted text truncated"],
+          absent: ["Notes:", "Discard broken notes", "[Extracted text truncated"],
         })),
         {
           ext: "pptx",

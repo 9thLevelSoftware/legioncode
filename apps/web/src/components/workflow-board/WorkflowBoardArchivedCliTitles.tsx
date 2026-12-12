@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
   inspectArchivedCliOriginalSourceRestorations,
@@ -42,30 +43,33 @@ export function WorkflowBoardArchivedCliTitles({
       return;
     }
     setPending(true);
-    try {
-      const result = await exportIntent({ environmentId, input: { projectId } });
-      if (result._tag === "Failure" || result.value === null) {
-        setView(null);
-        return;
-      }
-      const titles = inspectArchivedCliTitleReconciliations(result.value, projectId);
-      const sourceReviews = inspectArchivedCliSourceReviews(result.value, projectId);
-      const sourceReturns = inspectArchivedCliSourceReturns(result.value, projectId);
-      const originalRestorations = inspectArchivedCliOriginalSourceRestorations(
-        result.value,
-        projectId,
-      );
-      setView(
-        titles === null ||
-          sourceReviews === null ||
-          sourceReturns === null ||
-          originalRestorations === null
-          ? null
-          : { ...titles, sourceReviews, sourceReturns, originalRestorations },
-      );
-    } finally {
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await exportIntent({ environmentId, input: { projectId } });
+        if (result._tag === "Failure" || result.value === null) {
+          setView(null);
+          return;
+        }
+        const titles = inspectArchivedCliTitleReconciliations(result.value, projectId);
+        const sourceReviews = inspectArchivedCliSourceReviews(result.value, projectId);
+        const sourceReturns = inspectArchivedCliSourceReturns(result.value, projectId);
+        const originalRestorations = inspectArchivedCliOriginalSourceRestorations(
+          result.value,
+          projectId,
+        );
+        setView(
+          titles === null ||
+            sourceReviews === null ||
+            sourceReturns === null ||
+            originalRestorations === null
+            ? null
+            : { ...titles, sourceReviews, sourceReturns, originalRestorations },
+        );
+      },
+      () => {
+        setPending(false);
+      },
+    );
   }
 
   if (!canRead) return null;

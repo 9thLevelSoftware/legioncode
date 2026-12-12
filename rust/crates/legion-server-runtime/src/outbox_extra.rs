@@ -212,7 +212,7 @@ pub(crate) async fn handle_title_generate(
     let source_text = message_id
         .map(|id| ctx.message_text(id))
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| ctx.messages_by_id.values().next().cloned())
+        .or_else(|| ctx.messages_by_id.values().next().map(|m| m.text.clone()))
         .unwrap_or_default();
 
     let new_title = if skip_initial || source_text.trim().is_empty() {

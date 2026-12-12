@@ -398,6 +398,13 @@ fn return_for_revision_and_invalidation_mark_cli_historical_approvals_stale() ->
     assert_eq!(gate_status(conn, &c1, "spec")?, "stale");
     assert_eq!(gate_status(conn, &c1, "plan")?, "stale");
 
+    conn.execute(
+        "UPDATE workflow_board_cards SET spec_json=?2 WHERE card_id=?1",
+        rusqlite::params![
+            c1,
+            "{\"acceptanceCriteria\":[{\"id\":\"AC-P0-01\",\"text\":\"Verify imported scope\"}]}"
+        ],
+    )?;
     approve_spec(
         conn,
         &ApproveSpecInput {

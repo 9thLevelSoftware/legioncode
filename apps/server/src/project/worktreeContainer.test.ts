@@ -1,3 +1,4 @@
+import { createDirectoryLink } from "@legioncode/shared/testing/symlinks";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -59,7 +60,7 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
         assert.isFalse(yield* isWorktreeContainer(path.join(container, "develop")), "its worktree");
 
         const linked = path.join(fixture, "link");
-        yield* fileSystem.symlink(container, linked);
+        yield* Effect.promise(() => createDirectoryLink(container, linked));
         assert.isTrue(yield* isWorktreeContainer(linked), "container through a symlink");
 
         // The issue's steps leave core.bare set; Initialize Git would clear it later.

@@ -1,3 +1,4 @@
+import * as HostProcess from "@legioncode/shared/HostProcess";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -169,7 +170,7 @@ const piDiscoverySpawner = (
 
 const settings = {
   enabled: true,
-  binaryPath: "pi",
+  binaryPath: "isolated-pi-fixture",
   launchArgs: "",
   customModels: [],
 } as const;
@@ -183,7 +184,10 @@ describe("PiProvider", () => {
       assert.equal(snapshot.status, "error");
       assert.equal(snapshot.version, "0.84.2");
       assert.include(snapshot.message ?? "", `Pi ${MINIMUM_PI_VERSION} or newer`);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect("keeps compatible Pi selectable when optional discovery fails", () =>
@@ -198,7 +202,10 @@ describe("PiProvider", () => {
         ["default"],
       );
       assert.include(snapshot.message ?? "", "could not refresh its models and commands");
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect.each([
@@ -240,7 +247,10 @@ describe("PiProvider", () => {
       assert.equal(snapshot.version, row.version);
       assert.include(snapshot.message ?? "", row.message);
       assert.equal(spawned.length > 1, row.probesAfterVersion);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect("reports a known unauthenticated inventory when Pi returns no usable models", () =>
@@ -255,7 +265,10 @@ describe("PiProvider", () => {
         snapshot.models.map((model) => model.slug),
         ["default"],
       );
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect.each([
@@ -316,7 +329,10 @@ describe("PiProvider", () => {
       assert.equal(snapshot.auth.status, "authenticated");
       if (row.message === undefined) assert.isUndefined(snapshot.message);
       else assert.include(snapshot.message ?? "", row.message);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect("marks models that only load with Pi extensions as unusable for text generation", () =>
@@ -342,7 +358,10 @@ describe("PiProvider", () => {
         ],
       );
       assert.equal(snapshot.supportsTextGeneration, undefined);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect.each([
@@ -367,7 +386,10 @@ describe("PiProvider", () => {
         ["default", "demo/extension-model", "local/custom-alias"],
       );
       assert.equal(snapshot.supportsTextGeneration, false);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect("preserves normal discovery when the extension-free model listing times out", () =>
@@ -399,7 +421,10 @@ describe("PiProvider", () => {
         snapshot.slashCommands.map((command) => command.name),
         "compact",
       );
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect("advertises a model's service tiers beside its thinking levels", () =>
@@ -442,7 +467,10 @@ describe("PiProvider", () => {
         descriptors("anthropic/claude-sonnet-4").map((descriptor) => descriptor.id),
         ["thinking"],
       );
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect.each([
@@ -479,7 +507,10 @@ describe("PiProvider", () => {
           snapshot.models.map((model) => model.slug),
           row.models,
         );
-      }).pipe(Effect.provide(NodeServices.layer)),
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provide(NodeServices.layer),
+      ),
   );
 
   // regression: #18498 a malformed model inventory must not restore stale Pi models
@@ -498,6 +529,9 @@ describe("PiProvider", () => {
       );
       assert.equal(snapshot.status, "ready");
       assert.equal(snapshot.auth.status, "unknown");
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 });

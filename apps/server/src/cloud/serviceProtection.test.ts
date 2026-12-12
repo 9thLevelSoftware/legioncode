@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeEffectPath from "@effect/platform-node/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@legioncode/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -250,6 +251,7 @@ it.effect("counts memory.min as protection and names the first cgroup that grant
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const read = ServiceProtection.readProtection("/home/theo/.config/systemd/user").pipe(
+      Effect.provide(NodeEffectPath.layerPosix),
       Effect.provideService(FileSystem.FileSystem, {
         ...fs,
         readFileString: (path, encoding) =>

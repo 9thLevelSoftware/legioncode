@@ -68,6 +68,10 @@ pub struct RuntimeHttpState {
     pub workflow_manager: Option<Arc<legion_workflows::definitions::WorkflowDefinitionsManager>>,
     /// Optional Project Workflow Board service.
     pub workflow_board: Option<Arc<ProjectWorkflowBoardService>>,
+    /// Access-management invalidation sequence shared by HTTP and client streams.
+    pub access_changes: tokio::sync::watch::Sender<u64>,
+    /// Scheduled task service shared by HTTP ingestion and RPC transports.
+    pub scheduled_tasks: std::sync::OnceLock<Arc<crate::scheduled_tasks::ScheduledTaskService>>,
     /// Provider and speech endpoint health-probe service.
     pub probe_service: Arc<ProviderProbeService>,
     /// Headless browser CDP host runtime for `/api/preview/action`.
@@ -116,6 +120,8 @@ impl RuntimeHttpState {
             feedback_store,
             workflow_manager: None,
             workflow_board: None,
+            access_changes: tokio::sync::watch::channel(0).0,
+            scheduled_tasks: std::sync::OnceLock::new(),
             probe_service: Arc::new(ProviderProbeService::default()),
             preview_browser: Arc::new(PreviewBrowserRuntime::new()),
             mcp_sign_in: Arc::new(McpSignInRegistry::new()),

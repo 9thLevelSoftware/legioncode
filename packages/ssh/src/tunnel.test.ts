@@ -1710,6 +1710,7 @@ const canBind = (port) =>
   const prepareLaunch = (versions: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const node = (yield* HostProcess.ExecutablePath).replaceAll("'", "'\\''");
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "legion-archive-launch-" });
       const home = `${root}/home`;
       const stateDir = `${home}/.legioncode/ssh-launch/test-state`;
@@ -1722,7 +1723,7 @@ const canBind = (port) =>
         yield* fs.makeDirectory(runtimeDir, { recursive: true });
         yield* fs.writeFileString(
           `${runtimeDir}/legioncode`,
-          `#!/bin/sh\nexec node '${fakeLegion}' '${version}' "$@"\n`,
+          `#!/bin/sh\nexec '${node}' '${fakeLegion}' '${version}' "$@"\n`,
         );
         yield* fs.chmod(`${runtimeDir}/legioncode`, 0o755);
         yield* fs.writeFileString(`${runtimeDir}/.install-complete`, `${version}\n`);

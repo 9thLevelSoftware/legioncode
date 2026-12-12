@@ -65,7 +65,7 @@ fn large_architecture_does_not_evict_disconnected_work() {
     let mut limits = vec![];
     let result =
         prompt_context(&snapshot, &json!({"tile":task("1","B")}), &mut limits).expect("inventory");
-    assert!(!limits.is_empty());
+    assert_ne!(limits, [] as [serde_json::Value; 0]);
     assert_eq!(result["nodes"], snapshot["nodes"]);
     assert_eq!(result["isolated"], snapshot["isolated"]);
     assert_eq!(result["architecture"]["files"], json!(["a.ts"]));

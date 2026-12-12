@@ -20,6 +20,9 @@ use sha2::{Digest, Sha256};
 type Res<T = ()> = Result<T, Box<dyn std::error::Error>>;
 type Db = Arc<Mutex<rusqlite::Connection>>;
 
+#[path = "http_env_parity/hooks.rs"]
+mod hooks;
+
 struct Fx {
     base: String,
     client: Client,
@@ -532,16 +535,7 @@ async fn voice_connect_mcp_oauth_webhooks_assets_and_api_404() -> Res {
     assert_voice_and_connect(&fx).await?;
     assert_mcp_oauth_pkce(&fx).await?;
 
-    for m in [Method::GET, Method::POST, Method::PUT, Method::PATCH] {
-        let wh = fx
-            .client
-            .request(m, format!("{}/api/hooks/hook-99/tok-99", fx.base))
-            .body("{\"ok\":true}")
-            .send()
-            .await?;
-        assert_eq!(wh.status(), StatusCode::ACCEPTED);
-        assert!(wh.json::<Value>().await?["deliveryId"].as_str().is_some());
-    }
+    hooks::verify_scheduled_webhooks(&fx).await?;
 
     let fp = fx.tmp.path().join("sample.bin");
     std::fs::write(&fp, b"0123456789")?;

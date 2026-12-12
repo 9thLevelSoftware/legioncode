@@ -25,6 +25,7 @@ async fn f24_t1_01_preview_real_legion_cli_copy_surfaces_spec_tasks_decisions_bl
         CopyLegionCliOpts {
             include_map: false,
             include_cache: false,
+            native_supported_tasks: false,
         },
     )?;
     assert!(cli_copy.join("workflow").join("execution.yaml").is_file());
@@ -84,7 +85,13 @@ async fn f24_t1_01_preview_real_legion_cli_copy_surfaces_spec_tasks_decisions_bl
 async fn f24_t1_04_historical_cli_receipts_require_native_revalidation_before_ship()
 -> TestResult<()> {
     let harness = OpaqueBoxHarness::start(true)?;
-    copy_disposable_legion_cli(harness.workspace_dir(), CopyLegionCliOpts::default())?;
+    copy_disposable_legion_cli(
+        harness.workspace_dir(),
+        CopyLegionCliOpts {
+            native_supported_tasks: true,
+            ..Default::default()
+        },
+    )?;
 
     assert!(
         board_capability_enabled(&harness).await?,
@@ -153,7 +160,13 @@ async fn f24_t1_04_historical_cli_receipts_require_native_revalidation_before_sh
 async fn f24_t1_05_unsupported_adopted_policies_gate_execute_until_acknowledged() -> TestResult<()>
 {
     let harness = OpaqueBoxHarness::start(true)?;
-    copy_disposable_legion_cli(harness.workspace_dir(), CopyLegionCliOpts::default())?;
+    copy_disposable_legion_cli(
+        harness.workspace_dir(),
+        CopyLegionCliOpts {
+            native_supported_tasks: true,
+            ..Default::default()
+        },
+    )?;
 
     assert!(
         board_capability_enabled(&harness).await?,
@@ -254,7 +267,13 @@ async fn f24_t1_05_unsupported_adopted_policies_gate_execute_until_acknowledged(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn f24_t2_02_refuses_takeover_when_engine_lock_active_pid_present() -> TestResult<()> {
     let harness = OpaqueBoxHarness::start(true)?;
-    copy_disposable_legion_cli(harness.workspace_dir(), CopyLegionCliOpts::default())?;
+    copy_disposable_legion_cli(
+        harness.workspace_dir(),
+        CopyLegionCliOpts {
+            native_supported_tasks: true,
+            ..Default::default()
+        },
+    )?;
     let lock_path = seed_active_cli_lock(harness.workspace_dir(), CliLockKind::EngineLock)?;
     assert!(lock_path.is_file());
 
@@ -315,7 +334,13 @@ async fn f24_t2_02_refuses_takeover_when_engine_lock_active_pid_present() -> Tes
 async fn f24_t2_03_refuses_takeover_for_live_spawn_and_resume_json_active_locks() -> TestResult<()>
 {
     let harness = OpaqueBoxHarness::start(true)?;
-    copy_disposable_legion_cli(harness.workspace_dir(), CopyLegionCliOpts::default())?;
+    copy_disposable_legion_cli(
+        harness.workspace_dir(),
+        CopyLegionCliOpts {
+            native_supported_tasks: true,
+            ..Default::default()
+        },
+    )?;
     let live_lock = seed_active_cli_lock(harness.workspace_dir(), CliLockKind::LiveSpawn)?;
     assert!(live_lock.is_file());
 

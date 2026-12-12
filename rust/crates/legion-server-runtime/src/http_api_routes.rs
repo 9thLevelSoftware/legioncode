@@ -87,6 +87,10 @@ pub(crate) fn build_runtime_api_router(state: Arc<RuntimeHttpState>) -> Router {
     router
         .layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state),
+            notify_access_changes,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&state),
             redacted_access_log_middleware,
         ))
         .layer(axum::middleware::from_fn_with_state(
@@ -329,4 +333,23 @@ fn mount_peer_and_asset_routes(
 
 async fn handle_api_not_found() -> Response {
     env_not_found("Not Found")
+}
+
+async fn notify_access_changes(
+    axum::extract::State(state): axum::extract::State<Arc<RuntimeHttpState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let changed = request.method() != axum::http::Method::GET
+        && (request.uri().path().starts_with("/api/auth/")
+            || request.uri().path().starts_with("/auth/")
+            || request.uri().path() == "/oauth/token"
+            || request.uri().path() == "/api/links/client-pairing");
+    let response = next.run(request).await;
+    if changed && response.status().is_success() {
+        state
+            .access_changes
+            .send_modify(|revision| *revision = revision.wrapping_add(1));
+    }
+    response
 }

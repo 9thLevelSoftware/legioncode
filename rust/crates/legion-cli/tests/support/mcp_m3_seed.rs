@@ -29,7 +29,9 @@ pub fn seed_execute_card(conn: &Connection, card_id: &str) -> TestResult {
             input_paths_json: None,
             wireframes_digest: None,
             spec_json: "{\"acceptanceCriteria\":[{\"id\":\"AC-01\",\"text\":\"Check passes\"}]}",
-            spec_digest: Some("sha256:spec-m3"),
+            spec_digest: Some(
+                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ),
             workspace_strategy_json: "{\"type\":\"root\"}",
             worktree_path: None,
             branch: None,
@@ -56,6 +58,10 @@ pub fn seed_execute_card(conn: &Connection, card_id: &str) -> TestResult {
     seed_execute_stage_run(conn, card_id, approved_rev)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "fixture seeds a complete approved execution plan"
+)]
 fn seed_execute_plan(conn: &Connection, card_id: &str) -> Result<i64, Box<dyn std::error::Error>> {
     let cmd = vec!["git".to_owned(), "status".to_owned(), "--short".to_owned()];
     let lenses = [
@@ -138,9 +144,13 @@ fn seed_execute_plan(conn: &Connection, card_id: &str) -> Result<i64, Box<dyn st
             checks: Some(&checks),
             ac_mappings: Some(&acs),
             plan_json: Some("{\"summary\":\"Plan\"}"),
-            plan_digest: Some("sha256:plan-m3"),
+            plan_digest: Some(
+                "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            ),
             design_digest: None,
-            tasks_digest: Some("sha256:tasks-m3"),
+            tasks_digest: Some(
+                "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            ),
         },
         TS,
     )?;

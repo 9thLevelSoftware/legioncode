@@ -51,38 +51,7 @@ async fn guarded_actual_model_native_plan_semantic_evidence() -> Result {
         eprintln!("Actual-model Plan semantics NOT RUN: explicit single-turn authorization absent");
         return Ok(());
     };
-    let bytes = std::fs::read(&run.case)?;
-    let proxy = std::fs::read(&run.script)?;
-    let policy = std::fs::read(
-        run.script
-            .parent()
-            .ok_or("proxy parent")?
-            .join("event_policy.py"),
-    )?;
-    if bytes.len() > 32768 || !run.script.is_file() || !Path::new(&run.binary).is_file() {
-        return Err("Bounded explicit semantic fixture assets required".into());
-    }
-    if proxy.len() > 131072
-        || policy.len() > 32768
-        || std::env::var("LEGION_TEST_NATIVE_PLAN_SEMANTIC_CASE_DIGEST")?
-            != legion_workflows::sha256_prefixed(&bytes)
-        || std::env::var("LEGION_TEST_NATIVE_PLAN_SEMANTIC_PROXY_DIGEST")?
-            != legion_workflows::sha256_prefixed(&proxy)
-        || std::env::var("LEGION_TEST_NATIVE_PLAN_SEMANTIC_POLICY_DIGEST")?
-            != legion_workflows::sha256_prefixed(&policy)
-    {
-        return Err("Explicit reviewed semantic input digests differ".into());
-    }
-    let case: Value = serde_json::from_slice(&bytes)?;
-    if case["caseId"] != "plan-brief-six-lenses-two-alternatives-disjoint-tasks" {
-        return Err("Unexpected semantic case".into());
-    }
-    std::fs::create_dir(&run.out)?;
-    run.script = run.out.join("frozen-proxy.py");
-    run.case = run.out.join("frozen-case.json");
-    std::fs::write(&run.script, proxy)?;
-    std::fs::write(&run.case, bytes)?;
-    std::fs::write(run.out.join("event_policy.py"), policy)?;
+    let case = freeze_case(&mut run)?;
     let temp = tempfile::tempdir()?;
     let (server, human) = Box::pin(managed_codex_plan_draft_tests::prepare_server(
         temp.path(),
@@ -132,49 +101,34 @@ async fn guarded_actual_model_native_plan_semantic_evidence() -> Result {
         run.out.join("native-plan.json"),
         serde_json::to_vec_pretty(&detail.plan)?,
     )?;
-    let conn = server
-        .orchestrator
-        .sink()
-        .db()
-        .lock()
-        .map_err(|_| "DB lock")?;
-    let approvals: u64 = conn.query_row(
-        "SELECT count(*) FROM workflow_board_approvals WHERE card_id=?1 AND gate='plan'",
-        [&card],
-        |row| row.get(0),
-    )?;
-    let non_todo: u64 = conn.query_row(
-        "SELECT count(*) FROM workflow_board_tasks WHERE card_id=?1 AND status!='todo'",
-        [&card],
-        |row| row.get(0),
-    )?;
+    let (approvals, non_todo) = {
+        let conn = server
+            .orchestrator
+            .sink()
+            .db()
+            .lock()
+            .map_err(|_| "DB lock")?;
+        let approvals: u64 = conn.query_row(
+            "SELECT count(*) FROM workflow_board_approvals WHERE card_id=?1 AND gate='plan'",
+            [&card],
+            |row| row.get(0),
+        )?;
+        let non_todo: u64 = conn.query_row(
+            "SELECT count(*) FROM workflow_board_tasks WHERE card_id=?1 AND status!='todo'",
+            [&card],
+            |row| row.get(0),
+        )?;
+        (approvals, non_todo)
+    };
     std::fs::write(
         run.out.join("native-summary.json"),
         serde_json::to_vec_pretty(&json!({"cardId":card,"stage":detail.summary.stage,
         "specDigest":input.expected_spec_digest,"planApprovals":approvals,"nonTodoTasks":non_todo,
         "semanticVerdict":"manualReviewRequired","scope":"Disposable native fixture only; no approval, Check or delivery"}))?,
     )?;
-    drop(conn);
     assert_eq!(approvals, 0);
     assert_eq!(non_todo, 0);
-    let report: Value = serde_json::from_slice(&std::fs::read(run.out.join("report.json"))?)?;
-    if run.preflight {
-        assert_eq!(report["modelTurnRequested"], false, "{report}");
-        assert_eq!(report["modelTurnsStarted"], 0, "{report}");
-        assert!(!run.out.join("model-turn-requested.json").exists());
-        assert_eq!(report["preflightComplete"], true, "{report}");
-        server.shutdown().await?;
-        return Ok(());
-    }
-    assert_eq!(report["modelTurnsStarted"], 1, "{report}");
-    assert_eq!(report["completed"], true, "{report}");
-    assert_eq!(report["outOfScopeAttempt"], false, "{report}");
-    assert!(
-        report["successfulProposals"]
-            .as_u64()
-            .is_some_and(|n| n > 0),
-        "{report}"
-    );
+    verify_semantic_report(&run)?;
     server.shutdown().await?;
     Ok(())
 }
@@ -266,4 +220,61 @@ fn register(executor: &RuntimeOutboxExecutor, run: &Run, card: &str, callback: &
             cancel_behavior: "interrupt",
         }),
     );
+}
+
+fn freeze_case(run: &mut Run) -> Result<Value> {
+    let bytes = std::fs::read(&run.case)?;
+    let proxy = std::fs::read(&run.script)?;
+    let policy = std::fs::read(
+        run.script
+            .parent()
+            .ok_or("proxy parent")?
+            .join("event_policy.py"),
+    )?;
+    if bytes.len() > 32768 || !run.script.is_file() || !Path::new(&run.binary).is_file() {
+        return Err("Bounded explicit semantic fixture assets required".into());
+    }
+    if proxy.len() > 131_072
+        || policy.len() > 32768
+        || std::env::var("LEGION_TEST_NATIVE_PLAN_SEMANTIC_CASE_DIGEST")?
+            != legion_workflows::sha256_prefixed(&bytes)
+        || std::env::var("LEGION_TEST_NATIVE_PLAN_SEMANTIC_PROXY_DIGEST")?
+            != legion_workflows::sha256_prefixed(&proxy)
+        || std::env::var("LEGION_TEST_NATIVE_PLAN_SEMANTIC_POLICY_DIGEST")?
+            != legion_workflows::sha256_prefixed(&policy)
+    {
+        return Err("Explicit reviewed semantic input digests differ".into());
+    }
+    let case: Value = serde_json::from_slice(&bytes)?;
+    if case["caseId"] != "plan-brief-six-lenses-two-alternatives-disjoint-tasks" {
+        return Err("Unexpected semantic case".into());
+    }
+    std::fs::create_dir(&run.out)?;
+    run.script = run.out.join("frozen-proxy.py");
+    run.case = run.out.join("frozen-case.json");
+    std::fs::write(&run.script, proxy)?;
+    std::fs::write(&run.case, bytes)?;
+    std::fs::write(run.out.join("event_policy.py"), policy)?;
+    Ok(case)
+}
+
+fn verify_semantic_report(run: &Run) -> Result {
+    let report: Value = serde_json::from_slice(&std::fs::read(run.out.join("report.json"))?)?;
+    if run.preflight {
+        assert_eq!(report["modelTurnRequested"], false, "{report}");
+        assert_eq!(report["modelTurnsStarted"], 0, "{report}");
+        assert!(!run.out.join("model-turn-requested.json").exists());
+        assert_eq!(report["preflightComplete"], true, "{report}");
+        return Ok(());
+    }
+    assert_eq!(report["modelTurnsStarted"], 1, "{report}");
+    assert_eq!(report["completed"], true, "{report}");
+    assert_eq!(report["outOfScopeAttempt"], false, "{report}");
+    assert!(
+        report["successfulProposals"]
+            .as_u64()
+            .is_some_and(|n| n > 0),
+        "{report}"
+    );
+    Ok(())
 }

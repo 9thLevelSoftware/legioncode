@@ -1788,6 +1788,8 @@ it.layer(
                 prefix: "legion-pi-model-cache-",
               }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
             ),
+            Effect.provideService(WindowsShellEnvironment, () => Effect.succeed({})),
+            Effect.provideService(HostProcess.Environment, { PATH: "C:\\fixture" }),
           ),
       );
     });
@@ -4133,6 +4135,8 @@ it.layer(
           Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
         );
         const runtimeServices = yield* Layer.build(layerProviderRegistry).pipe(
+          Effect.provideService(WindowsShellEnvironment, () => Effect.succeed({})),
+          Effect.provideService(HostProcess.Environment, { PATH: "C:\\fixture" }),
           Scope.provide(scope),
         );
 

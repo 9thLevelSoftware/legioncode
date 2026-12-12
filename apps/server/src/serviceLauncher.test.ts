@@ -65,7 +65,21 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeChildProcess>();
   const spawn = (...args: Parameters<typeof actual.spawn>) => {
-    const child = actual.spawn(...args);
+    const [command, childArgs, options] = args;
+    const executable = HostProcess.ExecutablePath.defaultValue();
+    const fixture =
+      command.endsWith("legioncode.exe") &&
+      NodeFS.existsSync(command) &&
+      NodeFS.readFileSync(command, "utf8").startsWith(`#!${executable}\n`);
+    let entry = command;
+    if (fixture) {
+      const source = NodeFS.readFileSync(command, "utf8");
+      entry = `${command}.${/^\s*import(?:\s|\{)/m.test(source) ? "mjs" : "cjs"}`;
+      NodeFS.writeFileSync(entry, source);
+    }
+    const child = fixture
+      ? actual.spawn(executable, [entry, ...(childArgs ?? [])], options)
+      : actual.spawn(...args);
     spawnedChildren.push(child);
     spawnHook.current?.(child);
     return child;
@@ -156,9 +170,15 @@ const writeFakeRuntime = (
   childSource: string,
 ) =>
   Effect.gen(function* () {
-    const entryPath = path.join(versionDir, "legioncode");
+    const entryPath = path.join(
+      versionDir,
+      HostProcess.Platform.defaultValue() === "win32" ? "legioncode.exe" : "legioncode",
+    );
     yield* fs.makeDirectory(versionDir, { recursive: true });
-    yield* fs.writeFileString(entryPath, `#!${process.execPath}\n${childSource}`);
+    yield* fs.writeFileString(
+      entryPath,
+      `#!${process.execPath}\nprocess.on("message", message => { if (message?.type === "stop") setImmediate(() => process.exit(0)); });\n${childSource}`,
+    );
     yield* fs.chmod(entryPath, 0o755);
     yield* fs.writeFileString(
       path.join(versionDir, ".install-complete"),
@@ -440,9 +460,9 @@ setInterval(() => {}, 1_000);
             "LEGIONCODE_HOME=/bad",
             "legioncode_home=/bad",
             "LEGIONCODE_BOOT_SERVICE_UNIT=bad",
-            "legion_boot_service_unit=bad",
+            "legioncode_boot_service_unit=bad",
             "LEGIONCODE_SERVICE_LAUNCHER_CONTEXT=bad",
-            "legion_service_launcher_context=bad",
+            "legioncode_service_launcher_context=bad",
           ].join("\n"),
         );
         assert.deepEqual(yield* Effect.promise(() => readServiceEnvironment(root, inherited)), {
@@ -1175,7 +1195,12 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "legion-service 100% & <test>-" });
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix:
+          HostProcess.Platform.defaultValue() === "win32"
+            ? "legion-service 100% & [test]-"
+            : "legion-service 100% & <test>-",
+      });
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       const activatedPath = path.join(root, "activated");

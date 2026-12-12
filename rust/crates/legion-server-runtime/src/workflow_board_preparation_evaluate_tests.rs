@@ -52,7 +52,8 @@ fn declared_knowledge_is_fresh_at_both_gates_without_a_consumer() -> Result {
     );
     Ok(())
 }
-fn fixture() -> Result<(Model, Vec<Artifact>, BTreeMap<String, Option<String>>)> {
+type PreparationFixture = (Model, Vec<Artifact>, BTreeMap<String, Option<String>>);
+fn fixture() -> Result<PreparationFixture> {
     let mut artifacts = vec![];
     for stage in Stage::ALL {
         let name = serde_json::to_value(stage)?
@@ -225,7 +226,7 @@ fn invalid_preparation_states_produce_precise_blockers_without_invented_readines
                     .producer
                     .as_mut()
                     .ok_or("producer")?
-                    .version = 2
+                    .version = 2;
             }
             "conflict" => plan[0].inputs[0].digest = format!("sha256:{}", "b".repeat(64)),
             "criterion" => {

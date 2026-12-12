@@ -19,3 +19,6 @@ export const symlinksSupported: boolean = (() => {
     } catch {}
   }
 })();
+
+export const createDirectoryLink = (target: string, link: string) =>
+  NodeFS.promises.symlink(target, link, NodePath.sep === "\\" ? "junction" : "dir");

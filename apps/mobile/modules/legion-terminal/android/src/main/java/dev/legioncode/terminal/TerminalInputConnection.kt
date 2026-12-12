@@ -22,8 +22,10 @@ internal class TerminalSentText {
     val removed = units - (text.length - start) + text.codePointCount(start, text.length) -
       if (deletedHighSurrogate && units > 0) 1 else 0
     // The low half already sent DEL; retain the high half only for IME unit accounting.
-    deletedHighSurrogate = start > 0 && start < text.length &&
-      Character.isHighSurrogate(text[start - 1]) && Character.isLowSurrogate(text[start])
+    deletedHighSurrogate = start > 0 &&
+      start < text.length &&
+      Character.isHighSurrogate(text[start - 1]) &&
+      Character.isLowSurrogate(text[start])
     text.setLength(start)
     return removed
   }

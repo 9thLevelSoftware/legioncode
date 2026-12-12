@@ -395,7 +395,7 @@ type SnapshotMetadata = {
   readonly url: string;
   readonly title: string;
   readonly visibleText: string;
-  readonly interactiveElements: ReadonlyArray<{
+  readonly interactiveElements?: ReadonlyArray<{
     readonly name: string;
     readonly [key: string]: unknown;
   }>;
@@ -412,7 +412,7 @@ const halveToFloor = (chars: number) =>
 
 const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
   const omitted: Array<string> = [];
-  const { accessibilityTree, ...withoutTree } = metadata;
+  const { accessibilityTree, interactiveElements = [], ...withoutTree } = metadata;
   const ariaTree = typeof accessibilityTree === "string" ? accessibilityTree : undefined;
   if (accessibilityTree !== undefined && ariaTree === undefined) {
     omitted.push("accessibilityTree (use interactiveElements locators or preview_evaluate)");
@@ -434,9 +434,7 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
     omitted.push(`url or title after ${MAX_SNAPSHOT_IDENTIFIER_CHARS} characters`);
   }
   if (
-    metadata.interactiveElements.some(
-      (element) => element.name.length > MAX_SNAPSHOT_ELEMENT_NAME_CHARS,
-    )
+    interactiveElements.some((element) => element.name.length > MAX_SNAPSHOT_ELEMENT_NAME_CHARS)
   ) {
     omitted.push(`element names longer than ${MAX_SNAPSHOT_ELEMENT_NAME_CHARS} characters`);
   }
@@ -444,7 +442,7 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
     ...withoutTree,
     url: cutText(metadata.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
     title: cutText(metadata.title, MAX_SNAPSHOT_IDENTIFIER_CHARS),
-    interactiveElements: metadata.interactiveElements.map((element) => ({
+    interactiveElements: interactiveElements.map((element) => ({
       ...element,
       name: cutText(element.name, MAX_SNAPSHOT_ELEMENT_NAME_CHARS),
     })),

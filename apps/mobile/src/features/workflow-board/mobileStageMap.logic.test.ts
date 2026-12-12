@@ -19,5 +19,19 @@ describe("mobile project map", () => {
     expect(mobileStageForRoute("completed")).toBe("ship");
     expect(mobileStageForRoute("execute")).toBe("execute");
     expect(mobileStageForRoute("unknown")).toBe("spec");
+    let reads = 0;
+    const chain = Array.from({ length: 1000 }, (_, index) => ({
+      id: String(index),
+      label: String(index),
+    }));
+    const edges = chain.slice(1).map((node, index) => ({
+      get source() {
+        reads++;
+        return String(index);
+      },
+      target: node.id,
+    }));
+    expect(layoutMobileMap(chain, edges).nodes).toHaveLength(chain.length);
+    expect(reads).toBeLessThanOrEqual(edges.length * 3);
   });
 });

@@ -16,6 +16,8 @@ import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import type { ProviderInstance } from "@legioncode/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@legioncode/provider-core/server/maintenanceResolver";
+import { WindowsShellEnvironment } from "@legioncode/shared/shell";
+import * as HostProcess from "@legioncode/shared/HostProcess";
 import * as Schema from "effect/Schema";
 import {
   applyProviderCompatibility,
@@ -325,5 +327,8 @@ it.effect("a remote policy refresh preserves a newer health result on the regist
         ),
       ),
     );
-  }),
+  }).pipe(
+    Effect.provideService(WindowsShellEnvironment, () => Effect.succeed({})),
+    Effect.provideService(HostProcess.Environment, { PATH: "C:\\fixture" }),
+  ),
 );

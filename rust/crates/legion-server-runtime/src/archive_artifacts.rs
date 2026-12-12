@@ -266,6 +266,5 @@ fn capture_candidate_patch(ws_root: &Path) -> String {
         &[],
     )
     .ok()
-    .map(|b| String::from_utf8_lossy(&b).into_owned())
-    .unwrap_or_default()
+    .map_or_default(|b| String::from_utf8_lossy(&b).into_owned())
 }

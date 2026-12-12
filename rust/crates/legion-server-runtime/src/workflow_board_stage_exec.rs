@@ -70,7 +70,7 @@ pub(crate) fn finalize_fresh_stage_run(
                     &src_dir,
                     std::path::Path::new(wt),
                     card_id,
-                );
+                )?;
             }
             let _ = set_card_worktree_if_unset(&conn, card_id, wt, branch.as_deref(), &done_iso);
         }

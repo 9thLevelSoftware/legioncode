@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Test fixture generator writes temporary mock provider scripts.
+import { boardParityFixtures } from "./rustWireBoardFixtures.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -458,7 +459,10 @@ export function buildWsRpcFixtures(ctx: ParityFixtureContext): Record<string, Rp
     "server.getResourceTelemetryHistory": { payload: { windowMs: 60000, bucketMs: 1000 } },
     "server.retryResourceTelemetry": { payload: {} },
     "server.checkOtlpEndpoint": { payload: { signal: "traces", url: "http://127.0.0.1:9" } },
-    "server.listTextGeneratorModels": { payload: { id: "local-openai" } },
+    "server.listTextGeneratorModels": {
+      payload: { id: "missing-parity-generator" },
+      allowFailureTags: ["TextGeneratorError"],
+    },
     "server.prepareTriage": {
       payload: {
         client: {
@@ -1184,6 +1188,7 @@ export function buildWsRpcFixtures(ctx: ParityFixtureContext): Record<string, Rp
       },
       allowFailureTags: ["WorkflowBoardRequestError"],
     },
+    ...boardParityFixtures(ctx),
     "workbench.getContextPack": {
       payload: {
         projectId: ctx.projectId,

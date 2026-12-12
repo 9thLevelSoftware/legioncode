@@ -134,7 +134,7 @@ async fn prepare_stage_workspace(
             &source,
             std::path::Path::new(worktree),
             &card.card_id,
-        );
+        )?;
     }
     ctx.planning.card_detail.card.worktree_path = worktree_path;
     ctx.planning.card_detail.card.branch = branch;
@@ -188,12 +188,7 @@ fn load_and_validate_launch(
         )
         .with_current_revision(cur));
     }
-    if detail.card.archived_at.is_some() {
-        return Err(WorkflowBoardRequestError::new(
-            WorkflowBoardRequestErrorCode::InvalidStageTransition,
-            "Cannot start a stage on an archived card",
-        ));
-    }
+    validate_authoring_attempt(detail, input)?;
 
     let (stage_str, min_resume_revision, spec_approval_id, spec_digest) = match input.stage {
         WorkflowBoardStageRunStage::Spec => ("spec", 1, None, None),
@@ -433,4 +428,34 @@ pub(crate) async fn launch_fresh_workflow_run(
         ));
     };
     Ok((wf_run_id, q_thread.thread_id))
+}
+
+fn validate_authoring_attempt(
+    detail: &legion_persistence::workflow_board_repo::types::CardDetail,
+    input: &WorkflowBoardStartStageInput,
+) -> Result<(), WorkflowBoardRequestError> {
+    if detail.card.archived_at.is_some()
+        || matches!(
+            detail.card.status.as_str(),
+            "paused" | "completed" | "shipped"
+        )
+    {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::InvalidStageTransition,
+            "Resume the paused card or return the completed card for revision before starting authoring",
+        ));
+    }
+    if let Some(key) = input.stable_launch_key.as_deref()
+        && detail.stage_runs.iter().any(|run| {
+            run.stable_launch_key == key
+                && matches!(run.status.as_str(), "completed" | "failed" | "cancelled")
+        })
+    {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::InvalidStageTransition,
+            "This stage attempt has ended. Use a new launch key to start another attempt",
+        ));
+    }
+
+    Ok(())
 }

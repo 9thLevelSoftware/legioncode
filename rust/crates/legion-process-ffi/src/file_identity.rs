@@ -54,6 +54,7 @@ fn windows_identity(file: &File, directory: bool) -> io::Result<FileIdentity> {
         delete_pending: u8,
         directory: u8,
     }
+    // SAFETY: The system ABI and parameter widths match the Win32 handle query declaration.
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetFileInformationByHandleEx(
@@ -65,7 +66,7 @@ fn windows_identity(file: &File, directory: bool) -> io::Result<FileIdentity> {
     }
     let mut id = IdInfo::default();
     let mut standard = StandardInfo::default();
-    // Both buffers have the documented Win32 layouts and the borrowed handle remains open.
+    // SAFETY: Both buffers have the documented Win32 layouts and the borrowed handle remains open.
     let valid = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),

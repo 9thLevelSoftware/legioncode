@@ -240,3 +240,26 @@ fn full_v2_manifest_is_ready_while_skipped_or_renamed_v2_migrations_block()
     );
     Ok(())
 }
+
+#[test]
+fn native_profile_reopens_only_with_verified_schema_and_history() -> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("native.db");
+    for _ in 0..2 {
+        legion_persistence::sqlite::SqliteStore::open(&path)?.close()?;
+        let result = run_service_preflight(&path, SERVICE_LAUNCHER_PROTOCOL, "test");
+        assert!(result.is_ready(), "{result:?}");
+    }
+    let conn = Connection::open(&path)?;
+    conn.execute_batch("DROP TABLE orchestration_v2_projection_runs;")?;
+    assert!(!run_service_preflight(&path, SERVICE_LAUNCHER_PROTOCOL, "test").is_ready());
+    let fake = dir.path().join("ledger-only.db");
+    let rows = V2_MIGRATION_MANIFEST
+        .iter()
+        .copied()
+        .filter(|(id, _)| *id >= 103)
+        .collect::<Vec<_>>();
+    create_migrations_db(&fake, &rows)?;
+    assert!(!run_service_preflight(&fake, SERVICE_LAUNCHER_PROTOCOL, "test").is_ready());
+    Ok(())
+}

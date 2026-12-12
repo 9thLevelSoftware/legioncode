@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import {
@@ -95,23 +96,27 @@ export function WorkflowCardCliSourceReturn({
     setError(null);
     const key = JSON.stringify([subject, reason.trim()]);
     if (attempt.current?.key !== key) attempt.current = { key, id: CommandId.make(uuidv4()) };
-    try {
-      const result = await execute({
-        environmentId,
-        input: { commandId: attempt.current.id, subject, reason: reason.trim() },
-      });
-      if (result._tag === "Success") {
-        setReceipt(result.value);
-        if (historyOpened) history.refresh();
-      } else
-        setError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not return the reviewed CLI source."),
-        );
-    } finally {
-      flight.current = false;
-      setPending(false);
-    }
+    const currentAttempt = attempt.current;
+    return runWithCleanup(
+      async () => {
+        const result = await execute({
+          environmentId,
+          input: { commandId: currentAttempt.id, subject, reason: reason.trim() },
+        });
+        if (result._tag === "Success") {
+          setReceipt(result.value);
+          if (historyOpened) history.refresh();
+        } else
+          setError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not return the reviewed CLI source."),
+          );
+      },
+      () => {
+        flight.current = false;
+        setPending(false);
+      },
+    );
   }
   if (!canRead) return null;
   const rows =

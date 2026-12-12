@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentId,
@@ -112,33 +113,36 @@ export function WorkflowCardCliComparisonChoices({
     inFlight.current = true;
     setPending(true);
     setError(null);
-    try {
-      const result = await command({
-        environmentId,
-        input: {
-          projectId: card.projectId,
-          cardId: card.cardId,
-          expectedRevision: preview.cardRevision,
-          expectedMappingDigest: mappingDigest,
-          comparisonId,
-          optionId,
-          rationale,
-        },
-      });
-      if (result._tag === "Failure") {
-        const failure = Cause.squash(result.cause);
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : gt("Could not record the native design choice."),
-        );
-      } else {
-        query.refresh();
-      }
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await command({
+          environmentId,
+          input: {
+            projectId: card.projectId,
+            cardId: card.cardId,
+            expectedRevision: preview.cardRevision,
+            expectedMappingDigest: mappingDigest,
+            comparisonId,
+            optionId,
+            rationale,
+          },
+        });
+        if (result._tag === "Failure") {
+          const failure = Cause.squash(result.cause);
+          setError(
+            failure instanceof Error
+              ? failure.message
+              : gt("Could not record the native design choice."),
+          );
+        } else {
+          query.refresh();
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
 
   return (

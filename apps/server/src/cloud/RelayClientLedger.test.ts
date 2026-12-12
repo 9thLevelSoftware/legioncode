@@ -49,6 +49,26 @@ const hostPlatform = HostProcess.Platform.defaultValue();
 const observedPlatforms: ReadonlyArray<NodeJS.Platform> =
   hostPlatform === "linux" ? ["linux", "darwin"] : hostPlatform === "darwin" ? ["darwin"] : [];
 
+it.effect("leaves prior relay records untouched when the host cannot verify process identity", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "legion-relay-ledger-" });
+    const directory = path.join(stateDir, "relay-clients");
+    yield* fs.makeDirectory(directory);
+    yield* fs.writeFileString(path.join(directory, "123.json"), "incomplete");
+    const ledger = yield* RelayClientLedger.make({ stateDir });
+    const untrack = yield* ledger.track(process.pid);
+    yield* ledger.reapOrphans;
+    expect(yield* entryNames(stateDir)).toEqual(["123.json"]);
+    yield* untrack;
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "win32"),
+    Effect.provide(NodeServices.layer),
+    Effect.scoped,
+  ),
+);
+
 describe.each(observedPlatforms)("RelayClientLedger observing as %s", (platform) => {
   const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(

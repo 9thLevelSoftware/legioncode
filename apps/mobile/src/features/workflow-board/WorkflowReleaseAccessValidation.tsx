@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import type {
@@ -120,23 +121,27 @@ function AccessValidationEditor(
     inFlight.current = true;
     setPending(true);
     setError(null);
-    try {
-      const response = await command({
-        environmentId: props.environmentId,
-        input: { ...input, commandId: attempt.current.commandId },
-      });
-      if (response._tag === "Success") {
-        setOpen(false);
-        setRecorded(true);
-      } else
-        setError(
-          workflowBoardErrorMessage(Cause.squash(response.cause), messages) ??
-            gt("Could not record access validation."),
-        );
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    const currentAttempt = attempt.current;
+    return runWithCleanup(
+      async () => {
+        const response = await command({
+          environmentId: props.environmentId,
+          input: { ...input, commandId: currentAttempt.commandId },
+        });
+        if (response._tag === "Success") {
+          setOpen(false);
+          setRecorded(true);
+        } else
+          setError(
+            workflowBoardErrorMessage(Cause.squash(response.cause), messages) ??
+              gt("Could not record access validation."),
+          );
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
   return (
     <View className="gap-2">

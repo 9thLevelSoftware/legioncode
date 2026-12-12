@@ -243,16 +243,13 @@ async fn prompt_legacy(
     {
         return Err("OpenCode attempted to use tools during tile assistance.".to_owned());
     }
-    let text = response["parts"]
-        .as_array()
-        .map(|parts| {
-            parts
-                .iter()
-                .filter(|part| part["type"] == "text")
-                .filter_map(|part| part["text"].as_str())
-                .collect::<String>()
-        })
-        .unwrap_or_default();
+    let text = response["parts"].as_array().map_or_default(|parts| {
+        parts
+            .iter()
+            .filter(|part| part["type"] == "text")
+            .filter_map(|part| part["text"].as_str())
+            .collect::<String>()
+    });
     Ok(text)
 }
 
@@ -510,7 +507,11 @@ mod tests {
             json!({"type":"session.execution.failed","data":{"sessionID":"other-session"}}),
             json!({"type":"session.text.ended","data":{"sessionID":"fixture-session","assistantMessageID":"assistant","ordinal":0,"text":"fixture proposal"}}),
             json!({"type":"session.execution.succeeded","data":{"sessionID":"fixture-session"}}),
-        ].into_iter().map(|event|format!("data: {event}\n\n")).collect::<String>();
+        ].into_iter().fold(String::new(), |mut output,event| {
+            use std::fmt::Write as _;
+            writeln!(output,"data: {event}\n").expect("writing a String cannot fail");
+            output
+        });
         ([("content-type", "text/event-stream")], events)
     }
 

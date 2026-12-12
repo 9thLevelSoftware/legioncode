@@ -35,6 +35,10 @@ fn claim(
     }
 }
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps exact replay, owner and outcome assertions in one journal scenario"
+)]
 fn authenticated_exact_replay_private_owner_and_known_outcome_are_bound() -> Result<()> {
     let store = SqliteStore::open_in_memory().expect("journal");
     let conn = store.connection();

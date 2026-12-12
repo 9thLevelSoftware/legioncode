@@ -120,6 +120,12 @@ const policies = (): ReadonlyArray<Policy> => [
     toggle: "BrowserCookieImport",
   },
   {
+    id: "PreviewTunnel",
+    title: "Allow preview tunnels",
+    help: "Disabled prevents opening this machine's local servers on other devices through preview tunnels. Enabled leaves the choice to the user.",
+    toggle: "PreviewTunnel",
+  },
+  {
     id: "Telemetry",
     title: "Allow usage data",
     help: "Disabled stops LegionCode from sending product usage data and relay connection traces. Enabled cannot turn them on for a user who turned them off.",

@@ -61,10 +61,25 @@ export function boardToolInventory(
   stages: readonly string[],
   cards: readonly { cardId: string }[],
   read = readLayout,
+  keys: readonly string[] = storedLayoutKeys(),
 ) {
-  return stages.flatMap((stage) =>
-    [null, ...cards.map((card) => card.cardId)].flatMap((cardId) => {
-      const layout = read(stageLayoutKey(environmentId, projectId, stage, cardId));
+  const prefix = "legioncode:stage:v1:";
+  const cardIds = new Set(cards.map((card) => card.cardId));
+  return keys.flatMap((key) => {
+    if (!key.startsWith(prefix)) return [];
+    try {
+      const value: unknown = JSON.parse(key.slice(prefix.length));
+      if (!Array.isArray(value) || value.length !== 4) return [];
+      const [environment, project, stage, cardId] = value;
+      if (
+        environment !== environmentId ||
+        project !== projectId ||
+        typeof stage !== "string" ||
+        !stages.includes(stage) ||
+        (cardId !== null && (typeof cardId !== "string" || !cardIds.has(cardId)))
+      )
+        return [];
+      const layout = read(key);
       return layout.tools.map((tool) => ({
         stage,
         cardId,
@@ -73,8 +88,18 @@ export function boardToolInventory(
         ...("threadId" in tool && tool.threadId ? { threadId: tool.threadId } : {}),
         ...("source" in tool && tool.source ? { path: tool.source.path } : {}),
       }));
-    }),
-  );
+    } catch {
+      return [];
+    }
+  });
+}
+
+function storedLayoutKeys(): readonly string[] {
+  try {
+    return Object.keys(localStorage);
+  } catch {
+    return [];
+  }
 }
 
 export function readLayout(key: string): CanvasLayout {

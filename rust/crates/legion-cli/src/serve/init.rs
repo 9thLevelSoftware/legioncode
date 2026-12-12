@@ -21,6 +21,25 @@ use tokio::task::JoinHandle;
 
 use super::{ServeConfig, ServeMode, rpc};
 
+pub(super) async fn start_outbox_worker(
+    orchestrator: &Arc<Orchestrator>,
+    paths: &ServerDerivedPaths,
+    managed_spec: Option<Arc<legion_server_runtime::ManagedSpecMcp>>,
+) -> Result<legion_orchestrator::outbox::EffectOutboxWorker, super::ServeError> {
+    let executor = legion_server_runtime::RuntimeOutboxExecutor::new(Arc::clone(orchestrator))
+        .with_managed_spec_mcp(managed_spec);
+    executor.set_settings_path(paths.settings_path.clone());
+    executor.set_secrets_dir(paths.secrets_dir.clone());
+    executor
+        .recover_queued_runs()
+        .await
+        .map_err(|error| super::ServeError::ServerTask(error.to_string()))?;
+    Ok(orchestrator.spawn_outbox_worker(
+        executor,
+        legion_orchestrator::outbox::OutboxWorkerOptions::default(),
+    ))
+}
+
 pub(super) fn init_workflow_and_bg_tasks(
     config: &ServeConfig,
     paths: &ServerDerivedPaths,

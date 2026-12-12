@@ -12,7 +12,7 @@ use crate::doc_extractor_xml::{MarkupMode, TextPart, XmlNode, is_hidden_tag};
 
 pub(crate) fn extract_xlsx(
     files: &BTreeMap<String, String>,
-    parts: &mut Vec<TextPart>,
+    parts: &mut crate::doc_extractor::OutputAccumulator,
     notes: &mut Vec<String>,
 ) -> Result<(), DocInternalErr> {
     let workbook = read_part(files, "xl/workbook.xml", MarkupMode::Xml, notes)?;
@@ -109,13 +109,14 @@ fn extract_worksheet(
     xfs_formats: &[String],
     custom_formats: &HashMap<String, String>,
     date_system: &str,
-    parts: &mut Vec<TextPart>,
+    parts: &mut crate::doc_extractor::OutputAccumulator,
 ) -> Result<(), DocInternalErr> {
     let mut rows = Vec::new();
     all_matching(ws, &["row"], &mut rows);
     let mut row_count = 0usize;
 
     for row in rows {
+        parts.check_budget()?;
         let mut row_cells: BTreeMap<usize, &XmlNode> = BTreeMap::new();
         let mut next_col = 0usize;
         let mut columns_truncated = false;
@@ -211,7 +212,7 @@ fn emit_xlsx_cell(
     xfs_formats: &[String],
     custom_formats: &HashMap<String, String>,
     date_system: &str,
-    parts: &mut Vec<TextPart>,
+    parts: &mut crate::doc_extractor::OutputAccumulator,
 ) -> Result<(), DocInternalErr> {
     let value = first_matching(cell, "v");
     let raw = value.map_or_default(XmlNode::text_only_children);
@@ -278,7 +279,7 @@ fn emit_xlsx_cell(
     Ok(())
 }
 
-fn emit_xstring_text(node: &XmlNode, out: &mut Vec<TextPart>) {
+fn emit_xstring_text(node: &XmlNode, out: &mut crate::doc_extractor::OutputAccumulator) {
     if is_hidden_tag(&node.name) {
         return;
     }

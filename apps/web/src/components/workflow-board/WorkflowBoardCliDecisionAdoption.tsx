@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import type { EnvironmentId, WorkflowCardDetail } from "@legioncode/contracts";
@@ -76,31 +77,34 @@ export function WorkflowBoardCliDecisionAdoption(props: {
     inFlight.current = true;
     setPending(true);
     props.onActionError(null);
-    try {
-      const result = await selectComparisonOption({
-        environmentId,
-        input: {
-          projectId: card.projectId,
-          cardId: card.cardId,
-          comparisonId,
-          optionId,
-          rationale,
-          expectedRevision: preview.cardRevision,
-          expectedMappingDigest: mappingDigest,
-        },
-      });
-      if (result._tag === "Failure") {
-        props.onActionError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not record the native design choice."),
-        );
-      } else {
-        previewQuery.refresh();
-      }
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await selectComparisonOption({
+          environmentId,
+          input: {
+            projectId: card.projectId,
+            cardId: card.cardId,
+            comparisonId,
+            optionId,
+            rationale,
+            expectedRevision: preview.cardRevision,
+            expectedMappingDigest: mappingDigest,
+          },
+        });
+        if (result._tag === "Failure") {
+          props.onActionError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not record the native design choice."),
+          );
+        } else {
+          previewQuery.refresh();
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   };
 
   const handleAdopt = async () => {
@@ -108,29 +112,32 @@ export function WorkflowBoardCliDecisionAdoption(props: {
     inFlight.current = true;
     setPending(true);
     props.onActionError(null);
-    try {
-      const result = await adopt({
-        environmentId,
-        input: {
-          projectId: card.projectId,
-          cardId: card.cardId,
-          expectedRevision: preview.cardRevision,
-          expectedSpecManifestDigest: preview.specManifestDigest,
-          expectedAdoptionDigest: preview.adoptionDigest,
-        },
-      });
-      if (result._tag === "Failure") {
-        props.onActionError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not adopt the CLI decision prerequisites."),
-        );
-      } else {
-        setRecordedDigest(result.value.graphDigest);
-      }
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await adopt({
+          environmentId,
+          input: {
+            projectId: card.projectId,
+            cardId: card.cardId,
+            expectedRevision: preview.cardRevision,
+            expectedSpecManifestDigest: preview.specManifestDigest,
+            expectedAdoptionDigest: preview.adoptionDigest,
+          },
+        });
+        if (result._tag === "Failure") {
+          props.onActionError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not adopt the CLI decision prerequisites."),
+          );
+        } else {
+          setRecordedDigest(result.value.graphDigest);
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   };
   if (!canRead) return null;
   return (

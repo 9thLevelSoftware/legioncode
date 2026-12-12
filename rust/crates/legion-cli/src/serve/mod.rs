@@ -5,6 +5,7 @@ mod a2a_backend;
 pub mod cli_entry;
 pub mod cli_flags;
 pub mod config;
+mod http_server;
 mod init;
 pub mod mcp;
 mod mcp_architecture;
@@ -31,14 +32,10 @@ use std::net::SocketAddr;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
-use axum::extract::State;
-use axum::routing::{any, get, post};
-use axum::serve::ListenerExt as _;
-use axum::{Json, Router};
 use legion_contracts::environment::ExecutionEnvironmentDescriptor;
 use legion_contracts::ids::EnvironmentId;
 use legion_orchestrator::Orchestrator;
-use legion_orchestrator::outbox::{EffectOutboxWorker, OutboxWorkerOptions};
+use legion_orchestrator::outbox::EffectOutboxWorker;
 use legion_persistence::ownership::{PersistedServerRuntimeState, ServerOwnerLock};
 use legion_persistence::paths::{
     ServerDerivedPaths, ensure_environment_id, ensure_server_directories,
@@ -47,10 +44,7 @@ use legion_persistence::sqlite::{BUILD_MIGRATION_HEAD, SqliteStore};
 use legion_persistence::{CancellationToken, read_migration_head};
 use legion_protocol::milestones::MilestoneHub;
 use legion_protocol::rpc_codec::OutputWindowRegistry;
-use legion_server_runtime::{
-    ManagedSpecMcp, RuntimeHttpState, RuntimeOutboxExecutor, TerminalRuntime, runtime_api_router,
-    static_assets_router,
-};
+use legion_server_runtime::{ManagedSpecMcp, RuntimeHttpState, TerminalRuntime};
 use legion_workflows::store::WorkflowStore;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -58,6 +52,7 @@ use tokio::task::JoinHandle;
 
 pub use config::{DEFAULT_PORT, ServeConfig, ServeError, ServeMode, UNIT_SERVE};
 use config::{build_descriptor, format_bind_addr};
+use http_server::{build_server_router, initialize_managed_spec_mcp, spawn_http_server};
 use init::{build_runtime_http_state, init_workflow_and_bg_tasks};
 
 pub(crate) struct AppState {
@@ -255,12 +250,8 @@ pub async fn spawn_server_with_dev_url(
     }
     let published = owner_lock.publish(runtime_state)?;
 
-    let outbox_executor = RuntimeOutboxExecutor::new(Arc::clone(&orchestrator))
-        .with_managed_spec_mcp(managed_spec_mcp.clone());
-    outbox_executor.set_settings_path(paths.settings_path.clone());
-    outbox_executor.set_secrets_dir(paths.secrets_dir.clone());
     let outbox_worker =
-        orchestrator.spawn_outbox_worker(outbox_executor, OutboxWorkerOptions::default());
+        init::start_outbox_worker(&orchestrator, &paths, managed_spec_mcp.clone()).await?;
     let terminal_runtime = Arc::new(TerminalRuntime::default());
     let milestone_hub = Arc::new(MilestoneHub::new());
     let (workflow_store, workflow_manager, mut bg_tasks) = init_workflow_and_bg_tasks(
@@ -302,6 +293,7 @@ pub async fn spawn_server_with_dev_url(
     });
     #[cfg(test)]
     let managed_test_board = runtime_http.workflow_board.clone();
+    bg_tasks.push(rpc::tasks_sessions_mcp::task_service(&state).spawn());
     let router = build_server_router(state, runtime_http, config.static_dir);
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let task = spawn_http_server(listener, router, shutdown_rx, fence.clone());
@@ -325,77 +317,13 @@ pub async fn spawn_server_with_dev_url(
     })
 }
 
-fn spawn_http_server(
-    listener: TcpListener,
-    router: axum::Router,
-    shutdown_rx: oneshot::Receiver<()>,
-    fence: CancellationToken,
-) -> JoinHandle<Result<(), std::io::Error>> {
-    let listener = listener.tap_io(|socket| {
-        let _ = socket.set_nodelay(true);
-    });
-    tokio::spawn(async move {
-        axum::serve(listener, router)
-            .with_graceful_shutdown(async move {
-                tokio::select! {_ = shutdown_rx=>{},()=fence.cancelled()=>{}}
-            })
-            .await
-    })
-}
-
-fn initialize_managed_spec_mcp(
-    orchestrator: &Orchestrator,
-    listener: SocketAddr,
-) -> Result<Option<Arc<ManagedSpecMcp>>, ServeError> {
-    let conn = orchestrator
-        .sink()
-        .db()
-        .lock()
-        .map_err(|_| ServeError::ServerTask("database lock poisoned".to_owned()))?;
-    ManagedSpecMcp::invalidate_previous_process(&conn)
-        .map_err(|error| ServeError::ServerTask(error.to_string()))?;
-    Ok(ManagedSpecMcp::for_listener(listener).map(Arc::new))
-}
-
-fn build_server_router(
-    state: Arc<AppState>,
-    runtime_http: Arc<RuntimeHttpState>,
-    static_dir: Option<std::path::PathBuf>,
-) -> Router {
-    Router::new()
-        .route(
-            "/.well-known/legioncode/environment",
-            get(handle_environment),
-        )
-        .route(
-            "/.well-known/agent.json",
-            get(a2a_adapter::handle_agent_card),
-        )
-        .route("/a2a", post(a2a_adapter::handle_a2a_post))
-        .route("/ws", get(ws_mcp::handle_ws))
-        .route("/ws/voice", get(voice_ws::handle_voice_ws))
-        .route("/mcp", any(ws_mcp::handle_mcp))
-        .route("/__surface/app", get(surface_routes::handle_surface_app))
-        .route("/__surface/app/", get(surface_routes::handle_surface_app))
-        .route(
-            "/__surface/app/{*path}",
-            get(surface_routes::handle_surface_app),
-        )
-        .with_state(state)
-        .merge(runtime_api_router(runtime_http))
-        .fallback_service(static_assets_router(static_dir))
-}
-
-async fn handle_environment(
-    State(state): State<Arc<AppState>>,
-) -> Json<ExecutionEnvironmentDescriptor> {
-    Json(state.descriptor.clone())
-}
-
 /// CLI runner for `legioncode serve`, handling flags natively and honoring `RUST_ANYTHING_UNIT_SERVE=original`.
 pub async fn run(args: &[String]) -> i32 {
     cli_entry::run_entry(cli_flags::ServerEntryKind::Serve, args, args).await
 }
+
+#[cfg(test)]
+use legion_server_runtime::RuntimeOutboxExecutor;
 
 #[cfg(test)]
 mod managed_codex_draft_tests;

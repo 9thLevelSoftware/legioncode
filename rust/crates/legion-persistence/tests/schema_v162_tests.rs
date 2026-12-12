@@ -43,16 +43,16 @@ const EXPECTED_V162_INDEXES: &[&str] = &[
 
 #[test]
 fn fresh_bootstrap_creates_v162_tables_indexes_and_records_migration_head() -> TestResult {
-    assert_eq!(BUILD_MIGRATION_HEAD, 162);
+    assert!(V2_MIGRATION_MANIFEST.contains(&(162, "HarnessWorkbench")));
     assert_eq!(
-        V2_MIGRATION_MANIFEST.last(),
-        Some(&(162, "HarnessWorkbench"))
+        V2_MIGRATION_MANIFEST.last().map(|m| m.0),
+        Some(BUILD_MIGRATION_HEAD)
     );
 
     let dir = tempfile::tempdir()?;
     let db_path = dir.path().join("fresh_v162.sqlite");
     let store = SqliteStore::open(&db_path)?;
-    assert_eq!(store.recorded_migration_head()?, Some(162));
+    assert_eq!(store.recorded_migration_head()?, Some(BUILD_MIGRATION_HEAD));
 
     let conn = store.connection();
     for table in EXPECTED_V162_TABLES {
@@ -113,7 +113,7 @@ fn v161_to_v162_upgrade_preserves_existing_rows_and_passes_service_preflight() -
     assert!(run_service_preflight(&db_path, 4, "0.5.0").is_ready());
 
     let store = SqliteStore::open(&db_path)?;
-    assert_eq!(store.recorded_migration_head()?, Some(162));
+    assert_eq!(store.recorded_migration_head()?, Some(BUILD_MIGRATION_HEAD));
     let preserved_title: String = store.connection().query_row(
         "SELECT title FROM workflow_board_cards WHERE card_id = 'card-pre-162'",
         [],
@@ -123,7 +123,10 @@ fn v161_to_v162_upgrade_preserves_existing_rows_and_passes_service_preflight() -
     store.close()?;
 
     let reopened = SqliteStore::open(&db_path)?;
-    assert_eq!(reopened.recorded_migration_head()?, Some(162));
+    assert_eq!(
+        reopened.recorded_migration_head()?,
+        Some(BUILD_MIGRATION_HEAD)
+    );
     ensure_workbench_schema(reopened.connection())?;
     reopened.close()?;
 

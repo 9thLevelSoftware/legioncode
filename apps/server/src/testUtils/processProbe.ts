@@ -10,6 +10,10 @@ export const makeProcessProbe = Effect.gen(function* () {
   const sockets = new Set<NodeNet.Socket>();
   const server = NodeNet.createServer((socket) => {
     sockets.add(socket);
+    // Windows resets the fixture connection when an interrupted child is terminated.
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ECONNRESET") throw error;
+    });
     let output = "";
     socket.on("data", (chunk) => {
       output += chunk.toString();

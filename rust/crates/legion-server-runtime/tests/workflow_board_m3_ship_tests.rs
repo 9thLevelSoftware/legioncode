@@ -2,6 +2,9 @@
 //! M3 Pause/Resume, fresh-thread independent Review, human `resolveFinding`,
 //! `recordManualAcceptance`, and client-only zero-auto-commit `approveDelivery` tests.
 
+#[path = "workflow_board_m3_ship_tests/pause_resume_fresh_thread_cases.rs"]
+mod pause_resume_fresh_thread_cases;
+
 #[path = "workflow_board_m3_support/mod.rs"]
 mod m3_support;
 #[path = "workflow_board_m2_support/mod.rs"]
@@ -31,97 +34,6 @@ fn git_head(dir: &Path) -> String {
         .output()
         .expect("git rev-parse");
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
-}
-
-#[tokio::test]
-async fn pause_resume_fresh_thread_review_and_client_only_ship_without_autocommit() -> TestResult {
-    let (_tmp, orch, board, repo_str) = setup_m2_board()?;
-    let repo_dir = Path::new(&repo_str);
-    let head_before = git_head(repo_dir);
-
-    let acs = vec![WorkflowBoardAcEvidenceMapping {
-        acceptance_procedure: None,
-        criterion_id: "AC-01".to_owned(),
-        method: WorkflowBoardEvidenceMethod::Manual,
-        check_ids: None,
-        command: None,
-        procedure: Some("Inspect output".to_owned()),
-        external_ref: None,
-        external_source: None,
-        limitations: None,
-    }];
-    let (cid, rev) = Box::pin(setup_approved_m3_card(
-        &board,
-        Some(WorkspaceStrategy::Root { branch: None }),
-        vec![m3_task("TSK-1", vec!["src/a.txt"], vec![], &[])],
-        Vec::new(),
-        acs,
-    ))
-    .await?;
-
-    // Pause and resume during Execute.
-    let paused = board
-        .pause_card(&WorkflowBoardPauseCardInput {
-            card_id: cid.clone(),
-            expected_revision: rev,
-            reason: Some("Operator pause".to_owned()),
-        })
-        .await?;
-    assert_eq!(paused.status, WorkflowBoardCardStatus::Paused);
-    let resumed = board
-        .resume_card(&WorkflowBoardResumeCardInput {
-            card_id: cid.clone(),
-            expected_revision: paused.revision,
-            reconcile_interrupted: None,
-            note: Some("Continue".to_owned()),
-        })
-        .await?;
-    assert_eq!(resumed.status, WorkflowBoardCardStatus::Active);
-
-    // Execute TSK-1 on thread A.
-    let exec_start = board
-        .start_stage(&WorkflowBoardStartStageInput {
-            card_id: cid.clone(),
-            expected_revision: resumed.revision,
-            stage: WorkflowBoardStageRunStage::Execute,
-            task_id: Some("TSK-1".to_owned()),
-            stable_launch_key: None,
-            model_selection: None,
-            runtime_mode: None,
-            interaction_mode: None,
-            workspace_strategy: None,
-            acknowledge_unsupported_policies: None,
-            acknowledged_policies: None,
-        })
-        .await?;
-    fs::create_dir_all(repo_dir.join("src"))?;
-    fs::write(repo_dir.join("src/a.txt"), "feature implemented\n")?;
-    let exec_done = board
-        .complete_task_from_stage(
-            cid.as_str(),
-            exec_start.stage_run_id.as_str(),
-            "TSK-1",
-            "completed",
-            None,
-        )
-        .await?;
-
-    let rev_recorded = Box::pin(settle_independent_review(
-        &board,
-        &cid,
-        exec_done.summary.revision,
-        &exec_start.thread_id,
-    ))
-    .await?;
-    Box::pin(verify_ship_gates_and_approve_delivery(
-        &orch,
-        &board,
-        &cid,
-        &rev_recorded,
-        repo_dir,
-        &head_before,
-    ))
-    .await
 }
 
 async fn settle_independent_review(
@@ -181,6 +93,10 @@ async fn settle_independent_review(
     Ok(rev_recorded)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Checks acceptance rollback, durable recovery and delivery against the same source"
+)]
 async fn verify_ship_gates_and_approve_delivery(
     orch: &std::sync::Arc<legion_orchestrator::Orchestrator>,
     board: &legion_server_runtime::ProjectWorkflowBoardService,
@@ -226,6 +142,34 @@ async fn verify_ship_gates_and_approve_delivery(
     let resolved = qualify_native_risk(orch, board, cid).await?;
 
     assert_unknown_ac_rejected(board, cid, resolved).await?;
+    let card_file = repo_dir
+        .join(".legion/workflows")
+        .join(cid.as_str())
+        .join("card.json");
+    let saved_card = fs::read(&card_file)?;
+    fs::remove_file(&card_file)?;
+    fs::create_dir(&card_file)?;
+    let blocked = board.record_manual_acceptance(&serde_json::from_value(serde_json::json!({
+        "cardId":cid,"expectedRevision":resolved,"criterionId":"AC-01","verdict":"pass","note":"Check failed file staging"
+    }))?, "client").await;
+    assert!(
+        blocked.is_err(),
+        "file staging must fail before the observation commits"
+    );
+    let revision: i64 = orch.sink().db().lock().map_err(|_| "db lock")?.query_row(
+        "SELECT revision FROM workflow_board_cards WHERE card_id=?1",
+        [cid.as_str()],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        revision,
+        i64::try_from(resolved)?,
+        "failed staging must roll back the observation"
+    );
+    fs::remove_dir(&card_file)?;
+    fs::write(&card_file, saved_card)?;
+    #[cfg(windows)]
+    let resolved = verify_ship_publication_recovery(orch, board, cid, resolved, &card_file).await?;
 
     let accepted = board
         .record_manual_acceptance(
@@ -581,59 +525,40 @@ async fn assert_unknown_ac_rejected(
     Ok(())
 }
 
-#[tokio::test]
-async fn blocked_approve_delivery_does_not_return_plan_not_approved() -> TestResult {
-    let (_tmp, _orch, board, _repo_str) = setup_m2_board()?;
-    let checks = vec![
-        legion_contracts::workflow_board::WorkflowBoardPlannedCheck {
-            owner_task_id: None,
-            id: "CHK-01".to_owned(),
-            argv: vec![
-                "node".to_owned(),
-                "-e".to_owned(),
-                "process.exit(0)".to_owned(),
-            ],
-            criterion_id: Some("AC-01".to_owned()),
-            description: Some("Planned check".to_owned()),
-        },
-    ];
-    let acs = vec![WorkflowBoardAcEvidenceMapping {
-        acceptance_procedure: None,
-        criterion_id: "AC-01".to_owned(),
-        method: WorkflowBoardEvidenceMethod::Automated,
-        check_ids: Some(vec!["CHK-01".to_owned()]),
-        command: None,
-        procedure: None,
-        external_ref: None,
-        external_source: None,
-        limitations: None,
-    }];
-    let (cid, rev) = Box::pin(setup_approved_m3_card(
-        &board,
-        Some(WorkspaceStrategy::Root { branch: None }),
-        vec![m3_task("TSK-1", vec!["src/a.txt"], vec![], &[])],
-        checks,
-        acs,
-    ))
-    .await?;
-
-    let err = board
-        .approve_delivery(
-            &WorkflowBoardApproveDeliveryInput {
-                card_id: cid,
-                expected_revision: rev,
-                expected_product_snapshot_digest: None,
-                note: None,
-            },
-            "client",
-        )
-        .await
-        .expect_err("delivery with missing Planned check CHK-01 must fail");
-    assert_ne!(err.code, WorkflowBoardRequestErrorCode::PlanNotApproved);
-    assert_ne!(err.code, WorkflowBoardRequestErrorCode::SpecNotApproved);
+#[cfg(windows)]
+async fn verify_ship_publication_recovery(
+    orchestrator: &legion_orchestrator::Orchestrator,
+    board: &legion_server_runtime::ProjectWorkflowBoardService,
+    card: &legion_contracts::ids::WorkflowCardId,
+    revision: u64,
+    path: &Path,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(3)
+        .open(path)?;
+    let error=board.record_manual_acceptance(&serde_json::from_value(serde_json::json!({
+        "cardId":card,"expectedRevision":revision,"criterionId":"AC-01","verdict":"pass","note":"Inspect durable publication recovery"
+    }))?,"client").await.expect_err("Windows sharing must block publication after staging");
+    assert!(error.message.contains("publish staged workflow artifact"));
+    drop(locked);
+    let conn = orchestrator.sink().db().lock().map_err(|_| "db lock")?;
+    let current: i64 = conn.query_row(
+        "SELECT revision FROM workflow_board_cards WHERE card_id=?1",
+        [card.as_str()],
+        |row| row.get(0),
+    )?;
+    assert_eq!(current, i64::try_from(revision)? + 1);
+    let report =
+        legion_server_runtime::reconcile_incomplete_write_journal(&conn, "2026-12-12T00:00:00Z")?;
+    assert_eq!(report.committed, 1);
+    let pending:i64=conn.query_row("SELECT COUNT(*) FROM workflow_board_write_journal WHERE card_id=?1 AND status NOT IN ('committed','rolled_back')",[card.as_str()],|row|row.get(0))?;
+    assert_eq!(pending, 0);
     assert_eq!(
-        err.code,
-        WorkflowBoardRequestErrorCode::InvalidStageTransition
+        serde_json::from_slice::<serde_json::Value>(&fs::read(path)?)?["revision"],
+        current
     );
-    Ok(())
+    Ok(u64::try_from(current)?)
 }

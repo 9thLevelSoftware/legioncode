@@ -1969,7 +1969,7 @@ it.live(
 );
 
 it.live(
-  "[F17-T1-3] Tier 1 (Gated): review findings block Ship until human resolves via workflowBoard.resolveFinding",
+  "[F17-T1-3] Tier 1 (Gated): review findings block Ship until human qualifies current-scope risk",
   () =>
     runHarnessEffect({ seedGitWorkspace: true }, async (harness) => {
       await assertM3ExecuteShipCapability(harness);
@@ -2006,14 +2006,23 @@ it.live(
         ["WorkflowBoardRequestError", "finding"],
       );
 
-      const resolved = (await harness.rpc.callUnary("workflowBoard.resolveFinding", {
+      const remediation = (await harness.rpc.callUnary("workflowBoard.getReviewRemediation", {
+        projectId: "proj-f17-find",
         cardId: card.cardId,
-        expectedRevision: detail.revision,
+      })) as { readonly cardRevision: number; readonly subjectDigest: string };
+      const resolved = (await harness.rpc.callUnary("workflowBoard.qualifyReviewFinding", {
+        projectId: "proj-f17-find",
+        cardId: card.cardId,
+        expectedRevision: remediation.cardRevision,
+        expectedSubjectDigest: remediation.subjectDigest,
+        commandId: "qualify-f17-finding-risk",
         findingId: findings[0]!.id,
-        disposition: "accept_risk",
-        reason: "Accepted by operator",
-      })) as { readonly revision: number };
-      assert.isTrue(resolved.revision > detail.revision);
+        disposition: "acceptRisk",
+        reason: "Accepted by operator after inspecting the current source",
+        scope: "The current accepted Spec, Plan, and source for this finding",
+        checkReceiptIds: [],
+      })) as { readonly qualificationDigest: string };
+      assert.isTrue(resolved.qualificationDigest.length > 0);
 
       const after = await getCard(harness.rpc, card.cardId);
       const afterFinding = after.reviewReport?.findings.find((f) => f.id === findings[0]!.id);

@@ -1,3 +1,4 @@
+import { createDirectoryLink } from "@legioncode/shared/testing/symlinks";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -372,7 +373,7 @@ it.effect("still knows No project when its folder is the target of a symlinked S
       const root = yield* requireRoot;
       const target = path.join(baseDir, "visible-chats");
       yield* fileSystem.makeDirectory(target);
-      yield* fileSystem.symlink(target, root);
+      yield* Effect.promise(() => createDirectoryLink(target, root));
       const { projectId } = yield* scratch.ensureScratchProject;
       yield* projects.update({
         commandId: CommandId.make("command:point-at-target"),

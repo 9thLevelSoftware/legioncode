@@ -31,7 +31,7 @@ impl Default for RtfState {
 
 pub(crate) fn extract_rtf_parts(
     bytes: &[u8],
-    parts: &mut Vec<TextPart>,
+    parts: &mut crate::doc_extractor::OutputAccumulator,
 ) -> Result<(), DocInternalErr> {
     if !bytes.starts_with(br"{\rtf") {
         return Err(DocInternalErr::InvalidFormat(
@@ -98,7 +98,7 @@ fn handle_rtf_backslash(
     fonts: &mut HashMap<i64, u16>,
     default_font: &mut i64,
     fallback: &mut usize,
-    parts: &mut Vec<TextPart>,
+    parts: &mut crate::doc_extractor::OutputAccumulator,
 ) -> Result<(), DocInternalErr> {
     let hidden = state.skip || state.deleted;
     *idx += 1;
@@ -169,7 +169,7 @@ fn apply_rtf_control(
     fonts: &mut HashMap<i64, u16>,
     default_font: &mut i64,
     fallback: &mut usize,
-    parts: &mut Vec<TextPart>,
+    parts: &mut crate::doc_extractor::OutputAccumulator,
 ) -> Result<(), DocInternalErr> {
     let hidden = state.skip || state.deleted;
     let value = param.unwrap_or(0);
@@ -238,7 +238,7 @@ fn apply_rtf_control(
     Ok(())
 }
 
-fn push_char(ch: char, parts: &mut Vec<TextPart>) {
+fn push_char(ch: char, parts: &mut crate::doc_extractor::OutputAccumulator) {
     let mut buf = [0u8; 4];
     parts.push(TextPart::Text(ch.encode_utf8(&mut buf).to_owned()));
 }

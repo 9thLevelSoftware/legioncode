@@ -173,12 +173,12 @@ mod tests {
         );
         assert_eq!(base["cards"], json!([]));
         std::fs::write(source, "export const tileFixture = 100;").expect("updated checkout");
-        let stale = assert_err_tag(
+        let stale_error = assert_err_tag(
             route(&state, "workflowBoard.tileValidate", input).await,
             "TileAssistantError",
             "stale",
         );
-        assert_eq!(stale["code"], "stale_context");
+        assert_eq!(stale_error["code"], "stale_context");
     }
 
     #[tokio::test]

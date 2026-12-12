@@ -20,7 +20,8 @@ use legion_persistence::workflow_board_repo::{
 use uuid::Uuid;
 
 use crate::outbox_state::utc_now_iso;
-use crate::workflow_board_checks::sync_card_json_file;
+#[path = "workflow_board_ship_journal.rs"]
+mod journal;
 use crate::workflow_board_diff::get_card_diff_impl;
 use crate::workflow_board_fs::{
     ensure_confined_card_dir, resolve_card_workspace_root, validate_safe_card_id,
@@ -84,23 +85,24 @@ pub(crate) async fn resolve_finding_impl(
     let ws_root = resolve_card_workspace_root(&conn, &current.planning.card_detail.card)?;
     let card_dir = ensure_confined_card_dir(&ws_root, card_id)?;
     let rev_id = format!("rev-{}", Uuid::new_v4().simple());
-    let updated = resolve_finding(
-        &conn,
-        &ResolveFindingInput {
-            card_id,
-            revision_id: &rev_id,
-            expected_revision: expected_rev_i64,
-            review_id: input.review_id.as_deref(),
-            finding_id: input.finding_id.trim(),
-            disposition: &disp_str,
-            reason: input.reason.as_deref(),
-            resolved_by,
-        },
-        &now_iso,
-    )
-    .map_err(map_repo_err)?;
+    let updated = journal::commit(&conn, &card_dir, &now_iso, &notify_project, |tx| {
+        resolve_finding(
+            tx,
+            &ResolveFindingInput {
+                card_id,
+                revision_id: &rev_id,
+                expected_revision: expected_rev_i64,
+                review_id: input.review_id.as_deref(),
+                finding_id: input.finding_id.trim(),
+                disposition: &disp_str,
+                reason: input.reason.as_deref(),
+                resolved_by,
+            },
+            &now_iso,
+        )
+        .map_err(map_repo_err)
+    })?;
 
-    sync_card_json_file(&card_dir, &updated.planning.card_detail.card)?;
     notify_project(&updated.planning.card_detail.card.project_id);
     let detail = load_hydrated_card_detail(&conn, &ws_root, card_id)?;
     let review_report = detail
@@ -195,29 +197,29 @@ pub(crate) async fn record_manual_acceptance_impl(
     }
 
     let rev_id = format!("rev-{}", Uuid::new_v4().simple());
-    let updated = persist_manual_observation(
-        &conn,
-        &RecordManualAcceptanceInput {
-            expected_procedure_digest: input.expected_procedure_digest.as_deref(),
-            boundary: input.boundary.as_ref().and_then(enum_as_str).as_deref(),
-            applicability_observation: input.applicability_observation.as_deref(),
-            card_id,
-            revision_id: &rev_id,
-            expected_revision: expected_rev_i64,
-            criterion_id: input.criterion_id.trim(),
-            verdict: &verdict_str,
-            note: input.note.as_deref(),
-            evidence_ref: input.evidence_ref.as_deref(),
-            evidence_digest: input.evidence_digest.as_deref(),
-            expected_product_snapshot_digest: input.expected_product_snapshot_digest.as_deref(),
-            observed_by,
-        },
-        &ws_root,
-        session,
-        &now_iso,
-    )?;
-
-    sync_card_json_file(&card_dir, &updated.planning.card_detail.card)?;
+    let updated = journal::commit(&conn, &card_dir, &now_iso, &notify_project, |tx| {
+        persist_manual_observation(
+            tx,
+            &RecordManualAcceptanceInput {
+                expected_procedure_digest: input.expected_procedure_digest.as_deref(),
+                boundary: input.boundary.as_ref().and_then(enum_as_str).as_deref(),
+                applicability_observation: input.applicability_observation.as_deref(),
+                card_id,
+                revision_id: &rev_id,
+                expected_revision: expected_rev_i64,
+                criterion_id: input.criterion_id.trim(),
+                verdict: &verdict_str,
+                note: input.note.as_deref(),
+                evidence_ref: input.evidence_ref.as_deref(),
+                evidence_digest: input.evidence_digest.as_deref(),
+                expected_product_snapshot_digest: input.expected_product_snapshot_digest.as_deref(),
+                observed_by,
+            },
+            &ws_root,
+            session,
+            &now_iso,
+        )
+    })?;
     notify_project(&updated.planning.card_detail.card.project_id);
     let detail = load_hydrated_card_detail(&conn, &ws_root, card_id)?;
     let observation = detail
@@ -306,27 +308,28 @@ pub(crate) async fn approve_delivery_impl(
     let rev_id = format!("rev-{}", Uuid::new_v4().simple());
     let app_id = format!("apr-{}", Uuid::new_v4().simple());
     let del_id = format!("del-{}", Uuid::new_v4().simple());
-    let updated = persist_delivery_approval(
-        &conn,
-        &ApproveDeliveryInput {
-            card_id,
-            revision_id: &rev_id,
-            approval_id: &app_id,
-            delivery_receipt_id: &del_id,
-            expected_revision: expected_rev_i64,
-            expected_product_snapshot_digest: input.expected_product_snapshot_digest.as_deref(),
-            commit_sha: commit_sha.as_deref(),
-            diff_digest: diff_digest.as_deref(),
-            note: input.note.as_deref(),
-            approved_by,
-        },
-        session,
-        &now_iso,
-        &ws_root,
-        commit_proof.as_ref(),
-        component_asset_catalog,
-    )?;
-    sync_card_json_file(&card_dir, &updated.planning.card_detail.card)?;
+    let updated = journal::commit(&conn, &card_dir, &now_iso, &notify_project, |tx| {
+        persist_delivery_approval(
+            tx,
+            &ApproveDeliveryInput {
+                card_id,
+                revision_id: &rev_id,
+                approval_id: &app_id,
+                delivery_receipt_id: &del_id,
+                expected_revision: expected_rev_i64,
+                expected_product_snapshot_digest: input.expected_product_snapshot_digest.as_deref(),
+                commit_sha: commit_sha.as_deref(),
+                diff_digest: diff_digest.as_deref(),
+                note: input.note.as_deref(),
+                approved_by,
+            },
+            session,
+            &now_iso,
+            &ws_root,
+            commit_proof.as_ref(),
+            component_asset_catalog,
+        )
+    })?;
 
     let delivery_approval = recorded_delivery_approval(&updated, &app_id)?;
 
@@ -371,16 +374,17 @@ fn persist_manual_observation(
     session: Option<&str>,
     now: &str,
 ) -> Result<CardExecutionDetail, WorkflowBoardRequestError> {
-    crate::workflow_board_cli_source_guard::with_current(conn, input.card_id, root, |tx| {
-        require_acceptance_session(
-            tx,
-            input.card_id,
-            input.criterion_id,
-            input.observed_by,
-            session,
-        )?;
-        record_manual_acceptance(tx, input, now).map_err(map_repo_err)
-    })
+    crate::workflow_board_cli_source_guard::require_current(conn, input.card_id, root)?;
+    require_acceptance_session(
+        conn,
+        input.card_id,
+        input.criterion_id,
+        input.observed_by,
+        session,
+    )?;
+    let result = record_manual_acceptance(conn, input, now).map_err(map_repo_err)?;
+    crate::workflow_board_cli_source_guard::require_current(conn, input.card_id, root)?;
+    Ok(result)
 }
 
 fn persist_delivery_approval(
@@ -392,16 +396,14 @@ fn persist_delivery_approval(
     proof: Option<&crate::workflow_board_delivery_commit::CapturedCommit>,
     component_asset_catalog: Option<&std::path::Path>,
 ) -> Result<CardExecutionDetail, WorkflowBoardRequestError> {
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|error| internal(error.to_string()))?;
-    crate::workflow_board_approvals::require_approval_session(&tx, input.approved_by, session)?;
-    crate::workflow_board_cli_source_guard::require_current(&tx, input.card_id, root)?;
-    let card = get_card_detail(&tx, input.card_id)
+    let tx = conn;
+    crate::workflow_board_approvals::require_approval_session(tx, input.approved_by, session)?;
+    crate::workflow_board_cli_source_guard::require_current(tx, input.card_id, root)?;
+    let card = get_card_detail(tx, input.card_id)
         .map_err(map_repo_err)?
         .card;
     crate::workflow_board_cli_component_assurance::require_delivery_current(
-        &tx,
+        tx,
         component_asset_catalog,
         &card,
     )?;
@@ -413,17 +415,16 @@ fn persist_delivery_approval(
             source_digest: &proof.source_digest,
         }
     });
-    legion_persistence::workflow_board_repo::delivery_commit_proofs::approve_delivery_with_commit_proof(&tx,input,bound.as_ref(),now_iso).map_err(map_repo_err)?;
-    crate::workflow_board_approvals::record_approval_session(&tx, input.approval_id, session)?;
-    let detail = get_card_execution_detail(&tx, input.card_id).map_err(map_repo_err)?;
+    legion_persistence::workflow_board_repo::delivery_commit_proofs::approve_delivery_with_commit_proof(tx,input,bound.as_ref(),now_iso).map_err(map_repo_err)?;
+    crate::workflow_board_approvals::record_approval_session(tx, input.approval_id, session)?;
+    let detail = get_card_execution_detail(tx, input.card_id).map_err(map_repo_err)?;
     crate::workflow_board_delivery_commit::ensure_current(root, proof)?;
-    crate::workflow_board_cli_source_guard::require_current(&tx, input.card_id, root)?;
+    crate::workflow_board_cli_source_guard::require_current(tx, input.card_id, root)?;
     crate::workflow_board_cli_component_assurance::require_delivery_current(
-        &tx,
+        tx,
         component_asset_catalog,
         &card,
     )?;
-    tx.commit().map_err(|error| internal(error.to_string()))?;
     Ok(detail)
 }
 

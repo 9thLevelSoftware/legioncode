@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect FileSystem cannot request Windows junctions.
+import * as NodeFSP from "node:fs/promises";
 import { ProviderDriverKind, type CodexSettings } from "@legioncode/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -249,20 +251,25 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     linkPath: link,
   });
 
-  const createLink = input.fileSystem.symlink(target, link).pipe(
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        new CodexShadowHomeFileSystemError({
-          sharedHomePath: input.sharedHomePath,
-          effectiveHomePath: input.effectiveHomePath,
-          operation: "symlink",
-          path: link,
-          targetPath: target,
-          entryName: input.entryName,
-          cause,
-        }),
-    }),
-  );
+  const linkError = (cause: unknown) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation: "symlink",
+      path: link,
+      targetPath: target,
+      entryName: input.entryName,
+      cause,
+    });
+  // Directory junctions work without the Windows file-symlink privilege.
+  const createLink =
+    (yield* HostProcess.Platform) === "win32" &&
+    KNOWN_SHARED_DIRECTORIES.some((name) => name === input.entryName)
+      ? Effect.tryPromise({
+          try: () => NodeFSP.symlink(target, link, "junction"),
+          catch: linkError,
+        })
+      : input.fileSystem.symlink(target, link).pipe(Effect.mapError(linkError));
 
   if (state._tag === "NotSymlink") {
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {

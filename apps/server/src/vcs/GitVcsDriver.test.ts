@@ -213,6 +213,9 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
       const server = yield* Effect.acquireRelease(
         Effect.sync(() =>
           NodeNet.createServer((socket) => {
+            socket.on("error", (error: NodeJS.ErrnoException) => {
+              if (error.code !== "ECONNRESET") throw error;
+            });
             sockets.add(socket);
             connected.resolve(socket);
             // Git can run the filter again while refreshing the staged entry.
@@ -270,12 +273,16 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
           ),
         ),
       );
-      const packs = (yield* fs.readDirectory(path.join(objectDirectory, "pack"))).filter(
+      const bulkDirectory = (yield* fs.readDirectory(objectDirectory)).find((name) =>
+        name.startsWith("tmp_objdir-bulk-fsync-"),
+      );
+      const packDirectory = path.join(objectDirectory, bulkDirectory ?? "", "pack");
+      const packs = (yield* fs.readDirectory(packDirectory)).filter(
         (name) => name.startsWith("tmp_pack_") && name !== "tmp_pack_other_operation",
       );
       assert.strictEqual(packs.length, 1);
       assert.isAbove(
-        Number((yield* fs.stat(path.join(objectDirectory, "pack", packs[0]!))).size),
+        Number((yield* fs.stat(path.join(packDirectory, packs[0]!))).size),
         1024 * 1024,
       );
       // An overlapping capture publishes the same large blob while the first
@@ -319,7 +326,7 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
         sharedPackBytes,
       );
       assert.strictEqual((yield* git(["rev-parse", concurrentRef])).stdout, concurrentOid);
-      assert.isFalse(yield* fs.exists(path.join(objectDirectory, "pack", packs[0]!)));
+      assert.isFalse(yield* fs.exists(path.join(packDirectory, packs[0]!)));
       assert.isFalse(yield* fs.exists(objectDirectory));
       assert.strictEqual(yield* fs.readFileString(sharedPack), "owned by another Git operation");
       if (stop !== "success")

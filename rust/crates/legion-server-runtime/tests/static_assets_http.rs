@@ -160,6 +160,15 @@ async fn static_assets_router_handles_spa_csp_etag_ranges_and_traversal() -> Tes
     let (base_url, logs_dir, _srv) = spawn_static_server(root.to_path_buf()).await?;
     let client = reqwest::Client::new();
     verify_spa_and_csp(&client, &base_url).await?;
+    let board = format!("{base_url}/projects/env%3AD%3A%5CAudit%20Project/board");
+    let page = client.get(&board).send().await?;
+    assert_eq!(page.status(), 200);
+    assert!(page.text().await?.contains("<body>SPA</body>"));
+    assert_eq!(client.head(&board).send().await?.status(), 200);
+    for bad in ["..%5Coutside", "%00", "C%3A%5C..%5Cescape"] {
+        let url = format!("{base_url}/projects/{bad}/board");
+        assert_eq!(client.get(url).send().await?.status(), 400);
+    }
     verify_etag_ranges_and_traversal(&client, &base_url).await?;
     let _ = std::fs::remove_dir_all(&logs_dir);
     Ok(())

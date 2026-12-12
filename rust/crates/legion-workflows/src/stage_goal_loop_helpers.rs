@@ -206,13 +206,12 @@ pub(crate) fn interpret_evaluator_verdict(val: &Value) -> (bool, String, Vec<Str
         let findings = val
             .get("findings")
             .and_then(Value::as_array)
-            .map(|arr| {
+            .map_or_default(|arr| {
                 arr.iter()
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         return (passed, summary, findings);
     }
     if let Value::String(s) = val {

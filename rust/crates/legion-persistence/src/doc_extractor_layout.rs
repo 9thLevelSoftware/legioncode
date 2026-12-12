@@ -6,7 +6,7 @@ use crate::doc_extractor_xml::{TextPart, XmlChild, XmlNode, is_hidden_tag};
 
 pub(crate) fn emit_paragraphs(
     node: &XmlNode,
-    out: &mut Vec<TextPart>,
+    out: &mut crate::doc_extractor::OutputAccumulator,
 ) -> Result<(), DocInternalErr> {
     if is_hidden_tag(&node.name) {
         return Ok(());
@@ -66,7 +66,7 @@ fn heading_level(node: &XmlNode) -> usize {
         .and_then(|el| el.attrs.get("val"))
         .map_or("", String::as_str);
     if style.len() == "Heading1".len()
-        && style[..7].eq_ignore_ascii_case("heading")
+        && style.as_bytes()[..7].eq_ignore_ascii_case(b"heading")
         && let Some(b @ b'1'..=b'6') = style.as_bytes().get(7)
     {
         return usize::from(b - b'0');
@@ -74,7 +74,10 @@ fn heading_level(node: &XmlNode) -> usize {
     0
 }
 
-pub(crate) fn emit_table(node: &XmlNode, out: &mut Vec<TextPart>) -> Result<(), DocInternalErr> {
+pub(crate) fn emit_table(
+    node: &XmlNode,
+    out: &mut crate::doc_extractor::OutputAccumulator,
+) -> Result<(), DocInternalErr> {
     let mut rows = Vec::new();
     all_matching(node, &["tr", "table-row"], &mut rows);
     let mut row_count = 0usize;
@@ -107,6 +110,7 @@ pub(crate) fn emit_table(node: &XmlNode, out: &mut Vec<TextPart>) -> Result<(), 
                         .map(String::as_str),
                 )?;
                 for _ in 0..count {
+                    out.check_budget()?;
                     if column >= 512 {
                         return Err(DocInternalErr::Truncated);
                     }

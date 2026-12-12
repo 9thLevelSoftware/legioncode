@@ -122,6 +122,10 @@ fn authenticated_binding_is_immutable_and_current_head_uses_exact_cas() -> TestR
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises one claim from uncertain process state through exact owner settlement"
+)]
 fn claim_fences_unknown_process_and_only_exact_native_owner_settles() -> TestResult {
     let store = SqliteStore::open_in_memory()?;
     let conn = store.connection();

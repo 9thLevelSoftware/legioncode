@@ -998,7 +998,7 @@ describe("workflowBoardE2eBoardNav (F1–F3)", () => {
       ["spec-1", "Continue guided exploration"],
       ["spec-2", "Approve spec"],
       ["plan-1", "Open Plan thread"],
-      ["exec-1", "Review for delivery"],
+      ["exec-1", "Review for acceptance"],
     ] as const) {
       expect(findCardElement(cardId).textContent).toContain(label);
     }
@@ -1036,7 +1036,7 @@ describe("workflowBoardE2eBoardNav (F1–F3)", () => {
 
     const completed = page.getByRole("region", { name: "Completed cards" });
     await expect.element(completed.getByText("Shipped feature")).toBeVisible();
-    await completed.getByRole("button", { name: "Shipped only" }).click();
+    await completed.getByRole("button", { name: "Accepted only" }).click();
     await expect.element(completed.getByText("Shipped feature")).toBeVisible();
   });
 

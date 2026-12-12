@@ -121,9 +121,15 @@ export function makeBoardServerConfigFixture(
 export async function withDesktopViewport(width = 1280, height = 800): Promise<AsyncDisposable> {
   const prevWidth = window.innerWidth;
   const prevHeight = window.innerHeight;
+  const previousView = localStorage.getItem("legioncode:workspace:view");
+  localStorage.setItem("legioncode:workspace:view", "board");
   await browserPage.viewport(width, height);
   return {
-    [Symbol.asyncDispose]: () => browserPage.viewport(prevWidth, prevHeight),
+    [Symbol.asyncDispose]: async () => {
+      if (previousView === null) localStorage.removeItem("legioncode:workspace:view");
+      else localStorage.setItem("legioncode:workspace:view", previousView);
+      await browserPage.viewport(prevWidth, prevHeight);
+    },
   };
 }
 

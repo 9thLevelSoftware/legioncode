@@ -137,7 +137,7 @@ describe("cachedTestTasks", () => {
       await NodeFSP.symlink(
         NodePath.join(root, "node_modules/vite-plus"),
         NodePath.join(directory, "node_modules/vite-plus"),
-        "dir",
+        "junction",
       );
       await NodeFSP.writeFile(NodePath.join(directory, "package.json"), '{"type":"module"}');
       await NodeFSP.writeFile(

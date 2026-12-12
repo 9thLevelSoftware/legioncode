@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import {
   WorkflowCardId,
   type EnvironmentId,
@@ -84,38 +85,43 @@ function FeatureCreation(props: TileFeatureReviewProps & { readonly feature: Til
       appAtomRegistry.refresh(atom);
       return AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true });
     };
-    try {
-      const base = await Effect.runPromise(
-        Effect.all({
-          cards: Effect.forEach(ids, readCard, { concurrency: "unbounded" }),
-          product: needsProduct
-            ? AtomRegistry.getResult(
-                appAtomRegistry,
-                workflowBoard.productTarget({
-                  environmentId: props.environmentId,
-                  input: { projectId: props.projectId },
-                }),
-                { suspendOnWaiting: true },
-              )
-            : Effect.undefined,
-          design: needsDesign
-            ? AtomRegistry.getResult(
-                appAtomRegistry,
-                workflowBoard.design({
-                  environmentId: props.environmentId,
-                  input: { projectId: props.projectId },
-                }),
-                { suspendOnWaiting: true },
-              )
-            : Effect.undefined,
-        }),
-      );
-      finish(base, id);
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
-    }
+    return runWithCleanup(
+      async () => {
+        try {
+          const base = await Effect.runPromise(
+            Effect.all({
+              cards: Effect.forEach(ids, readCard, { concurrency: "unbounded" }),
+              product: needsProduct
+                ? AtomRegistry.getResult(
+                    appAtomRegistry,
+                    workflowBoard.productTarget({
+                      environmentId: props.environmentId,
+                      input: { projectId: props.projectId },
+                    }),
+                    { suspendOnWaiting: true },
+                  )
+                : Effect.undefined,
+              design: needsDesign
+                ? AtomRegistry.getResult(
+                    appAtomRegistry,
+                    workflowBoard.design({
+                      environmentId: props.environmentId,
+                      input: { projectId: props.projectId },
+                    }),
+                    { suspendOnWaiting: true },
+                  )
+                : Effect.undefined,
+            }),
+          );
+          finish(base, id);
+        } catch {
+          setFailed(true);
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
   if (createdId === null)
     return (

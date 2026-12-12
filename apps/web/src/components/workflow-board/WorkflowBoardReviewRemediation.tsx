@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import type {
@@ -385,19 +386,22 @@ export function WorkflowBoardReviewRemediation(props: {
     inFlight.current = true;
     setPending(true);
     setError(null);
-    try {
-      const result = await qualify({ environmentId, input });
-      if (result._tag === "Failure")
-        setError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not record the current remediation qualification."),
-        );
-      else setRecorded(result.value.qualificationDigest);
-      query.refresh();
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await qualify({ environmentId, input });
+        if (result._tag === "Failure")
+          setError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not record the current remediation qualification."),
+          );
+        else setRecorded(result.value.qualificationDigest);
+        query.refresh();
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   };
   return (
     <section

@@ -5,6 +5,7 @@ use legion_contracts::policy::ManagedPolicySummary;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use validation::Reference;
@@ -12,6 +13,13 @@ use validation::Reference;
 #[cfg(test)]
 mod tests;
 mod validation;
+
+struct Cancellation(Arc<AtomicBool>);
+impl Drop for Cancellation {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
 
 const INSTRUCTIONS: &str = include_str!("tile_assistant/prompt.txt");
 const MAX_PROMPT: usize = 384 * 1024;
@@ -216,9 +224,17 @@ async fn generate(
 async fn blocking(
     f: impl FnOnce() -> Result<Value, String> + Send + 'static,
 ) -> Result<Value, String> {
-    tokio::task::spawn_blocking(f)
+    static CAPTURES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = CAPTURES
+        .acquire()
         .await
-        .map_err(|_| "internal_error: Could not read tile context.")?
+        .map_err(|_| "internal_error: Tile context capture is unavailable.")?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        f()
+    })
+    .await
+    .map_err(|_| "internal_error: Could not read tile context.")?
 }
 
 pub async fn run(
@@ -239,34 +255,40 @@ pub async fn run(
     {
         return Err("Invalid or oversized tile request.".into());
     }
-    let service = TileContextService::new(db, cache_root);
-    if validate {
-        return blocking(move || {
-            let snapshot = service.validation_snapshot(&payload)?;
-            let proposal = &payload["proposal"];
-            let owners = validation::check(proposal, &snapshot, &payload["tile"])?;
-            TileContextService::draft_base(&snapshot, &owners.cards, owners.product, owners.design)
-        })
-        .await;
-    }
-    let messages = array(&payload["messages"]);
-    if messages.is_empty()
-        || messages.iter().any(|v| {
-            !v.as_str()
-                .is_some_and(|s| !s.trim().is_empty() && s.len() <= 32768)
-        })
-        || !payload["modelSelection"]["instanceId"].is_string()
-        || !payload["modelSelection"]["model"].is_string()
-    {
-        return Err("Choose a model and enter a request.".into());
-    }
-    let svc = service.clone();
-    let data = payload.clone();
-    let snapshot = blocking(move || svc.snapshot(&data)).await?;
-    tokio::time::timeout(
-        Duration::from_secs(240),
-        generate(service, settings_path, payload, snapshot, policy),
-    )
+    let cancellation = Cancellation(Arc::new(AtomicBool::new(false)));
+    let service =
+        TileContextService::new(db, cache_root).with_cancellation(Arc::clone(&cancellation.0));
+    tokio::time::timeout(Duration::from_secs(240), async move {
+        if validate {
+            return blocking(move || {
+                let snapshot = service.validation_snapshot(&payload)?;
+                let proposal = &payload["proposal"];
+                let owners = validation::check(proposal, &snapshot, &payload["tile"])?;
+                TileContextService::draft_base(
+                    &snapshot,
+                    &owners.cards,
+                    owners.product,
+                    owners.design,
+                )
+            })
+            .await;
+        }
+        let messages = array(&payload["messages"]);
+        if messages.is_empty()
+            || messages.iter().any(|v| {
+                !v.as_str()
+                    .is_some_and(|s| !s.trim().is_empty() && s.len() <= 32768)
+            })
+            || !payload["modelSelection"]["instanceId"].is_string()
+            || !payload["modelSelection"]["model"].is_string()
+        {
+            return Err("Choose a model and enter a request.".into());
+        }
+        let svc = service.clone();
+        let data = payload.clone();
+        let snapshot = blocking(move || svc.snapshot(&data)).await?;
+        generate(service, settings_path, payload, snapshot, policy).await
+    })
     .await
     .map_err(|_| "provider_failed: The tile request timed out.")?
 }

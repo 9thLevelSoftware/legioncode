@@ -9,6 +9,7 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use legion_contracts::orchestration::RunStatus;
 use legion_providers::drivers::ProviderLaunchSpec;
 use legion_server_runtime::ProviderDriverMode;
@@ -61,6 +62,9 @@ fn run_codex() {
             let accepted = approval.contains("\"approved\"");
             let tail = if accepted { "approved!" } else { "declined!" };
             emit(&format!(r#"{{"method":"item/agentMessage/delta","params":{{"delta":"{tail}","itemId":"i1","turnId":"turn-1"}}}}"#));
+            if line.contains("selected-code-42") && line.contains("data:image/png;base64,YWJj") {
+                emit(r#"{"method":"item/agentMessage/delta","params":{"delta":"image and context received","itemId":"i2","turnId":"turn-1"}}"#);
+            }
             emit(r#"{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":9,"outputTokens":4}}}}"#);
             emit(r#"{"method":"turn/completed","params":{"turn":{"id":"turn-1","status":"completed"}}}"#);
             break;
@@ -93,6 +97,7 @@ fn main() {
 
 pub async fn run_subprocess_tests() -> TestResult {
     let fx = make_orchestrator()?;
+    let mut requests = fx.orchestrator.subscribe();
     let bin = compile_mock_rust_bin(fx.temp_dir.path(), "mock_non_acp", MOCK_NON_ACP_SRC)?;
     let exe = bin.to_string_lossy().into_owned();
     let ws_str = fx.workspace_dir.to_string_lossy().into_owned();
@@ -137,10 +142,36 @@ pub async fn run_subprocess_tests() -> TestResult {
     )
     .await?;
 
+    for (thread, mode) in [
+        (
+            &codex_thr,
+            legion_contracts::policy::RuntimeMode::AutoAcceptEdits,
+        ),
+        (
+            &claude_thr,
+            legion_contracts::policy::RuntimeMode::ApprovalRequired,
+        ),
+    ] {
+        fx.orchestrator
+            .dispatch_now(
+                &legion_contracts::orchestration::OrchestrationCommand::ThreadRuntimeModeSet {
+                    command_id: legion_contracts::ids::CommandId::new(format!("mode-{thread}"))?,
+                    thread_id: thread.clone(),
+                    runtime_mode: mode,
+                },
+            )
+            .await?;
+    }
+
     let worker = fx
         .orchestrator
         .manual_outbox_worker(fx.executor, worker_opts());
-    let stats = worker.drain().await?;
+    let (stats, approvals) = tokio::join!(
+        worker.drain(),
+        super::provider_control::approve_requests(&fx.orchestrator, &mut requests, 2)
+    );
+    approvals?;
+    let stats = stats?;
     assert!(stats.completed >= 4);
 
     let codex_state = fx.orchestrator.load_thread_state(&codex_thr)?;
@@ -151,6 +182,13 @@ pub async fn run_subprocess_tests() -> TestResult {
         "Codex step 1 approved!"
     )?);
 
+    assert!(has_assistant_message_containing(
+        &fx.db,
+        &codex_thr,
+        "image and context received"
+    )?);
+    let native:Option<String>=fx.db.lock().map_err(|_| "db lock")?.query_row("SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') FROM orchestration_v2_projection_provider_threads WHERE thread_id=?1",[codex_thr.as_str()],|r|r.get(0))?;
+    assert_eq!(native.as_deref(), Some("codex-thr-1"));
     let claude_state = fx.orchestrator.load_thread_state(&claude_thr)?;
     assert_eq!(claude_state.runs[0].status, RunStatus::Completed);
     assert!(has_assistant_message_containing(
@@ -164,12 +202,14 @@ pub async fn run_subprocess_tests() -> TestResult {
 #[derive(Clone)]
 struct MockHttpSseState {
     prompt_notify: Arc<Notify>,
+    approval_notify: Arc<Notify>,
 }
 
 async fn spawn_mock_http_sse_server()
 -> Result<(String, tokio::task::JoinHandle<()>), Box<dyn std::error::Error>> {
     let state = Arc::new(MockHttpSseState {
         prompt_notify: Arc::new(Notify::new()),
+        approval_notify: Arc::new(Notify::new()),
     });
     let app = Router::new()
         .route(
@@ -184,17 +224,34 @@ async fn spawn_mock_http_sse_server()
             }),
         )
         .route(
+            "/session/{id}/permissions/{permission}",
+            post(|State(st): State<Arc<MockHttpSseState>>, Json(body): Json<Value>| async move {
+                assert_eq!(body["response"], "once");
+                st.approval_notify.notify_one();
+                Json(json!({}))
+            }),
+        )
+        .route(
             "/event",
             get(|State(st): State<Arc<MockHttpSseState>>| async move {
+                let after_approval = st.clone();
                 let stream = futures_util::stream::once(async move {
                     st.prompt_notify.notified().await;
                     let body = concat!(
-                        "data: {\"type\":\"session.text.delta\",\"data\":{\"delta\":\"OpenCode SSE ok.\"}}\n\n",
-                        "data: {\"type\":\"session.step.ended\",\"data\":{\"tokens\":{\"input\":5,\"output\":3}}}\n\n",
-                        "data: {\"type\":\"session.execution.succeeded\",\"data\":{}}\n\n"
+                        "data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"foreign\",\"delta\":\"FOREIGN\"}}\n\n",
+                        "data: {\"type\":\"session.idle\",\"properties\":{\"sessionID\":\"foreign\"}}\n\n",
+                        "data: {\"type\":\"permission.asked\",\"properties\":{\"sessionID\":\"oc-sess-1\",\"id\":\"permission-1\",\"permission\":\"bash\"}}\n\n"
                     );
                     Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(body.as_bytes()))
-                });
+                }).chain(futures_util::stream::once(async move {
+                    after_approval.approval_notify.notified().await;
+                    let body = concat!(
+                        "data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"oc-sess-1\",\"delta\":\"OpenCode SSE ok.\"}}\n\n",
+                        "data: {\"type\":\"session.step.ended\",\"data\":{\"sessionID\":\"oc-sess-1\",\"tokens\":{\"input\":5,\"output\":3}}}\n\n",
+                        "data: {\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"oc-sess-1\"}}\n\n"
+                    );
+                    Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(body.as_bytes()))
+                }));
                 ([(CONTENT_TYPE, "text/event-stream")], axum::body::Body::from_stream(stream))
                     .into_response()
             }),
@@ -208,6 +265,12 @@ async fn spawn_mock_http_sse_server()
                         "choices": [{ "message": { "content": "Grok Generated Title" } }]
                     }))
                     .into_response();
+                }
+                if body["messages"].to_string().contains("Apply prior requirements") {
+                    let first=body["messages"][0]["content"].as_str().unwrap_or_default();
+                    if !first.contains("prior-req") || !first.contains("selected-code-42") {
+                        return axum::http::StatusCode::UNPROCESSABLE_ENTITY.into_response();
+                    }
                 }
                 let sse = concat!(
                     "data: {\"id\":\"g1\",\"model\":\"grok-4\",\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"Grok SSE reply.\"}}]}\n\n",
@@ -230,6 +293,7 @@ async fn spawn_mock_http_sse_server()
 pub async fn run_http_sse_and_title_tests() -> TestResult {
     let (base_url, srv) = spawn_mock_http_sse_server().await?;
     let fx = make_orchestrator()?;
+    let mut requests = fx.orchestrator.subscribe();
 
     fx.executor.register_driver(
         "opencode",
@@ -274,7 +338,18 @@ pub async fn run_http_sse_and_title_tests() -> TestResult {
     let worker = fx
         .orchestrator
         .manual_outbox_worker(fx.executor, worker_opts());
-    let _ = worker.drain().await?;
+    let (result, approvals) = tokio::join!(
+        worker.drain(),
+        super::provider_control::approve_requests(&fx.orchestrator, &mut requests, 1)
+    );
+    approvals?;
+    result?;
+    fx.orchestrator.dispatch_now(&serde_json::from_value(json!({
+        "type":"message.dispatch","createdBy":"user","creationSource":"web",
+        "threadId":grok_thr.as_str(),"commandId":"history-followup","messageId":"followup","text":"Apply prior requirements",
+        "dispatchMode":{"type":"start_immediately"}
+    }))?).await?;
+    worker.drain().await?;
     srv.abort();
 
     let oc_state = fx.orchestrator.load_thread_state(&oc_thr)?;
@@ -284,8 +359,12 @@ pub async fn run_http_sse_and_title_tests() -> TestResult {
         &oc_thr,
         "OpenCode SSE ok."
     )?);
+    assert!(!has_assistant_message_containing(
+        &fx.db, &oc_thr, "FOREIGN"
+    )?);
 
     let grok_state = fx.orchestrator.load_thread_state(&grok_thr)?;
+    assert_eq!(grok_state.runs[1].status, RunStatus::Completed);
     assert_eq!(grok_state.runs[0].status, RunStatus::Completed);
     assert!(has_assistant_message_containing(
         &fx.db,

@@ -1,3 +1,4 @@
+import { writeFileStringAtomically, isWindowsRenameLock } from "@legioncode/shared/atomicWrite";
 import { tokenizeCliArgs } from "@legioncode/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -231,15 +232,18 @@ export const materializePiLegionMcpExtension = Effect.fn("materializePiLegionMcp
     const dest = piLegionMcpExtensionDestPath(cacheDir);
     const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
     if (existing !== PI_LEGION_MCP_EXTENSION_SOURCE) {
-      // Concurrent pi launches read this file: stage it in a per-call directory
-      // and rename so readers and other writers never see a partial file.
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const stagingDir = yield* fs.makeTempDirectoryScoped({ directory: cacheDir });
-          const staging = `${stagingDir.replace(/\\/g, "/")}/${PI_LEGION_MCP_EXTENSION_FILENAME}`;
-          yield* fs.writeFileString(staging, PI_LEGION_MCP_EXTENSION_SOURCE);
-          yield* fs.rename(staging, dest).pipe(Effect.retry({ times: 3 }));
-        }),
+      yield* writeFileStringAtomically({
+        filePath: dest,
+        contents: PI_LEGION_MCP_EXTENSION_SOURCE,
+      }).pipe(
+        Effect.catchIf(isWindowsRenameLock, (error) =>
+          fs.readFileString(dest).pipe(
+            Effect.orElseSucceed(() => ""),
+            Effect.flatMap((contents) =>
+              contents === PI_LEGION_MCP_EXTENSION_SOURCE ? Effect.void : Effect.fail(error),
+            ),
+          ),
+        ),
       );
     }
     return dest;

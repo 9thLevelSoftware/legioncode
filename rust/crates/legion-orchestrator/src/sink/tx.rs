@@ -3,6 +3,7 @@
 use std::sync::{Arc, MutexGuard};
 
 use legion_contracts::ids::CommandId;
+use legion_contracts::orchestration::{DomainEventPayload, RunStatus};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::outbox::{OutboxSignal, enqueue_effects};
@@ -252,6 +253,18 @@ pub(crate) fn commit_command_on_conn(
     insert_receipt(conn, &receipt)?;
     if !input.outbox_effects.is_empty() {
         enqueue_effects(conn, &input.outbox_effects, &input.now_iso)?;
+    }
+    for event in &input.events {
+        if let DomainEventPayload::RunUpdated { run, .. } = &event.payload
+            && matches!(run.status, RunStatus::Interrupted | RunStatus::Cancelled)
+        {
+            crate::outbox::store::cancel_pending_turn_starts(
+                conn,
+                &event.thread_id,
+                &run.id,
+                &input.now_iso,
+            )?;
+        }
     }
     batch.push_events(&persisted);
     batch.add_outbox_wakeups(input.outbox_effects.len());

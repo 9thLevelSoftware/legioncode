@@ -112,19 +112,17 @@ async fn f17_t1_3_review_findings_block_ship_until_human_disposition() -> TestRe
     )
     .await?;
     let fid = findings[0]["id"].as_str().ok_or("missing finding id")?;
-    let resolved = ws
-        .call_ok(
-            &next_id("rf"),
-            "workflowBoard.resolveFinding",
-            json!({
-                "cardId": card_id, "expectedRevision": card["revision"], "findingId": fid,
-                "disposition": "accept_risk", "reason": "Accepted"
-            }),
-        )
-        .await?;
+    qualify_risk(&mut ws, "proj-f17-3", &card_id, fid).await?;
+    let resolved = get_card(&mut ws, &card_id).await?;
     assert!(resolved["revision"].as_i64().unwrap_or(0) > card["revision"].as_i64().unwrap_or(0));
-    assert_eq!(resolved["finding"]["status"], "resolved");
-    assert_eq!(resolved["finding"]["disposition"], "accept_risk");
+    assert_eq!(
+        resolved["reviewReport"]["findings"][0]["status"],
+        "resolved"
+    );
+    assert_eq!(
+        resolved["reviewReport"]["findings"][0]["disposition"],
+        "accept_risk"
+    );
     Ok(())
 }
 
@@ -151,16 +149,7 @@ async fn f17_t1_4_resolve_finding_disposition_persists_across_restart() -> TestR
     let fid = before["reviewReport"]["findings"][0]["id"]
         .as_str()
         .ok_or("missing finding id")?;
-    let _ = ws
-        .call_ok(
-            &next_id("res"),
-            "workflowBoard.resolveFinding",
-            json!({
-                "cardId": card_id, "expectedRevision": before["revision"], "findingId": fid,
-                "disposition": "accept_risk", "reason": "Persisted across restart"
-            }),
-        )
-        .await?;
+    qualify_risk(&mut ws, "proj-f17-4", &card_id, fid).await?;
     drop(ws);
     h.restart_server()?;
     let tok2 = h.pair_client("f17-t1-4b", None).await?;
@@ -405,5 +394,30 @@ async fn f17_t2_5_return_from_review_to_execute_preserves_findings_history() -> 
         "WorkflowBoardRequestError",
     )
     .await?;
+    Ok(())
+}
+
+async fn qualify_risk(
+    ws: &mut OpaqueWsClient,
+    project: &str,
+    card: &str,
+    finding: &str,
+) -> TestResult<()> {
+    let scope = json!({"projectId":project,"cardId":card});
+    let current = ws
+        .call_ok(
+            &next_id("remediation"),
+            "workflowBoard.getReviewRemediation",
+            scope,
+        )
+        .await?;
+    let qualified=ws.call_ok(&next_id("risk"),"workflowBoard.qualifyReviewFinding",json!({
+        "projectId":project,"cardId":card,"findingId":finding,
+        "expectedRevision":current["cardRevision"],"expectedSubjectDigest":current["subjectDigest"],
+        "commandId":next_id("risk-command"),"disposition":"acceptRisk",
+        "reason":"Accept this reviewed source concern after inspection",
+        "scope":"The current accepted Spec, Plan and source for this finding", "checkReceiptIds":[]
+    })).await?;
+    assert!(qualified["qualificationDigest"].is_string());
     Ok(())
 }

@@ -1303,7 +1303,7 @@ describe("E2E-M5 Tier 3 web browser pairwise combinations", () => {
     const approve = page.getByRole("button", { name: "Approve spec", exact: true });
     await expect.element(approve).toBeDisabled();
     await page.getByRole("button", { name: "Resume exploration" }).click();
-    await expect.element(page.getByText(/: SQLite/)).toBeVisible();
+    await expect.element(page.getByText("SQLite", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Manual fallback", exact: true }).click();
     const submit = page.getByRole("button", { name: "Submit manual fallback" });
     await expect.element(submit).toBeDisabled();
@@ -1536,7 +1536,7 @@ describe("E2E-M5 Tier 3 web browser pairwise combinations", () => {
     await page.getByText(card.title, { exact: true }).click();
     await page.getByRole("tab", { name: "Ship", exact: true }).click();
     await expect
-      .element(page.getByRole("button", { name: "Approve delivery", exact: true }))
+      .element(page.getByRole("button", { name: "Accept change", exact: true }))
       .toBeDisabled();
     for (const [message, destination] of [
       ["Check CHK-1 is stale", "Planned checks & receipts"],
@@ -1942,7 +1942,7 @@ describe("E2E-M5 Tier 4 real-world browser scenarios", () => {
         },
       });
       await page.getByRole("tab", { name: "Ship", exact: true }).click();
-      const approve = page.getByRole("button", { name: "Approve delivery", exact: true });
+      const approve = page.getByRole("button", { name: "Accept change", exact: true });
       await expect.element(approve).toBeEnabled();
       await approve.click();
       await vi.waitFor(() =>
@@ -2353,7 +2353,9 @@ describe("E2E-M5 Tier 4 real-world browser scenarios", () => {
     await using reopened = await mountBoardAppAt(boardHref);
     const completed = reopened.getByRole("region", { name: "Completed cards" });
     await completed.getByText("Cross Surface Ship Card").click();
-    await expect.element(reopened.getByText("Shipped", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(reopened.getByText("Change accepted", { exact: true }).first())
+      .toBeVisible();
     expect(
       board.stub.calls.filter((call) => call.method === WS_METHODS.workflowBoardApproveDelivery),
     ).toHaveLength(0);

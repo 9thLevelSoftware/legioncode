@@ -141,7 +141,7 @@ mod tests {
             "criterionId":"AC-1", "taskIds":["T-1"], "methods":[{"id":"manual-1","kind":"manual","procedure":"Inspect the accepted result.","expectedObservation":"The observed result matches."}], "methodSelection":"sole_method"
         }))?;
         propose(&mut review, &[mapping], &[], &[], None);
-        assert!(review.native_manual_external_procedure_proposals.is_empty());
+        assert_eq!(review.native_manual_external_procedure_proposals, [] as [legion_contracts::workflow_board::WorkflowBoardCliManualExternalProcedureProposal; 0]);
         Ok(())
     }
 }

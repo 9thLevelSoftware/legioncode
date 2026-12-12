@@ -1,8 +1,10 @@
 //! Shared fixtures and helpers for Stage 8 live integration tests.
 
+mod continuity;
 pub mod control_plane;
 pub mod control_plane_srv;
 pub mod preview_cdp;
+mod provider_control;
 pub mod providers;
 
 use std::path::{Path, PathBuf};
@@ -152,13 +154,30 @@ pub async fn dispatch_thread_turn(
         worktree_path: None,
         link_origin: None,
         delegated_from: None,
-        imported_native_thread: None,
+        imported_native_thread: if suffix == "imported" {
+            Some(serde_json::from_value(
+                serde_json::json!({"ref":{"driver":"codex","nativeId":"old-id","strength":"strong"}}),
+            )?)
+        } else {
+            None
+        },
         generate_title: None,
         initial_message: Some(InitialThreadMessage {
             message_id: MessageId::new(format!("msg-{suffix}"))?,
             text: prompt.to_owned(),
-            attachments: Vec::new(),
-            context: None,
+            attachments: if suffix == "codex" {
+                vec![
+                    serde_json::json!({"type":"image","mimeType":"image/png","dataUrl":"data:image/png;base64,YWJj"}),
+                ]
+            } else if suffix == "grok" {
+                vec![
+                    serde_json::json!({"mimeType":"text/plain","name":"req.txt","dataUrl":"data:text/plain;base64,cHJpb3ItcmVx"}),
+                ]
+            } else {
+                Vec::new()
+            },
+            context: matches!(suffix, "codex" | "grok")
+                .then(|| serde_json::json!({"text":"selected-code-42"})),
             title_seed: None,
             scheduled_task_id: None,
             sender_thread_id: None,

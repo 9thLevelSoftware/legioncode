@@ -38,6 +38,7 @@ it.live("loads the CLI with its cache settings only when the command needs it", 
             env: {
               XDG_CACHE_HOME: `${root}/cache`,
               LEGIONCODE_HOME: `${root}/home`,
+              LEGIONCODE_LEGACY_NODE: "1",
               NODE_COMPILE_CACHE: undefined,
               NODE_DISABLE_COMPILE_CACHE: undefined,
               APPIMAGE: "",

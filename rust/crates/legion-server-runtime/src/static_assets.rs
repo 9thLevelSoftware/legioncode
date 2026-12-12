@@ -49,7 +49,22 @@ async fn handle_static_asset(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    let Ok(decoded) = decode_and_validate_url_path(uri.path()) else {
+    // A project key is an opaque route parameter and must never reach filesystem resolution.
+    let board_key = uri
+        .path()
+        .strip_prefix("/projects/")
+        .and_then(|path| path.strip_suffix("/board"))
+        .filter(|key| !key.is_empty() && !key.contains('/'));
+    let path = if let Some(key) = board_key {
+        let normalized = key.replace("%5C", "/").replace("%5c", "/");
+        if decode_and_validate_url_path(&normalized).is_err() {
+            return text_response(StatusCode::BAD_REQUEST, "Invalid static file path");
+        }
+        "/"
+    } else {
+        uri.path()
+    };
+    let Ok(decoded) = decode_and_validate_url_path(path) else {
         return text_response(StatusCode::BAD_REQUEST, "Invalid static file path");
     };
     let is_head = method == Method::HEAD;
@@ -86,6 +101,9 @@ async fn handle_static_asset(
         };
     };
 
+    if board_key.is_some() {
+        return serve_spa_index(&canonical_root, is_head);
+    }
     let normalized = if decoded == "/" {
         "index.html".to_owned()
     } else {

@@ -116,7 +116,16 @@ async fn t3_r03_f8_f22_concurrent_update_spec_vs_approve_spec_cas() -> TestResul
     )
     .await?;
     let cid = created["cardId"].as_str().ok_or("missing cardId")?;
-    let rev = created["revision"].as_i64().ok_or("missing rev")?;
+    let ready = ws_ok(
+        &mut ws1,
+        "workflowBoard.updateSpec",
+        json!({
+            "cardId":cid,"expectedRevision":created["revision"],
+            "acceptanceCriteria":[{"id":"AC-01","text":"Preserve the accepted update."}]
+        }),
+    )
+    .await?;
+    let rev = ready["revision"].as_i64().ok_or("missing rev")?;
     let (r1, r2) = tokio::join!(
         ws_call(
             &mut ws1,

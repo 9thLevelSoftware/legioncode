@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { createDistributionStage } from "./distribution_staging.mjs";
+import { buildWorkerPostgres } from "./build-worker-postgres.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const rustRoot = path.resolve(scriptDir, "..");
@@ -162,7 +164,10 @@ const wantCloudflareWorkers = buildAll || requested.has("cloudflare-workers");
 const wantWasm = buildAll || requested.has("wasm") || wantWebApp || wantCloudflareWorkers;
 
 const target = values.target?.trim() || undefined;
-const outDir = path.resolve(values["out-dir"] || path.join(rustRoot, "dist"));
+const outputDir = path.resolve(values["out-dir"] || path.join(rustRoot, "dist"));
+const distributionStage = createDistributionStage(outputDir, repoRoot);
+const outDir = distributionStage.directory;
+process.on("exit", () => distributionStage.dispose());
 const manifestPath = path.join(rustRoot, "Cargo.toml");
 const version = readWorkspaceVersion();
 const isWindowsTarget = target ? target.includes("windows") : process.platform === "win32";
@@ -327,12 +332,13 @@ if (wantWasm) {
     const workerDir = path.join(outDir, "cloudflare-workers");
     const workerTemplatesDir = path.join(scriptDir, "cloudflare-workers");
     fs.mkdirSync(workerDir, { recursive: true });
-    for (const fileName of ["worker.mjs", "worker_runtime.mjs", "wrangler.toml"]) {
+    for (const fileName of ["worker.mjs", "worker_runtime.mjs", "worker_bindings.mjs", "wrangler.toml"]) {
       copyFileEnsured(path.join(workerTemplatesDir, fileName), path.join(workerDir, fileName));
     }
     for (const fileName of WASM_WEB_FILES) {
       copyFileEnsured(path.join(wasmWebDir, fileName), path.join(workerDir, fileName));
     }
+    await buildWorkerPostgres(workerDir);
   }
 }
 
@@ -347,3 +353,4 @@ if (wantDesktop && (wantWebApp || fs.existsSync(webDistIndex))) {
 }
 
 writeSha256Sums(outDir);
+distributionStage.publish();

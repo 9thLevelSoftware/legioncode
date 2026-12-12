@@ -43,6 +43,20 @@ const LEGACY_AUTH_SCOPES: &[&str] = &[
 
 /// Emits the initial `AuthAccessStreamEvent` snapshot and keeps the subscription open.
 pub(super) async fn stream_auth_access(ctx: &StreamContext) -> RpcExit {
+    let mut changes = ctx.state.runtime_http.access_changes.subscribe();
+    loop {
+        let revision = *changes.borrow_and_update();
+        let result = send_auth_snapshot(ctx, revision).await;
+        if matches!(result, RpcExit::Failure { .. }) {
+            return result;
+        }
+        if changes.changed().await.is_err() || ctx.writer_tx.is_closed() {
+            return RpcExit::Success { value: Value::Null };
+        }
+    }
+}
+
+async fn send_auth_snapshot(ctx: &StreamContext, revision: u64) -> RpcExit {
     let snapshot_res = {
         let now_iso = now_iso_utc();
         let Ok(conn) = ctx.state.runtime_http.db().lock() else {
@@ -123,7 +137,7 @@ pub(super) async fn stream_auth_access(ctx: &StreamContext) -> RpcExit {
 
     let event = json!({
         "version": 1,
-        "revision": 1,
+        "revision": revision + 1,
         "type": "snapshot",
         "payload": {
             "pairingLinks": pairing_links,
@@ -131,9 +145,7 @@ pub(super) async fn stream_auth_access(ctx: &StreamContext) -> RpcExit {
             "connectDevices": connect_devices,
         },
     });
-    if ctx.send_chunk(event).await {
-        std::future::pending::<()>().await;
-    }
+    ctx.send_chunk(event).await;
     RpcExit::Success { value: Value::Null }
 }
 

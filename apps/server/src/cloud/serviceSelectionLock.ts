@@ -37,8 +37,13 @@ export async function acquireServiceSelectionLock(selectionPath: string): Promis
           removeEmptyLock();
         };
       } catch (error) {
-        if (!["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? ""))
-          throw error;
+        const code = (error as NodeJS.ErrnoException).code;
+        const windowsContention =
+          code === "EPERM" &&
+          NodePath.sep === "\\" &&
+          NodeFS.existsSync(lock) &&
+          NodeFS.lstatSync(lock).isDirectory();
+        if (!["EEXIST", "ENOTEMPTY"].includes(code ?? "") && !windowsContention) throw error;
       }
       let owners: string[];
       try {

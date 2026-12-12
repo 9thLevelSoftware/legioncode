@@ -1,9 +1,10 @@
 //! Pure `thread.create` command decision helper including optional `initial_message` bootstrap.
 
-use legion_contracts::ids::RunId;
+use legion_contracts::ids::{ProviderThreadId, RunId};
 use legion_contracts::orchestration::{
     AppThread, ConversationMessage, DomainEvent, DomainEventPayload, InitialThreadMessage,
-    PatchValue, Run, RunStatus, ThreadCreateCommand, ThreadLineage,
+    NativeRefStrength, PatchValue, ProviderRef, ProviderThread, Run, RunStatus,
+    ThreadCreateCommand, ThreadLineage,
 };
 
 use crate::decider::output_ops::validate_output_request_for_message;
@@ -39,7 +40,8 @@ pub(crate) fn decide_thread_create(
             init.output_schema.as_ref(),
         )?;
     }
-    let thread = build_new_thread(cmd, now_iso);
+    let mut thread = build_new_thread(cmd, now_iso);
+    let imported = imported_provider_thread(cmd, &mut thread, now_iso)?;
     let mut events = vec![make_thread_event(
         &cmd.command_id,
         0,
@@ -60,6 +62,19 @@ pub(crate) fn decide_thread_create(
         )?;
     }
 
+    if let Some(provider_thread) = imported {
+        events.push(DomainEvent {
+            id: derived_event_id(&cmd.command_id, 3)?,
+            thread_id: cmd.thread_id.clone(),
+            run_id: None,
+            node_id: None,
+            driver: Some(provider_thread.driver.clone()),
+            provider_instance_id: Some(thread.provider_instance_id.clone()),
+            raw_event_id: None,
+            occurred_at: now_iso.to_owned(),
+            payload: DomainEventPayload::ProviderThreadUpdated(Box::new(provider_thread)),
+        });
+    }
     Ok(CommandDecision {
         command_id: cmd.command_id.clone(),
         command_type: "thread.create".to_owned(),
@@ -270,4 +285,55 @@ fn build_initial_message(
         updated_at: now_iso.to_owned(),
         delegated_completion: None,
     }
+}
+
+fn imported_provider_thread(
+    cmd: &ThreadCreateCommand,
+    thread: &mut AppThread,
+    now_iso: &str,
+) -> Result<Option<ProviderThread>, DeciderError> {
+    cmd.imported_native_thread
+        .as_ref()
+        .map(|payload| {
+            let reference = &payload.reference;
+            if reference.strength != "strong"
+                || reference.native_id.trim().is_empty()
+                || reference.native_id.contains(char::is_control)
+            {
+                return Err(DeciderError::InvalidRequest(
+                    "A strong native thread identifier is required for import.".into(),
+                ));
+            }
+            let id = ProviderThreadId::new(format!("pthread-{}", cmd.thread_id))
+                .map_err(|err| DeciderError::InvalidId(err.to_string()))?;
+            thread.active_provider_thread_id = Some(id.clone());
+            Ok(ProviderThread {
+                id,
+                driver: reference.driver.clone(),
+                provider_instance_id: thread.provider_instance_id.clone(),
+                provider_session_id: None,
+                app_thread_id: Some(cmd.thread_id.clone()),
+                owner_node_id: None,
+                native_thread_ref: Some(ProviderRef {
+                    driver: reference.driver.clone(),
+                    native_id: Some(reference.native_id.clone()),
+                    strength: NativeRefStrength::Strong,
+                    fingerprint: None,
+                    ordinal: None,
+                }),
+                native_conversation_head_ref: None,
+                status: "not_loaded".to_owned(),
+                first_run_ordinal: None,
+                last_run_ordinal: None,
+                handoff_ids: Vec::new(),
+                forked_from: None,
+                pending_background_tasks: Vec::new(),
+                context_usage: None,
+                native_metadata: payload.metadata.clone(),
+                goal: None,
+                created_at: now_iso.to_owned(),
+                updated_at: now_iso.to_owned(),
+            })
+        })
+        .transpose()
 }

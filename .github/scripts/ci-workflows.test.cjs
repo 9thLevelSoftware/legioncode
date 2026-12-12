@@ -130,3 +130,37 @@ test("ci-changes.cjs routes Rust, cutover bridge, CI, and inert changes accurate
   assert.equal(ciWorkflow.outputs.rust, true);
   assert.equal(ciWorkflow.outputs.js_checks, true);
 });
+
+test("selected client failures propagate and shared changes exercise every suite", () => {
+  const { runSelected } = require("./ci-test-packages.cjs");
+  const packages = readWorkspace();
+  for (const path of [
+    "apps/web/src/App.tsx",
+    "packages/contracts/src/rpc.ts",
+    ".github/scripts/ci-test-packages.cjs",
+  ]) {
+    const { outputs } = decide([path], packages, false);
+    const ran = [];
+    const result = runSelected(
+      packages,
+      {
+        TEST_PACKAGES: outputs.test_packages,
+        INCLUDE_PACKAGES: String(outputs.test),
+        INCLUDE_WEB: String(outputs.test_web),
+      },
+      (dir) => {
+        ran.push(dir);
+        return dir === "apps/web" ? 1 : 0;
+      },
+    );
+    assert.equal(result, 1);
+    if (!path.startsWith("apps/")) {
+      assert.equal(outputs.test_server, true);
+      assert.ok(ran.includes("apps/mobile") && ran.includes("apps/desktop"));
+    }
+  }
+  assert.equal(
+    decide(["rust/crates/legion-cli/src/main.rs"], packages, false).outputs.test_server,
+    true,
+  );
+});

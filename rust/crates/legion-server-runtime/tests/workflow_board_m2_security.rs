@@ -150,7 +150,7 @@ async fn junction_secret_intake_bypass_is_blocked() -> TestResult {
         WorkflowBoardRequestErrorCode::InvalidArtifactKey
     );
 
-    let (cid, rev) = setup_spec_approved_card(&board, PatchValue::Null).await?;
+    let (cid, rev) = Box::pin(setup_spec_approved_card(&board, PatchValue::Null)).await?;
     let err_update_inputs = board
         .update_spec(&WorkflowBoardUpdateSpecInput {
             preparation_obligations: None,
@@ -182,7 +182,7 @@ async fn junction_deliverable_write_escape_is_blocked() -> TestResult {
     let outside_dir = tmp.path().join("outside-target");
     fs::create_dir_all(&outside_dir)?;
 
-    let (cid, rev) = setup_spec_approved_card(&board, PatchValue::Null).await?;
+    let (cid, rev) = Box::pin(setup_spec_approved_card(&board, PatchValue::Null)).await?;
     let card_dir = repo_dir.join(".legion/workflows").join(cid.as_str());
     create_dir_link(&card_dir.join("wireframes"), &outside_dir)?;
     let wf_err = board
@@ -252,13 +252,17 @@ fn stage_junction_row(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises the same directory boundary across mutation and recovery paths"
+)]
 async fn reconcile_and_journal_reject_card_dir_junction_bypass() -> TestResult {
     let (tmp, orch, board, repo_str) = setup_m2_board()?;
     let repo_dir = Path::new(&repo_str);
     let outside_card = tmp.path().join("outside-card-copy");
     fs::create_dir_all(&outside_card)?;
 
-    let (cid, rev) = setup_spec_approved_card(&board, PatchValue::Null).await?;
+    let (cid, rev) = Box::pin(setup_spec_approved_card(&board, PatchValue::Null)).await?;
     let card_dir = repo_dir.join(".legion/workflows").join(cid.as_str());
     let spec_bytes = fs::read(card_dir.join("spec.md"))?;
     let spec_digest = sha256_prefixed(&spec_bytes);

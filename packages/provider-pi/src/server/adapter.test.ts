@@ -1,3 +1,4 @@
+import * as Path from "effect/Path";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -3139,7 +3140,7 @@ describe("PiAdapterV2", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped();
-      const oldFile = `${dir}/original.jsonl`;
+      const oldFile = (yield* Path.Path).join(dir, "original.jsonl");
       const unrelatedFile = `${dir}/unrelated.jsonl`;
       const currentFile = `${dir}/current.jsonl`;
       const header = { type: "session", version: 3 };

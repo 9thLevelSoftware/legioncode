@@ -288,13 +288,78 @@ pub(crate) async fn run_checked_rollback(
     workspace_root: PathBuf,
     params: &RollbackExecParams<'_>,
 ) -> Result<(), ServerRuntimeError> {
+    if ctx.thread.rollback_request_id.as_ref() != Some(params.command_id) {
+        return Ok(());
+    }
+    let result = restore_request(orchestrator, engine, &ctx, workspace_root, params).await;
+    let thread_id = ctx.thread.id.clone();
+    let mut cleared_thread = ctx.thread;
+    cleared_thread.rollback_request_id = None;
+    cleared_thread.rollback_failure = result.as_ref().err().map(|error| {
+        Some(serde_json::json!({
+            "requestId":params.command_id,"message":format!("Restore failed: {error}")
+        }))
+    });
+    params.now_iso.clone_into(&mut cleared_thread.updated_at);
+    let mut events = vec![wrap_system_event(
+        &thread_id,
+        None,
+        params.now_iso,
+        DomainEventPayload::ThreadState {
+            event_type: "thread.metadata-updated".to_owned(),
+            thread: Box::new(cleared_thread),
+        },
+    )?];
+    let Ok(cp_ordinal) = result else {
+        return commit_runtime_events(
+            orchestrator.sink(),
+            &thread_id,
+            "runtime.checkpoint.rollback-failed",
+            params.now_iso,
+            events,
+            Vec::new(),
+        );
+    };
+    for run in &ctx.runs {
+        if run.ordinal > cp_ordinal && run.status != RunStatus::RolledBack {
+            let mut rb = run.clone();
+            rb.status = RunStatus::RolledBack;
+            rb.completed_at = Some(rb.completed_at.unwrap_or_else(|| params.now_iso.to_owned()));
+            events.push(wrap_system_event(
+                &thread_id,
+                Some(rb.id.clone()),
+                params.now_iso,
+                DomainEventPayload::RunUpdated {
+                    event_type: "run.updated".to_owned(),
+                    run: Box::new(rb),
+                },
+            )?);
+        }
+    }
+    commit_runtime_events(
+        orchestrator.sink(),
+        &thread_id,
+        "runtime.checkpoint.rollback-complete",
+        params.now_iso,
+        events,
+        Vec::new(),
+    )
+}
+
+async fn restore_request(
+    orchestrator: &Arc<Orchestrator>,
+    engine: GitCheckpointEngine,
+    ctx: &LoadedThreadContext,
+    workspace_root: PathBuf,
+    params: &RollbackExecParams<'_>,
+) -> Result<u64, ServerRuntimeError> {
     let thread_id = ctx.thread.id.clone();
     let cp = ctx.checkpoint_by_id(params.checkpoint_id).ok_or_else(|| {
         ServerRuntimeError::NotFound(format!("checkpoint `{}` not found", params.checkpoint_id))
     })?;
     if &cp.scope_id != params.scope_id || cp.thread_id != thread_id {
         return Err(ServerRuntimeError::Conflict(
-            "Checkpoint belongs to a different thread or scope".into(),
+            "Checkpoint belongs to a different thread or scope. Choose a verified checkpoint for this thread or restore from a backup.".into(),
         ));
     }
     let scm_intent = RollbackIntent {
@@ -321,41 +386,5 @@ pub(crate) async fn run_checked_rollback(
     .await
     .map_err(|e| ServerRuntimeError::Process(format!("rollback task failed: {e}")))??;
 
-    let mut cleared_thread = ctx.thread;
-    cleared_thread.rollback_request_id = None;
-    cleared_thread.rollback_failure = None;
-    params.now_iso.clone_into(&mut cleared_thread.updated_at);
-    let mut events = vec![wrap_system_event(
-        &thread_id,
-        None,
-        params.now_iso,
-        DomainEventPayload::ThreadState {
-            event_type: "thread.metadata-updated".to_owned(),
-            thread: Box::new(cleared_thread),
-        },
-    )?];
-    for run in &ctx.runs {
-        if run.ordinal > cp_ordinal && run.status != RunStatus::RolledBack {
-            let mut rb = run.clone();
-            rb.status = RunStatus::RolledBack;
-            rb.completed_at = Some(rb.completed_at.unwrap_or_else(|| params.now_iso.to_owned()));
-            events.push(wrap_system_event(
-                &thread_id,
-                Some(rb.id.clone()),
-                params.now_iso,
-                DomainEventPayload::RunUpdated {
-                    event_type: "run.updated".to_owned(),
-                    run: Box::new(rb),
-                },
-            )?);
-        }
-    }
-    commit_runtime_events(
-        orchestrator.sink(),
-        &thread_id,
-        "runtime.checkpoint.rollback-complete",
-        params.now_iso,
-        events,
-        Vec::new(),
-    )
+    Ok(cp_ordinal)
 }

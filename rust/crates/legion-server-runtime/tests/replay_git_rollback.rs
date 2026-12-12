@@ -51,7 +51,7 @@ fn init_git_repo_with_dirty_file(dir: &Path) -> TestResult {
 
 fn build_replay_thread_cmd(
     project_id: ProjectId,
-    thread_id: ThreadId,
+    thread_id: &ThreadId,
 ) -> Result<OrchestrationCommand, Box<dyn std::error::Error>> {
     Ok(OrchestrationCommand::ThreadCreate(ThreadCreateCommand {
         created_by: OrchestrationActor::User,
@@ -120,19 +120,7 @@ fn verify_store_and_bug02_guard(
 #[tokio::test]
 async fn replay_turn_captures_git_checkpoint_and_bug02_rollback_restores_workspace() -> TestResult {
     let repo_dir = TempDir::new()?;
-    init_git_repo_with_dirty_file(repo_dir.path())?;
-
-    let store = SqliteStore::open_in_memory()?;
-    let project_id = ProjectId::new("proj-replay-1")?;
-    let ws_str = repo_dir.path().to_string_lossy().into_owned();
-    let _ = create_project(
-        store.connection(),
-        &CreateProjectInput::new(&ws_str)
-            .with_project_id(project_id.as_str())
-            .with_title("Replay Test Repo")
-            .with_now_iso("2026-11-20T00:00:00.000Z"),
-    )?;
-
+    let (store, project_id) = setup_project(repo_dir.path())?;
     let db = Arc::new(Mutex::new(store.into_connection()));
     let orchestrator = Arc::new(Orchestrator::new(Arc::clone(&db)));
     let executor = RuntimeOutboxExecutor::new(Arc::clone(&orchestrator));
@@ -146,7 +134,7 @@ async fn replay_turn_captures_git_checkpoint_and_bug02_rollback_restores_workspa
     );
 
     let thread_id = ThreadId::new("thread-replay-1")?;
-    let create_cmd = build_replay_thread_cmd(project_id.clone(), thread_id.clone())?;
+    let create_cmd = build_replay_thread_cmd(project_id.clone(), &thread_id)?;
     let _ = orchestrator
         .dispatch_command(&create_cmd, "2026-11-20T00:00:01.000Z")
         .await?;
@@ -181,7 +169,7 @@ async fn replay_turn_captures_git_checkpoint_and_bug02_rollback_restores_workspa
     verify_store_and_bug02_guard(&db, &thread_id, &cp_id, cp_ref)?;
     std::fs::write(repo_dir.path().join("dirty.txt"), "second snapshot")?;
     let other = ThreadId::new("thread-replay-2")?;
-    let second = build_replay_thread_cmd(project_id, other.clone())?;
+    let second = build_replay_thread_cmd(project_id, &other)?;
     orchestrator
         .dispatch_command(&second, "2026-11-20T00:00:01.500Z")
         .await?;
@@ -201,19 +189,21 @@ async fn replay_turn_captures_git_checkpoint_and_bug02_rollback_restores_workspa
     // An alias can move after capture. Restore must still resolve the immutable object.
     run_git_ok(repo_dir.path(), &["update-ref", cp_ref, "HEAD"])?;
 
-    std::fs::write(
-        repo_dir.path().join("README.md"),
-        "corrupted by later step\n",
-    )?;
-    std::fs::write(
-        repo_dir.path().join("dirty.txt"),
-        "overwritten dirty content\n",
-    )?;
-    std::fs::write(
-        repo_dir.path().join("extra-untracked.txt"),
-        "should be cleaned\n",
-    )?;
+    corrupt_workspace(repo_dir.path())?;
 
+    let invalid = OrchestrationCommand::CheckpointRollback(CheckpointRollbackCommand {
+        restore_files: Some(true),
+        command_id: CommandId::new("wrong-scope")?,
+        thread_id: thread_id.clone(),
+        scope_id: CheckpointScopeId::new("root")?,
+        checkpoint_id: cp_id.clone(),
+    });
+    orchestrator
+        .dispatch_command(&invalid, "2026-11-20T00:00:01.750Z")
+        .await?;
+    worker.drain().await?;
+    assert_recovery(&orchestrator, &thread_id)?;
+    assert!(repo_dir.path().join("extra-untracked.txt").exists());
     let rollback_cmd = OrchestrationCommand::CheckpointRollback(CheckpointRollbackCommand {
         restore_files: Some(true),
         command_id: CommandId::new("cmd-rollback-1")?,
@@ -240,5 +230,49 @@ async fn replay_turn_captures_git_checkpoint_and_bug02_rollback_restores_workspa
     let after_thread = after_state.thread.ok_or("thread missing after rollback")?;
     assert!(after_thread.rollback_request_id.is_none());
     assert!(CheckpointId::new("   ").is_err());
+    Ok(())
+}
+
+fn corrupt_workspace(repo: &Path) -> TestResult {
+    std::fs::write(repo.join("README.md"), "corrupted by later step\n")?;
+    std::fs::write(repo.join("dirty.txt"), "overwritten dirty content\n")?;
+    std::fs::write(repo.join("extra-untracked.txt"), "should be cleaned\n")?;
+
+    Ok(())
+}
+
+fn setup_project(repo: &Path) -> Result<(SqliteStore, ProjectId), Box<dyn std::error::Error>> {
+    init_git_repo_with_dirty_file(repo)?;
+
+    let store = SqliteStore::open_in_memory()?;
+    let project_id = ProjectId::new("proj-replay-1")?;
+    let ws_str = repo.to_string_lossy().into_owned();
+    let _ = create_project(
+        store.connection(),
+        &CreateProjectInput::new(&ws_str)
+            .with_project_id(project_id.as_str())
+            .with_title("Replay Test Repo")
+            .with_now_iso("2026-11-20T00:00:00.000Z"),
+    )?;
+
+    Ok((store, project_id))
+}
+
+fn assert_recovery(orchestrator: &Orchestrator, thread_id: &ThreadId) -> TestResult {
+    let failed = orchestrator
+        .load_thread_state(thread_id)?
+        .thread
+        .ok_or("missing thread")?;
+    assert!(failed.rollback_request_id.is_none());
+    let failure = failed
+        .rollback_failure
+        .flatten()
+        .ok_or("recovery explanation missing")?;
+    assert_eq!(failure["requestId"], "wrong-scope");
+    assert!(
+        failure["message"]
+            .as_str()
+            .is_some_and(|s| s.contains("scope"))
+    );
     Ok(())
 }

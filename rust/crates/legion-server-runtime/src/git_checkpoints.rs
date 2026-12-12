@@ -314,3 +314,7 @@ pub(crate) fn verified_snapshot(
     }
     Ok(oid)
 }
+
+#[cfg(test)]
+#[path = "legacy_checkpoint_tests.rs"]
+mod legacy_checkpoint_tests;

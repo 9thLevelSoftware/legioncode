@@ -1,3 +1,4 @@
+import * as NodePath from "@effect/platform-node/NodePath";
 import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -2152,6 +2153,7 @@ it.layer(
         env: { SHELL: "/shell-fixture/Jane -Doe Smith/.local/bin/fish -l" },
       }).pipe(
         Effect.provide(layerWithHostPlatform("darwin")),
+        Effect.provide(NodePath.layerPosix),
         Effect.provideService(FileSystem.FileSystem, fixtureFs),
       );
 
@@ -2171,7 +2173,10 @@ it.layer(
       ]) {
         const { manager, ptyAdapter } = yield* createManager(5, {
           env: { SHELL: shell },
-        }).pipe(Effect.provide(layerWithHostPlatform("darwin")));
+        }).pipe(
+          Effect.provide(layerWithHostPlatform("darwin")),
+          Effect.provide(NodePath.layerPosix),
+        );
 
         yield* manager.open(openInput());
 
@@ -2245,7 +2250,10 @@ it.layer(
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5, {
         env: { LEGIONCODE_TERMINAL_SHELL: ` ${shell} `, SHELL: "/bin/zsh" },
-      }).pipe(Effect.provide(layerWithHostPlatform(platform)));
+      }).pipe(
+        Effect.provide(layerWithHostPlatform(platform)),
+        Effect.provide(platform === "win32" ? Layer.empty : NodePath.layerPosix),
+      );
 
       yield* manager.open(openInput());
 

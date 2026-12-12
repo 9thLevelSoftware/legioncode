@@ -2152,8 +2152,7 @@ it.layer(
       const { manager, ptyAdapter } = yield* createManager(5, {
         env: { SHELL: "/shell-fixture/Jane -Doe Smith/.local/bin/fish -l" },
       }).pipe(
-        Effect.provide(layerWithHostPlatform("darwin")),
-        Effect.provide(NodePath.layerPosix),
+        Effect.provide(Layer.merge(layerWithHostPlatform("darwin"), NodePath.layerPosix)),
         Effect.provideService(FileSystem.FileSystem, fixtureFs),
       );
 
@@ -2173,10 +2172,7 @@ it.layer(
       ]) {
         const { manager, ptyAdapter } = yield* createManager(5, {
           env: { SHELL: shell },
-        }).pipe(
-          Effect.provide(layerWithHostPlatform("darwin")),
-          Effect.provide(NodePath.layerPosix),
-        );
+        }).pipe(Effect.provide(Layer.merge(layerWithHostPlatform("darwin"), NodePath.layerPosix)));
 
         yield* manager.open(openInput());
 
@@ -2251,8 +2247,12 @@ it.layer(
       const { manager, ptyAdapter } = yield* createManager(5, {
         env: { LEGIONCODE_TERMINAL_SHELL: ` ${shell} `, SHELL: "/bin/zsh" },
       }).pipe(
-        Effect.provide(layerWithHostPlatform(platform)),
-        Effect.provide(platform === "win32" ? Layer.empty : NodePath.layerPosix),
+        Effect.provide(
+          Layer.merge(
+            layerWithHostPlatform(platform),
+            platform === "win32" ? Layer.empty : NodePath.layerPosix,
+          ),
+        ),
       );
 
       yield* manager.open(openInput());

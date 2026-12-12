@@ -2353,7 +2353,9 @@ describe("E2E-M5 Tier 4 real-world browser scenarios", () => {
     await using reopened = await mountBoardAppAt(boardHref);
     const completed = reopened.getByRole("region", { name: "Completed cards" });
     await completed.getByText("Cross Surface Ship Card").click();
-    await expect.element(reopened.getByText("Change accepted", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(reopened.getByText("Change accepted", { exact: true }).first())
+      .toBeVisible();
     expect(
       board.stub.calls.filter((call) => call.method === WS_METHODS.workflowBoardApproveDelivery),
     ).toHaveLength(0);

@@ -14,6 +14,13 @@ use validation::Reference;
 mod tests;
 mod validation;
 
+struct Cancellation(Arc<AtomicBool>);
+impl Drop for Cancellation {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 const INSTRUCTIONS: &str = include_str!("tile_assistant/prompt.txt");
 const MAX_PROMPT: usize = 384 * 1024;
 
@@ -247,12 +254,6 @@ pub async fn run(
         || payload.to_string().len() > 2 * 1024 * 1024
     {
         return Err("Invalid or oversized tile request.".into());
-    }
-    struct Cancellation(Arc<AtomicBool>);
-    impl Drop for Cancellation {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::Relaxed);
-        }
     }
     let cancellation = Cancellation(Arc::new(AtomicBool::new(false)));
     let service =

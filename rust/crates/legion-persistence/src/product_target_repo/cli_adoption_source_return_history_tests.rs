@@ -135,11 +135,11 @@ fn mutate(bundle: &mut ProductIntentBundle, change: usize) -> Result<()> {
         9 => payload["receipt"]["sourceRevision"]["epochId"] = json!("source-review"),
         10 => {
             payload["receipt"]["input"]["subject"]["sourceCapture"]["manifestDigest"] =
-                json!(super::hash(b"other capture"))
+                json!(super::hash(b"other capture"));
         }
         11 => {
             payload["receipt"]["input"]["subject"]["genesisReviewCommandId"] =
-                json!("foreign-review")
+                json!("foreign-review");
         }
         12 => payload["receipt"]["input"]["subject"]["nativeTitle"] = json!("Original title"),
         13 => payload["receipt"]["input"]["reason"] = json!(" "),
@@ -147,12 +147,12 @@ fn mutate(bundle: &mut ProductIntentBundle, change: usize) -> Result<()> {
         15 => payload["receipt"]["input"]["subject"]["mode"] = json!("restoreOrigin"),
         16 => {
             payload["receipt"]["input"]["route"] =
-                json!({"adapterId":"local-install","command":["unsafe"]})
+                json!({"adapterId":"local-install","command":["unsafe"]});
         }
         17 => payload["sourceReview"]["input"]["decision"] = json!("reject"),
         _ => {
             payload["receipt"]["input"]["subject"]["expectedSourceEpoch"]["subjectDigest"] =
-                json!(super::hash(b"foreign epoch"))
+                json!(super::hash(b"foreign epoch"));
         }
     }
     if !matches!(change, 4 | 15 | 16) {
@@ -180,7 +180,7 @@ fn source_return_rejects_resealed_downgrades_private_adapter_and_foreign_lineage
                     .cli_adoption_history
                     .as_mut()
                     .expect("history")
-                    .schema_version = "legioncode-cli-adoption-history/v7".into()
+                    .schema_version = "legioncode-cli-adoption-history/v7".into();
             }
             2 => changed
                 .intent
@@ -190,7 +190,7 @@ fn source_return_rejects_resealed_downgrades_private_adapter_and_foreign_lineage
                 .records
                 .retain(|r| r.kind != Kind::SourceRevisionReturn),
             _ => mutate(&mut changed, change)?,
-        };
+        }
         let history = changed
             .intent
             .cli_adoption_history

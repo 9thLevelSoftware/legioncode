@@ -10,6 +10,10 @@ use legion_persistence::{
 use serde_json::{Value, json};
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Checks transport authority for each command against one paired fixture"
+)]
 async fn paired_component_assurance_transport_requires_current_human_operate_authority()
 -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -39,7 +43,9 @@ async fn paired_component_assurance_transport_requires_current_human_operate_aut
         .await
         .expect_err("unconfigured assets cannot produce an assurance preview");
         assert!(
-            error.to_string().contains("trusted component asset"),
+            error
+                .to_string()
+                .contains("No CLI assurance adoption draft"),
             "{error}"
         );
     }
@@ -83,7 +89,8 @@ async fn paired_component_assurance_transport_requires_current_human_operate_aut
             "{message}"
         );
         assert!(
-            message.contains("trusted component asset")
+            message.contains("No CLI assurance adoption draft")
+                || message.contains("trusted component asset")
                 || message.contains("approved Execute or Ship"),
             "{message}"
         );

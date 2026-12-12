@@ -2,6 +2,21 @@
 //! `argv`-only planned check runner with scrubbed child environment, credential-scrubbed logs,
 //! snapshot digest binding, and `record_check_receipt` persistence.
 
+#[path = "workflow_board_checks_execution.rs"]
+mod execution;
+pub(crate) use execution::execute_release_check;
+use execution::{
+    bound_excerpt, execute_argv_scrubbed, execute_captured_check, execute_frozen_check,
+    write_scrubbed_check_log,
+};
+#[path = "workflow_board_checks_preparation.rs"]
+mod preparation;
+pub(crate) use preparation::prepare_planned_check_run;
+use preparation::{
+    checkout_changed, manual_check_workspace, validate_frozen_preparation,
+    verify_check_runner_identity, verify_check_source_inputs,
+};
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -129,23 +144,6 @@ pub(crate) async fn run_planned_check_impl(
         notify_project,
     )
     .await
-}
-
-fn manual_check_workspace(
-    conn: &rusqlite::Connection,
-    card: &str,
-) -> Result<PathBuf, WorkflowBoardRequestError> {
-    let card = get_card_detail(conn, card).map_err(map_repo_err)?.card;
-    resolve_card_workspace_root(conn, &card)?
-        .canonicalize()
-        .map_err(|_| checkout_changed())
-}
-
-fn checkout_changed() -> WorkflowBoardRequestError {
-    WorkflowBoardRequestError::new(
-        WorkflowBoardRequestErrorCode::InvalidStageTransition,
-        "The planned-check workspace changed or is unavailable. Refresh the card and run the check again.",
-    )
 }
 
 #[expect(
@@ -397,113 +395,6 @@ pub(crate) async fn run_prepared_check(
     }
 }
 
-fn validate_frozen_preparation(
-    root: &Path,
-    argv: &[String],
-    snapshot: &str,
-    source: &str,
-    expected_source: Option<&str>,
-    identity: Option<&CheckLaunchIdentity>,
-) -> Result<(), WorkflowBoardRequestError> {
-    if expected_source.is_some_and(|expected| {
-        expected != source || compute_product_snapshot_digest(root) != snapshot
-    }) {
-        return Err(internal("Verification source changed before dispatch"));
-    }
-    if let Some(identity) = identity {
-        let current = CheckLaunchIdentity::capture(root, &argv[0])?;
-        if current.digest != identity.digest {
-            return Err(internal("Verification runner changed before dispatch"));
-        }
-    }
-    Ok(())
-}
-
-fn verify_check_runner_identity(
-    orchestrator: &Orchestrator,
-    card_id: &str,
-    workspace_root: &Path,
-    program: &str,
-    expected: &str,
-    notify_project: &impl Fn(&str),
-) -> Result<(), WorkflowBoardRequestError> {
-    if CheckLaunchIdentity::capture(workspace_root, program)
-        .is_ok_and(|current| current.digest == expected)
-    {
-        return Ok(());
-    }
-    let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
-    reconcile_evidence_source_captures(
-        &conn,
-        card_id,
-        workspace_root,
-        &utc_now_iso(),
-        notify_project,
-    )?;
-    Err(WorkflowBoardRequestError::new(
-        WorkflowBoardRequestErrorCode::ExternalEditDetected,
-        "The planned check's executable or launch environment changed during the run. Rerun the check against the intended toolchain.",
-    ))
-}
-
-fn verify_check_source_inputs(
-    orchestrator: &Orchestrator,
-    card_id: &str,
-    workspace_root: &Path,
-    project_id: &str,
-    prepared_snapshot: &str,
-    source_inputs: &str,
-    notify_project: &impl Fn(&str),
-) -> Result<Option<String>, WorkflowBoardRequestError> {
-    let commit_sha_before_snapshot = resolve_head_commit_sha(workspace_root);
-    let observed_snapshot_digest = compute_product_snapshot_digest(workspace_root);
-    let commit_sha = resolve_head_commit_sha(workspace_root);
-    let observed_source_inputs = match capture_check_source_inputs(workspace_root) {
-        Ok(capture) => capture,
-        Err(error) => {
-            reconcile_after_check_input_change(
-                orchestrator,
-                card_id,
-                workspace_root,
-                project_id,
-                notify_project,
-            )?;
-            return Err(error);
-        }
-    };
-    if observed_snapshot_digest != prepared_snapshot
-        || commit_sha_before_snapshot != commit_sha
-        || source_inputs != observed_source_inputs
-    {
-        reconcile_after_check_input_change(
-            orchestrator,
-            card_id,
-            workspace_root,
-            project_id,
-            notify_project,
-        )?;
-        return Err(WorkflowBoardRequestError::new(
-            WorkflowBoardRequestErrorCode::ExternalEditDetected,
-            "Workspace source changed while the planned check was running; rerun the check against the reconciled snapshot",
-        ));
-    }
-    Ok(commit_sha)
-}
-
-fn reconcile_after_check_input_change(
-    orchestrator: &Orchestrator,
-    card_id: &str,
-    workspace_root: &Path,
-    project_id: &str,
-    notify_project: &impl Fn(&str),
-) -> Result<(), WorkflowBoardRequestError> {
-    let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
-    let _ = reconcile_card_and_snapshot(&conn, card_id, workspace_root, &utc_now_iso())?;
-    drop(conn);
-    notify_project(project_id);
-    Ok(())
-}
-
 struct ScrubbedExecOutput {
     exit_code: Option<i64>,
     stdout_digest: Option<String>,
@@ -527,263 +418,9 @@ pub(crate) struct ReleaseCheckOutput {
     pub stderr_excerpt: Option<String>,
 }
 
-pub(crate) async fn execute_release_check(
-    root: &Path,
-    argv: &[String],
-    identity: &CheckLaunchIdentity,
-) -> Result<ReleaseCheckOutput, WorkflowBoardRequestError> {
-    let output = execute_frozen_check(root, argv, identity).await?.output;
-    Ok(ReleaseCheckOutput {
-        exit_code: output.exit_code,
-        stdout_digest: output.stdout_digest,
-        stdout_excerpt: output
-            .stdout_excerpt
-            .map(|text| text.chars().take(256).collect()),
-        stderr_excerpt: output
-            .stderr_excerpt
-            .map(|text| text.chars().take(256).collect()),
-    })
-}
-
-async fn execute_captured_check(
-    ws_root: &Path,
-    argv: &[String],
-    manual: Option<&manual_claim::ManualCheck<'_>>,
-) -> Result<CheckExecution, WorkflowBoardRequestError> {
-    let launched_at = Instant::now();
-    let (execution, runner_digest) = match CheckLaunchIdentity::capture(ws_root, &argv[0]) {
-        Ok(identity) => (
-            execute_argv_with_claim(ws_root, argv, &identity, manual).await,
-            Some(identity.digest),
-        ),
-        Err(error) => (Err(error), None),
-    };
-    let (output, launch_failure) = match execution {
-        Ok(output) => (output, None),
-        Err(error) if error.code == WorkflowBoardRequestErrorCode::LaunchFailed => {
-            let stderr_scrubbed = scrub_feedback_text(&error.message, &[], 16_384).text;
-            let output = ScrubbedExecOutput {
-                exit_code: None,
-                stdout_digest: None,
-                stdout_scrubbed: String::new(),
-                stderr_excerpt: bound_excerpt(&stderr_scrubbed),
-                stderr_scrubbed,
-                stdout_excerpt: None,
-                duration_ms: i64::try_from(launched_at.elapsed().as_millis()).unwrap_or(i64::MAX),
-            };
-            (output, Some(error))
-        }
-        Err(error) => return Err(error),
-    };
-    Ok(CheckExecution {
-        output,
-        launch_failure,
-        runner_digest,
-    })
-}
-
-async fn execute_argv_with_claim(
-    root: &Path,
-    argv: &[String],
-    identity: &CheckLaunchIdentity,
-    manual: Option<&manual_claim::ManualCheck<'_>>,
-) -> Result<ScrubbedExecOutput, WorkflowBoardRequestError> {
-    let Some(manual) = manual else {
-        return execute_argv_scrubbed(root, argv, identity, None).await;
-    };
-    let lifecycle = CheckLifecycle::new();
-    let claim = manual.claim(argv, &identity.digest)?;
-    let outcome = execute_argv_scrubbed(root, argv, identity, Some(&lifecycle)).await;
-    manual.settle(&claim, &lifecycle)?;
-    outcome
-}
-
-async fn execute_frozen_check(
-    root: &Path,
-    argv: &[String],
-    identity: &CheckLaunchIdentity,
-) -> Result<CheckExecution, WorkflowBoardRequestError> {
-    Ok(CheckExecution {
-        output: execute_argv_scrubbed(root, argv, identity, None).await?,
-        launch_failure: None,
-        runner_digest: Some(identity.digest.clone()),
-    })
-}
-
-async fn execute_argv_scrubbed(
-    ws_root: &Path,
-    argv: &[String],
-    identity: &CheckLaunchIdentity,
-    lifecycle: Option<&CheckLifecycle>,
-) -> Result<ScrubbedExecOutput, WorkflowBoardRequestError> {
-    if !is_valid_argv_command(argv) {
-        return Err(WorkflowBoardRequestError::new(
-            WorkflowBoardRequestErrorCode::InvalidInput,
-            "Planned check command must be a valid non-shell argv list",
-        ));
-    }
-    let started = Instant::now();
-    let mut cmd = Command::new(&identity.program);
-    #[cfg(unix)]
-    cmd.arg0(&argv[0]);
-    cmd.args(&argv[1..])
-        .current_dir(ws_root)
-        .env_clear()
-        .kill_on_drop(true)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    cmd.envs(identity.environment.iter().map(|(key, value)| (key, value)));
-
-    let execution_error = |detail| {
-        WorkflowBoardRequestError::new(
-            WorkflowBoardRequestErrorCode::LaunchFailed,
-            format!("Failed to execute planned check `{}`: {detail}", argv[0]),
-        )
-    };
-    let mut process = match lifecycle {
-        Some(lifecycle) => OwnedCheckProcess::spawn_observed(&mut cmd, lifecycle),
-        None => OwnedCheckProcess::spawn(&mut cmd),
-    }
-    .map_err(|error| execution_error(error.to_string()))?;
-    let (owned_job, child) = process.parts();
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| execution_error("stdout pipe unavailable".to_owned()))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| execution_error("stderr pipe unavailable".to_owned()))?;
-    let collected = crate::workflow_board_check_process::collect(
-        owned_job.wait(child),
-        async {
-            tokio::try_join!(
-                read_check_output(stdout, "stdout"),
-                read_check_output(stderr, "stderr"),
-            )
-        },
-        || owned_job.terminate(),
-    )
-    .await;
-    if collected.is_err() && lifecycle.is_some() {
-        let _ = process.finish_cleanup().await;
-    }
-    let (status, stdout, stderr) = collected.map_err(|error| execution_error(error.to_string()))?;
-    let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-    let stdout_scrubbed = scrub_feedback_text(&String::from_utf8_lossy(&stdout), &[], 16_384).text;
-    let stderr_scrubbed = scrub_feedback_text(&String::from_utf8_lossy(&stderr), &[], 16_384).text;
-    let stdout_excerpt = bound_excerpt(&stdout_scrubbed);
-    let stderr_excerpt = bound_excerpt(&stderr_scrubbed);
-
-    Ok(ScrubbedExecOutput {
-        exit_code: status.code().map(i64::from),
-        stdout_digest: Some(legion_workflows::sha256_prefixed(&stdout)),
-        stdout_scrubbed,
-        stderr_scrubbed,
-        stdout_excerpt,
-        stderr_excerpt,
-        duration_ms,
-    })
-}
-
-async fn read_check_output(stream: impl AsyncRead + Unpin, name: &str) -> io::Result<Vec<u8>> {
-    let mut capture = Vec::new();
-    let received = stream
-        .take(MAX_CHECK_STREAM_BYTES + 1)
-        .read_to_end(&mut capture)
-        .await?;
-    if received as u64 > MAX_CHECK_STREAM_BYTES {
-        return Err(io::Error::other(format!(
-            "{name} exceeded its {MAX_CHECK_STREAM_BYTES}-byte output limit"
-        )));
-    }
-    Ok(capture)
-}
-
-fn bound_excerpt(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut out: String = trimmed.chars().take(MAX_EXCERPT_CHARS).collect();
-    if trimmed.chars().count() > MAX_EXCERPT_CHARS {
-        out.push_str("\n...[truncated]");
-    }
-    Some(out)
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn planned_check_rejects_output_over_limit() -> Result<(), Box<dyn std::error::Error>> {
-        let workspace = tempfile::tempdir()?;
-        fs::write(
-            workspace.path().join("emit.mjs"),
-            "process.stdout.write(Buffer.alloc(1024 * 1024 + 1, 0x78));\n",
-        )?;
-        let launch = CheckLaunchIdentity::capture(workspace.path(), "node")?;
-        let result = execute_argv_scrubbed(
-            workspace.path(),
-            &["node".into(), "emit.mjs".into()],
-            &launch,
-            None,
-        )
-        .await;
-        assert!(
-            matches!(result, Err(error) if error.code == WorkflowBoardRequestErrorCode::LaunchFailed
-                && error.message.contains("output limit")),
-            "a check exceeding its output limit must fail with a useful diagnostic"
-        );
-        Ok(())
-    }
-}
-
-fn write_scrubbed_check_log(
-    card_dir: &Path,
-    check_id: &str,
-    receipt_id: &str,
-    source_inputs: &str,
-    runner_digest: Option<&str>,
-    exec_out: &ScrubbedExecOutput,
-    immutable: Option<&legion_contracts::workflow_board::WorkflowBoardImmutableCheckCandidate>,
-) -> Result<String, WorkflowBoardRequestError> {
-    let safe_check = check_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>();
-    let rel = format!("logs/{safe_check}-{receipt_id}.log");
-    let target = card_dir
-        .join("logs")
-        .join(format!("{safe_check}-{receipt_id}.log"));
-    let safe_target = ensure_confined_deliverable_target(card_dir, &target, true)?;
-    let mut content = format!(
-        "effective_assurance: {}\nexit_code: {:?}\nduration_ms: {}\nsource_input_digest: {source_inputs}\ncheck_runner_digest: {}\nassurance: mutable-source endpoint comparison\nsource_boundary: Git tracked and nonignored files, or non-Git files within 64000-entry and 768-MiB capture budgets; Git and workflow metadata excluded\nlimitations: ignored dependencies, external inputs, indirect toolchain dependencies, transient reverted edits and process isolation are outside this capture\n\n=== STDOUT ===\n{}\n\n=== STDERR ===\n{}\n",
-        serde_json::to_string(&crate::workflow_board_assurance::successful_check_profile(
-            immutable.is_some()
-        ))
-        .map_err(|e| internal(e.to_string()))?,
-        exec_out.exit_code,
-        exec_out.duration_ms,
-        runner_digest.unwrap_or("unavailable"),
-        exec_out.stdout_scrubbed,
-        exec_out.stderr_scrubbed
-    );
-    if let Some(candidate) = immutable {
-        content.insert_str(0, &format!("immutable_input: {}\nimmutable_boundary: private copied read-only candidate file; host /usr interpreter and toolchain remain mutable; no workspace or credential bind; nonzero results are unverified\n", serde_json::to_string(candidate).map_err(|e| internal(e.to_string()))?));
-    }
-    fs::write(&safe_target, content)
-        .map_err(|e| internal(format!("Failed writing check log `{rel}`: {e}")))?;
-    Ok(rel)
-}
+#[path = "workflow_board_checks/tests.rs"]
+mod tests;
 
 pub(crate) fn sync_card_json_file(
     card_dir: &Path,
@@ -855,100 +492,6 @@ pub(crate) struct PreparedCheckRun {
     pub(crate) project_id: String,
     pub(crate) prepared_snapshot: String,
     manual_checkout: Option<String>,
-}
-
-pub(crate) fn prepare_planned_check_run(
-    orchestrator: &Orchestrator,
-    card_id: &str,
-    check_id: &str,
-    expected_revision: Option<u64>,
-    now_iso: &str,
-    notify_project: &impl Fn(&str),
-) -> Result<PreparedCheckRun, WorkflowBoardRequestError> {
-    let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
-    let planning = get_card_planning_detail(&conn, card_id).map_err(map_repo_err)?;
-    let card = &planning.card_detail.card;
-    if let Some(exp) = expected_revision
-        && i64::try_from(exp).ok() != Some(card.revision)
-    {
-        let cur = u64::try_from(card.revision.max(1)).unwrap_or(1);
-        return Err(WorkflowBoardRequestError::new(
-            WorkflowBoardRequestErrorCode::RevisionConflict,
-            format!("Revision conflict on card `{card_id}`: expected {exp}, current {cur}"),
-        )
-        .with_current_revision(cur));
-    }
-    crate::workflow_board_assurance::require_card_supported(&conn, card_id)?;
-    let ws_root = resolve_card_workspace_root(&conn, card)?;
-    let immutable =
-        crate::workflow_board_immutable_route::selected(card.plan_json.as_deref(), check_id)?
-            .is_some();
-    crate::workflow_board_assurance::require_check_controls(
-        card.plan_json.as_deref(),
-        check_id,
-        &ws_root,
-        immutable,
-    )?;
-    crate::workflow_board_assurance::require_check_plan_authority(
-        &conn,
-        card_id,
-        card.plan_json.as_deref(),
-    )?;
-    crate::workflow_board_execute_admission::reject_cli_source_marker_for_check(
-        &conn, card_id, &ws_root,
-    )?;
-    let (invalidated, prepared_snapshot) =
-        reconcile_card_and_snapshot(&conn, card_id, &ws_root, now_iso)?;
-    if invalidated {
-        notify_project(&card.project_id);
-    }
-    let planning = get_card_planning_detail(&conn, card_id).map_err(map_repo_err)?;
-    let card = &planning.card_detail.card;
-    if matches!(card.status.as_str(), "paused" | "completed" | "shipped") {
-        return Err(WorkflowBoardRequestError::new(
-            WorkflowBoardRequestErrorCode::InvalidStageTransition,
-            format!(
-                "Cannot run planned check while card status is `{}`",
-                card.status
-            ),
-        ));
-    }
-    validate_current_plan_product_governance(&conn, card_id).map_err(map_repo_err)?;
-    let check = planning
-        .planned_checks
-        .iter()
-        .find(|c| c.check_id == check_id)
-        .ok_or_else(|| {
-            WorkflowBoardRequestError::new(
-                WorkflowBoardRequestErrorCode::InvalidInput,
-                format!("Planned check `{check_id}` does not exist on card `{card_id}`"),
-            )
-        })?;
-    let argv: Vec<String> = serde_json::from_str(&check.argv_json).map_err(|e| {
-        internal(format!(
-            "Invalid persisted argv_json on check `{check_id}`: {e}"
-        ))
-    })?;
-    if !is_valid_argv_command(&argv) {
-        return Err(WorkflowBoardRequestError::new(
-            WorkflowBoardRequestErrorCode::InvalidInput,
-            format!("Planned check `{check_id}` has unsafe or invalid argv command"),
-        ));
-    }
-    let card_dir = ensure_confined_card_dir(&ws_root, card_id)?;
-    Ok(PreparedCheckRun {
-        immutable_candidate: crate::workflow_board_immutable_route::selected(
-            card.plan_json.as_deref(),
-            check_id,
-        )?,
-        ws_root,
-        card_dir,
-        argv,
-        card_revision: card.revision,
-        project_id: card.project_id.clone(),
-        prepared_snapshot,
-        manual_checkout: None,
-    })
 }
 
 pub(crate) struct OwnedOutputCheckExecution {

@@ -19,6 +19,7 @@ pub enum CliLockKind {
 pub struct CopyLegionCliOpts {
     pub include_map: bool,
     pub include_cache: bool,
+    pub native_supported_tasks: bool,
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> TestResult<String> {
@@ -119,6 +120,20 @@ pub fn copy_disposable_legion_cli(
         skips.push("cache");
     }
     copy_dir_recursive(&source_cli, &dest_cli, &skips)?;
+    if opts.native_supported_tasks {
+        for entry in fs::read_dir(dest_cli.join("tasks"))? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|extension| extension == "md") {
+                let source = fs::read_to_string(&path)?;
+                fs::write(
+                    path,
+                    source
+                        .replace("    - .git/**\r\n", "")
+                        .replace("    - .git/**\n", ""),
+                )?;
+            }
+        }
+    }
     Ok(dest_cli)
 }
 

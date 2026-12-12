@@ -85,7 +85,7 @@ async fn exact_stdout_predicate_distinguishes_check_success_from_the_expected_ob
     std::fs::write(&product, "ready\n")?;
     std::fs::write(
         &script,
-        r#"process.stdout.write(require('node:fs').readFileSync('observation.txt'))"#,
+        r"process.stdout.write(require('node:fs').readFileSync('observation.txt'))",
     )?;
     let definition = json!({
         "id":"actual-output",

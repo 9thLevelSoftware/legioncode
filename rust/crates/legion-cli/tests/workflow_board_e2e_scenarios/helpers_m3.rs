@@ -201,13 +201,14 @@ impl CrashServer {
         cid: &str,
         status: &str,
     ) -> TestResult<()> {
-        let tmp = card_dir.join("spec.md.tmp");
+        let journal_id = next_id("wj");
+        let tmp = card_dir.join(format!("spec.md.{journal_id}.tmp"));
         fs::write(&tmp, "orphaned partial write")?;
         drop(self.server.take());
         let conn = Connection::open(self.home_dir.join("userdata").join("statev2.sqlite"))?;
         conn.execute(
             "INSERT INTO workflow_board_write_journal (id, card_id, target_path, staging_path, operation, status, expected_digest, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'write', ?5, 'sha256:bad', '2026-11-24T00:00:00Z', '2026-11-24T00:00:00Z')",
-            rusqlite::params![next_id("wj"), cid, card_dir.join("spec.md").to_string_lossy().as_ref(), tmp.to_string_lossy().as_ref(), status],
+            rusqlite::params![journal_id, cid, card_dir.join("spec.md").to_string_lossy().as_ref(), tmp.to_string_lossy().as_ref(), status],
         )?;
         drop(conn);
         self.restart()?;

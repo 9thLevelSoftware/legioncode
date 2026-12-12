@@ -201,7 +201,10 @@ fn assert_retained_history(
         recently_reconciled(conn, "project")?,
         vec![reconciled.clone()]
     );
-    assert!(recently_reconciled(conn, "foreign")?.is_empty());
+    assert_eq!(
+        recently_reconciled(conn, "foreign")?,
+        [] as [legion_contracts::workflow_board::ProductIntegrationRefReceipt; 0]
+    );
     Ok(())
 }
 

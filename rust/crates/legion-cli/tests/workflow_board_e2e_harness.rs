@@ -49,6 +49,7 @@ async fn verify_ws_and_fixtures(harness: &OpaqueBoxHarness, token: &str) -> Test
         CopyLegionCliOpts {
             include_map: false,
             include_cache: false,
+            native_supported_tasks: false,
         },
     )?;
     assert!(cli_copy.join("workflow").join("execution.yaml").is_file());

@@ -313,7 +313,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn fixture() -> Result<(Review, Vec<(String, Vec<u8>)>), Box<dyn std::error::Error>> {
+    type PreparationFixture = (Review, Vec<(String, Vec<u8>)>);
+    fn fixture() -> Result<PreparationFixture, Box<dyn std::error::Error>> {
         let context = b"Context source".to_vec();
         let requirements = b"Requirements source".to_vec();
         let architecture = b"Architecture source".to_vec();
@@ -462,7 +463,10 @@ mod tests {
             serde_json::to_value(model)?["knowledgeSources"],
             json!([{"path":"knowledge.md","digest":digest}])
         );
-        assert!(model.spec_artifacts[0].inputs.is_empty());
+        assert_eq!(
+            model.spec_artifacts[0].inputs,
+            [] as [legion_contracts::workflow_board::WorkflowBoardPreparationInput; 0]
+        );
         assert!(mapped.spec_readiness.as_ref().ok_or("readiness")?.ready);
         assert!(
             !mapped

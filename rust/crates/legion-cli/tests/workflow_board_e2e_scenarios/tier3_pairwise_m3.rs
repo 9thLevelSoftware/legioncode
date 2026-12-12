@@ -326,7 +326,13 @@ async fn t3_r12_f20_f24_cli_import_provenance_no_autocommit_and_lock_guard() -> 
         "required workflow board capability"
     );
     create_project(&mut ws, "proj-t3-r12", "T3 R12", h.workspace_dir()).await?;
-    let _ = copy_disposable_legion_cli(h.workspace_dir(), CopyLegionCliOpts::default())?;
+    let _ = copy_disposable_legion_cli(
+        h.workspace_dir(),
+        CopyLegionCliOpts {
+            native_supported_tasks: true,
+            ..Default::default()
+        },
+    )?;
     assert!(
         !h.workspace_dir().join(".legion-cli").join("cache").exists(),
         "missing gitignored cache/ directory must be tolerated"

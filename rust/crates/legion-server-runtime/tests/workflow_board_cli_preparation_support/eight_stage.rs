@@ -108,7 +108,7 @@ pub(super) async fn prove_all_eight_required(spec_refs: [&str; 2]) -> TestResult
         "91f5b5dd981ff3abc03d7908889309f6a3c6bb44db4305d9645b35b64a865302",
         "Single-input reference vector from the CLI at 86c115ce"
     );
-    approve_written_source(&orch, &board).await
+    Box::pin(approve_written_source(&orch, &board)).await
 }
 
 /// A source written by legion-cli 86c115ce's own serializers (block YAML, schema defaults).
@@ -116,7 +116,7 @@ pub(super) async fn prove_cli_written_source() -> TestResult {
     let (_temp, orch, board, root) = setup_m2_board()?;
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cli-86c-eight-stage");
     copy_tree(&fixture, Path::new(&root))?;
-    approve_written_source(&orch, &board).await?;
+    Box::pin(approve_written_source(&orch, &board)).await?;
     let detail = board.get_card_detail(&serde_json::from_value(
         json!({"cardId":"cli-spec-integrity","projectId":"proj-board-1"}),
     )?)?;
@@ -226,7 +226,7 @@ async fn approve_written_source(
             .clone(),
         predecessor_receipt_id: None,
     };
-    let before = read_mapping(&board, &adopted.card_id)?;
+    let before = read_mapping(board, &adopted.card_id)?;
     assert_eq!(
         before.spec.status,
         Status::Confirmable,

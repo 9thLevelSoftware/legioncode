@@ -68,6 +68,10 @@ fn tile_context_keeps_qualified_disconnected_and_draft_nodes_across_stages() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises source identity, draft bases and cross-project confinement in one captured fixture"
+)]
 fn tile_context_reads_without_reconciling_and_rejects_stale_or_cross_project_application()
 -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;

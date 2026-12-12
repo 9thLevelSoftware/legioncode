@@ -10,37 +10,6 @@ fn blocked(message: impl Into<String>) -> Error {
     Error::new(Code::ContractConflict, message)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn retirement_gate_preserves_omission_and_clears_only_explicitly()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let original: Metadata = serde_json::from_value(
-            serde_json::json!({"compatibilityTaskIds":["compatibility"],"transitionTaskIds":["transition"],"retirementTaskIds":["retirement"],"prerequisiteEvidencePaths":["contract.md"],"retirementGate":{"taskChecks":[],"prerequisiteInputs":[]}}),
-        )?;
-        let mut omitted: Metadata =
-            serde_json::from_value(serde_json::json!({"compatibilityWindow":"One release"}))?;
-        merge(Some(&original), &mut omitted);
-        assert_eq!(omitted.retirement_gate(), original.retirement_gate());
-        assert_eq!(
-            omitted.compatibility_task_ids,
-            original.compatibility_task_ids
-        );
-        assert_eq!(omitted.transition_task_ids, original.transition_task_ids);
-        assert_eq!(omitted.retirement_task_ids, original.retirement_task_ids);
-        assert_eq!(
-            omitted.prerequisite_evidence_paths,
-            original.prerequisite_evidence_paths
-        );
-        let mut clear: Metadata =
-            serde_json::from_value(serde_json::json!({"retirementGate":null}))?;
-        merge(Some(&original), &mut clear);
-        assert!(serde_json::to_value(clear)?.get("retirementGate").is_none());
-        Ok(())
-    }
-}
-
 pub(crate) fn merge(previous: Option<&Metadata>, next: &mut Metadata) {
     next.retirement_gate = match &next.retirement_gate {
         PatchValue::Absent => previous.map_or_default(|previous| previous.retirement_gate.clone()),
@@ -241,4 +210,35 @@ pub(crate) fn require_ready(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn retirement_gate_preserves_omission_and_clears_only_explicitly()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let original: Metadata = serde_json::from_value(
+            serde_json::json!({"compatibilityTaskIds":["compatibility"],"transitionTaskIds":["transition"],"retirementTaskIds":["retirement"],"prerequisiteEvidencePaths":["contract.md"],"retirementGate":{"taskChecks":[],"prerequisiteInputs":[]}}),
+        )?;
+        let mut omitted: Metadata =
+            serde_json::from_value(serde_json::json!({"compatibilityWindow":"One release"}))?;
+        merge(Some(&original), &mut omitted);
+        assert_eq!(omitted.retirement_gate(), original.retirement_gate());
+        assert_eq!(
+            omitted.compatibility_task_ids,
+            original.compatibility_task_ids
+        );
+        assert_eq!(omitted.transition_task_ids, original.transition_task_ids);
+        assert_eq!(omitted.retirement_task_ids, original.retirement_task_ids);
+        assert_eq!(
+            omitted.prerequisite_evidence_paths,
+            original.prerequisite_evidence_paths
+        );
+        let mut clear: Metadata =
+            serde_json::from_value(serde_json::json!({"retirementGate":null}))?;
+        merge(Some(&original), &mut clear);
+        assert!(serde_json::to_value(clear)?.get("retirementGate").is_none());
+        Ok(())
+    }
 }

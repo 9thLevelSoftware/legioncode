@@ -88,10 +88,10 @@ fn settled_history_rejects_recommitted_scope_disposition_bounds_and_preview_tamp
             .intent
             .decision_provenance
             .as_mut()
-            .unwrap()
+            .expect("fixture decision history")
             .settled_revisions
             .as_mut()
-            .unwrap();
+            .expect("fixture decision history");
         let record = &mut history.records[0];
         match change {
             "scope" => record.baseline_id = "foreign-baseline".into(),
@@ -148,7 +148,10 @@ fn settled_history_strict_json_has_no_pending_private_or_missing_nullable_fields
             "session" => record["actorSession"] = json!("private credential"),
             "subject" => record["subject"] = json!({"reason":"private raw text"}),
             "nullable" => {
-                record.as_object_mut().unwrap().remove("acceptedRevision");
+                record
+                    .as_object_mut()
+                    .expect("fixture decision history")
+                    .remove("acceptedRevision");
             }
             _ => raw["intent"]["decisionProvenance"]["private"] = json!("must reject"),
         }
@@ -182,7 +185,7 @@ fn settled_bundle_version_precedence_composes_all_existing_cli_histories() -> Te
             .intent
             .decision_provenance
             .as_mut()
-            .unwrap()
+            .expect("fixture decision history")
             .settled_revisions = None;
         assert!(bundle_checksum(15, &mixed.intent).is_err());
         assert!(bundle_checksum(u32::from(version) + 5, &mixed.intent).is_ok());
@@ -201,10 +204,10 @@ fn settled_history_empty_and_reordered_or_oversized_records_are_not_archives() -
         .intent
         .decision_provenance
         .as_mut()
-        .unwrap()
+        .expect("fixture decision history")
         .settled_revisions
         .as_mut()
-        .unwrap();
+        .expect("fixture decision history");
     let mut row = history.records[0].clone();
     row.status = Status::Withdrawn;
     row.accepted_revision = None;
@@ -234,9 +237,9 @@ fn settled_history_enforces_total_count_and_serialized_byte_budgets() -> TestRes
     let mut history = bundle
         .intent
         .decision_provenance
-        .unwrap()
+        .expect("fixture decision history")
         .settled_revisions
-        .unwrap();
+        .expect("fixture decision history");
     let template = history.records[0].clone();
     history.records = (0..128)
         .map(|index| {
@@ -244,7 +247,7 @@ fn settled_history_enforces_total_count_and_serialized_byte_budgets() -> TestRes
             record.proposal_id = format!("proposal-{index:03}");
             record.proposed_by = "a".repeat(256);
             record.settled_by = "b".repeat(256);
-            record.identity_digest = identity(&record).unwrap();
+            record.identity_digest = identity(&record).expect("fixture decision history");
             record
         })
         .collect();

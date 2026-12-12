@@ -12,6 +12,10 @@ use legion_server_runtime::architecture_service::{
 use rusqlite::Connection;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises cached graph, source confinement and feature-root parity in one fixture"
+)]
 fn project_architecture_is_confined_cached_and_source_linked()
 -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
@@ -184,7 +188,7 @@ fn project_architecture_is_confined_cached_and_source_linked()
                 card_id: None,
                 scope: Some(scope.into()),
             })
-            .unwrap_err();
+            .expect_err("out-of-scope architecture request must fail");
         assert_eq!(error.code, "invalid_input");
     }
     let error = service
@@ -193,7 +197,7 @@ fn project_architecture_is_confined_cached_and_source_linked()
             card_id: None,
             scope: None,
         })
-        .unwrap_err();
+        .expect_err("out-of-scope architecture request must fail");
     assert_eq!(error.code, "project_not_found");
     assert!(!workspace.join(".legion").exists());
     Ok(())

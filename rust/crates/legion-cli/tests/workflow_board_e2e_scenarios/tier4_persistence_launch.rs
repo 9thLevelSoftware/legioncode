@@ -154,6 +154,10 @@ async fn execute_review_and_ship(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Preserves the guided feature handoffs through acceptance in one scenario"
+)]
 async fn t4_s02_greenfield_ui_feature_guided_wireframes_to_ship() -> TestResult<()> {
     let h = OpaqueBoxHarness::start(true)?;
     assert!(
@@ -216,10 +220,28 @@ async fn t4_s02_greenfield_ui_feature_guided_wireframes_to_ship() -> TestResult<
         json!({ "cardId": cid, "expectedRevision": paused["revision"], "action": "resume" }),
     )
     .await?;
+    let answers = resumed["decisions"].as_array().ok_or("decisions")?.iter()
+        .filter(|decision| decision["status"] == "unresolved")
+        .map(|decision| json!({"decisionId":decision["id"],"action":"edit","answer":"Use the recommended bounded behavior."})).collect::<Vec<_>>();
+    let resolved = ws_ok(
+        &mut ws,
+        "workflowBoard.exploreStep",
+        json!({
+            "cardId":cid,"expectedRevision":resumed["revision"],"action":"step","answers":answers
+        }),
+    )
+    .await?;
+    assert!(
+        resolved["decisions"]
+            .as_array()
+            .ok_or("decisions")?
+            .iter()
+            .all(|decision| decision["status"] != "unresolved")
+    );
     let spec_up = ws_ok(
         &mut ws,
         "workflowBoard.updateSpec",
-        json!({ "cardId": cid, "expectedRevision": resumed["revision"], "acceptanceCriteria": [{ "id": "AC-01", "text": "Filter updates board view." }, { "id": "AC-02", "text": "Visual wireframe layout verified." }], "wireframesIndex": "wireframes/index.html" }),
+        json!({ "cardId": cid, "expectedRevision": resolved["revision"], "acceptanceCriteria": [{ "id": "AC-01", "text": "Filter updates board view." }, { "id": "AC-02", "text": "Visual wireframe layout verified." }], "wireframesIndex": "wireframes/index.html" }),
     )
     .await?;
     let chall = ws_ok(

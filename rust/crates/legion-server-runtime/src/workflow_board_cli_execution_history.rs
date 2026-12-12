@@ -270,7 +270,7 @@ mod tests {
     use super::*;
     #[test]
     fn malformed_and_oversized_history_remains_bounded_and_unprivileged() {
-        let mut receipt:Option<Receipt>=Some(serde_json::from_value(serde_json::json!({"id":"hist-exec-1","kind":"execution","status":"historical","sourcePath":".legion-cli/workflow/execution.yaml","recordedAt":null,"recordedBy":null,"summary":"Prior claim","requiresNativeRevalidation":true})).unwrap());
+        let mut receipt:Option<Receipt>=Some(serde_json::from_value(serde_json::json!({"id":"hist-exec-1","kind":"execution","status":"historical","sourcePath":".legion-cli/workflow/execution.yaml","recordedAt":null,"recordedBy":null,"summary":"Prior claim","requiresNativeRevalidation":true})).expect("valid fixture history"));
         let rows = vec![
             serde_json::json!({"command":"x".repeat(17000),"ok":"not a boolean","logPath":"../private.log"});
             65
@@ -285,10 +285,10 @@ mod tests {
         );
         let detail = receipt
             .as_ref()
-            .unwrap()
+            .expect("valid fixture history")
             .execution_evidence
             .as_ref()
-            .unwrap();
+            .expect("valid fixture history");
         assert_eq!(detail.commands.len(), 64);
         assert_eq!(detail.omitted_command_count, 1);
         assert_eq!(detail.source, None);
@@ -296,15 +296,25 @@ mod tests {
         assert_eq!(detail.commands[0].command, None);
         assert_eq!(detail.commands[0].ok, None);
         assert_eq!(detail.commands[0].log, None);
-        assert!(serde_json::to_vec(detail).unwrap().len() < 128 * 1024);
+        assert!(
+            serde_json::to_vec(detail)
+                .expect("valid fixture history")
+                .len()
+                < 128 * 1024
+        );
         assert!(
             detail
                 .diagnostics
                 .iter()
                 .any(|d| d == "Raw source capture unavailable.")
         );
-        assert!(receipt.as_ref().unwrap().requires_native_revalidation);
-        let unsafe_status = serde_json::json!({"schemaVersion":"legion-cli-workflow-evidence/v1","integration":[{"command":"git diff --exit-code","ok":true,"started":true,"status":9007199254740992_i64}]});
+        assert!(
+            receipt
+                .as_ref()
+                .expect("valid fixture history")
+                .requires_native_revalidation
+        );
+        let unsafe_status = serde_json::json!({"schemaVersion":"legion-cli-workflow-evidence/v1","integration":[{"command":"git diff --exit-code","ok":true,"started":true,"status":9_007_199_254_740_992_i64}]});
         attach_execution_evidence(
             Path::new("."),
             ".legion-cli/workflow/execution.yaml",
@@ -312,7 +322,10 @@ mod tests {
             &[],
             &mut receipt,
         );
-        let unsafe_detail = receipt.unwrap().execution_evidence.unwrap();
+        let unsafe_detail = receipt
+            .expect("valid fixture history")
+            .execution_evidence
+            .expect("valid fixture history");
         assert_eq!(unsafe_detail.commands[0].status, None);
         assert!(
             unsafe_detail.commands[0]

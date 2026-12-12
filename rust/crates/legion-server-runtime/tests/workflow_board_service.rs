@@ -81,7 +81,7 @@ async fn m1_handoff_restart_preservation_and_idempotent_start_stage() -> TestRes
     let repo_path = Path::new(&repo_str);
     let head_before = run_git(repo_path, &["rev-parse", "HEAD"]);
     let (card_id, approved_rev, approved_digest) =
-        create_and_approve_card(&paths, repo_path, &head_before).await?;
+        Box::pin(create_and_approve_card(&paths, repo_path, &head_before)).await?;
 
     let (orch2, wf_mgr2, board2) = open_board_stack(&paths, true)?;
     let outbox_exec = RuntimeOutboxExecutor::new(Arc::clone(&orch2));

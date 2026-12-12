@@ -1788,6 +1788,8 @@ it.layer(
                 prefix: "legion-pi-model-cache-",
               }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
             ),
+            Effect.provideService(WindowsShellEnvironment, () => Effect.succeed({})),
+            Effect.provideService(HostProcess.Environment, { PATH: "C:\\fixture" }),
           ),
       );
     });

@@ -164,7 +164,10 @@ describe("AcpClientTerminals", () => {
       yield* Effect.addFinalizer(() => terminals.disposeAll);
       const terminal = yield* terminals.create({
         sessionId: "devin",
-        command: 'printf "%s\\n" "$LEGIONCODE_ACP_MCP_NODE" | tr a-z A-Z',
+        command:
+          (yield* HostProcess.Platform) === "win32"
+            ? "echo %LEGIONCODE_ACP_MCP_NODE%| node -p \"require('node:fs').readFileSync(0,'utf8').trim().toUpperCase()\""
+            : 'printf "%s\\n" "$LEGIONCODE_ACP_MCP_NODE" | tr a-z A-Z',
       });
       const exit = yield* terminals.waitForExit({ sessionId: "devin", ...terminal });
       const output = yield* terminals.output({ sessionId: "devin", ...terminal });

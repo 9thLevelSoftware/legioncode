@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createDistributionStage } from "./distribution_staging.mjs";
+import { buildWorkerPostgres } from "./build-worker-postgres.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const rustRoot = path.resolve(scriptDir, "..");
@@ -337,6 +338,7 @@ if (wantWasm) {
     for (const fileName of WASM_WEB_FILES) {
       copyFileEnsured(path.join(wasmWebDir, fileName), path.join(workerDir, fileName));
     }
+    await buildWorkerPostgres(workerDir);
   }
 }
 

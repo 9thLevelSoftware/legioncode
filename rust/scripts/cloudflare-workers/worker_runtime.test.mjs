@@ -87,3 +87,38 @@ test('opaque bridge response bytes survive the JavaScript host unchanged', async
   const response = await worker.fetch(request('download'), {});
   assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [255, 0, 128]);
 });
+
+test('public ingress durably stores the actual hook and forwards only to the linked target', async t => {
+  const { default: worker, HookInboxObject } = runtime();
+  const fixture = storage();
+  const actor = new HookInboxObject(fixture.state, {});
+  const env = {
+    HOOK_RATE_LIMIT: { limit: async () => ({ success: true }) },
+    RELAY_DB: { query: async () => ({ rows: [{ endpoint_http_base_url: 'https://linked.invalid/' }] }) },
+    HOOK_INBOX: { idFromName: name => name, get: name => {
+      assert.equal(name, 'environment');
+      return actor;
+    } },
+  };
+  const response = await worker.fetch(new Request('https://relay.invalid/v1/hooks/environment/hook/token?source=fixture', {
+    method: 'POST', body: new Uint8Array([255, 0, 128]),
+    headers: { 'content-type': 'application/octet-stream', 'x-signature': 'signed', 'x-legioncode-target-url': 'https://forged.invalid/' },
+  }), env);
+  assert.equal(response.status, 202);
+  assert.equal((await (await actor.fetch(request('summary'))).json()).pendingCount, 1);
+  t.mock.method(Date, 'now', () => Number(fixture.values.get('alarm')) + 1);
+  let delivered = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    delivered++;
+    assert.equal(url, 'https://linked.invalid/api/hooks/hook/token?source=fixture');
+    assert.equal(init.headers['x-signature'], 'signed');
+    assert.deepEqual([...init.body], [255, 0, 128]);
+    return new Response('', { status: 202 });
+  });
+  await new HookInboxObject(fixture.state, {}).alarm();
+  assert.equal(delivered, 1);
+  env.HOOK_INBOX.get = () => ({ fetch: async () => new Response('full', { status: 507 }) });
+  assert.equal((await worker.fetch(new Request('https://relay.invalid/v1/hooks/environment/hook/token', { method: 'POST', body: 'second' }), env)).status, 507);
+  env.RELAY_DB.query = async () => { throw new Error('offline'); };
+  assert.equal((await worker.fetch(new Request('https://relay.invalid/v1/hooks/environment/hook/token', { method: 'POST', body: 'third' }), env)).status, 503);
+});

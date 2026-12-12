@@ -16,7 +16,7 @@ function requireCurrentArtifact(relative) {
   const digest = crypto.createHash("sha256").update(fs.readFileSync(path.join(distDir, relative))).digest("hex");
   assert.equal(digest, manifest.get(relative), `${relative} does not match this build`);
 }
-for (const relative of ["wasm-nodejs/legion_wasm_ffi.js", "wasm-nodejs/legion_wasm_ffi_bg.wasm", "cloudflare-workers/worker_runtime.mjs", "cloudflare-workers/worker_bindings.mjs"]) {
+for (const relative of ["wasm-nodejs/legion_wasm_ffi.js", "wasm-nodejs/legion_wasm_ffi_bg.wasm", "cloudflare-workers/worker_runtime.mjs", "cloudflare-workers/worker_bindings.mjs", "cloudflare-workers/worker_postgres.mjs"]) {
   requireCurrentArtifact(relative);
 }
 
@@ -58,11 +58,14 @@ if (manifest.has("web-app/index.html")) {
 
 const runtimeUrl = pathToFileURL(path.join(distDir, "cloudflare-workers", "worker_runtime.mjs")).href;
 const { createWorkerRuntime } = await import(runtimeUrl);
+const { createPostgresQuery } = await import(pathToFileURL(path.join(distDir, "cloudflare-workers", "worker_postgres.mjs")).href);
+assert.equal(typeof createPostgresQuery, "function");
 const { HookInboxObject, default: workerDefault } = createWorkerRuntime({
   initWasm: () => Promise.resolve(),
   wasmInput: null,
   WasmEdgeWorker: wasmNode.WasmEdgeWorker,
   WasmHookInboxObject: wasmNode.WasmHookInboxObject,
+  createPostgresQuery,
 });
 
 const scheduledReport = await workerDefault.scheduled({ cron: "* * * * *" }, {}, {});

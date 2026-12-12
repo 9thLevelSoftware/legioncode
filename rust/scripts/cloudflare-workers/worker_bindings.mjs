@@ -41,7 +41,10 @@ export async function preloadBindings(effects, env) {
         const result = await env.RELAY_DB.query(effect.plan.sql, effect.plan.params || []);
         const rows = result.rows ?? result;
         if (effect.plan.table === 'upstream_api_pauses') loaded.hyperdrivePausedUntilMs = { Ok: rows[0]?.paused_until_ms ?? null };
-        if (effect.plan.table === 'environment_links') loaded.relayEnvironmentLinkActive = rows.length > 0;
+        if (effect.plan.table === 'environment_links') {
+          loaded.relayEnvironmentLinkActive = rows.length > 0;
+          loaded.relayTargetBaseUrl = rows[0]?.endpoint_http_base_url;
+        }
       } catch (error) {
         loaded.hyperdriveReadError = String(error);
       }

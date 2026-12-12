@@ -7,6 +7,7 @@ const REQUIRED_WORKER_FILES = [
   "worker.mjs",
   "worker_runtime.mjs",
   "worker_bindings.mjs",
+  "worker_postgres.mjs",
   "wrangler.toml",
   "legion_wasm_ffi.js",
   "legion_wasm_ffi_bg.wasm",

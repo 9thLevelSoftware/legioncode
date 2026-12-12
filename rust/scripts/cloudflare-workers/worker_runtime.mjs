@@ -1,6 +1,6 @@
 import { preloadBindings, isReadEffect } from './worker_bindings.mjs';
 
-export function createWorkerRuntime({ initWasm, wasmInput, WasmEdgeWorker, WasmHookInboxObject }) {
+export function createWorkerRuntime({ initWasm, wasmInput, WasmEdgeWorker, WasmHookInboxObject, createPostgresQuery }) {
   let readyPromise;
   async function ensureInit() {
     if (!readyPromise) {
@@ -9,7 +9,8 @@ export function createWorkerRuntime({ initWasm, wasmInput, WasmEdgeWorker, WasmH
     return readyPromise;
   }
 
-  async function executeEffects(effects, env) {
+  async function executeEffects(effects, env, input) {
+    let actorResponse;
     for (const eff of effects || []) {
       if (isReadEffect(eff)) continue;
       if (eff.kind === 'd1Query' && eff.plan) {
@@ -25,11 +26,22 @@ export function createWorkerRuntime({ initWasm, wasmInput, WasmEdgeWorker, WasmH
         if (b && eff.op.op === 'delete') await b.delete(eff.op.keys || []);
       } else if (eff.kind === 'hyperdriveQuery' && eff.plan && env?.RELAY_DB?.query) {
         await env.RELAY_DB.query(eff.plan.sql, eff.plan.params || []);
-      } else if (eff.kind === 'durableObjectCall' && env?.HOOK_INBOX && (eff.objectId ?? eff.object_id)) {
-        const stub = env.HOOK_INBOX.get(env.HOOK_INBOX.idFromName(eff.objectId ?? eff.object_id));
-        await stub.fetch(new Request(`https://do.internal/${eff.method}`, { method: 'POST', body: JSON.stringify(eff.actor || {}) }));
+      } else if (eff.kind === 'durableObjectCall') {
+        if (!env?.HOOK_INBOX) throw new Error('Missing hook inbox binding');
+        const endpoint = eff.objectId ?? eff.object_id;
+        const stub = env.HOOK_INBOX.get(env.HOOK_INBOX.idFromName(endpoint));
+        const parts = input.path.split('/');
+        const body = eff.method === 'hold' ? {
+          id: input.headers['x-legioncode-delivery-id'],
+          hookKey: parts[4], rawHookId: parts[4], rawToken: parts.slice(5).join('/'),
+          baseUrl: input.preloaded.relayTargetBaseUrl,
+          nowMs: input.nowMs, method: input.method, query: input.query,
+          headers: input.headers, body: input.body,
+        } : JSON.parse(new TextDecoder().decode(new Uint8Array(input.body || [])) || '{}');
+        actorResponse = await stub.fetch(new Request(`https://do.internal/${eff.method}?endpoint=${encodeURIComponent(endpoint)}`, { method: 'POST', body: JSON.stringify(body) }));
       }
     }
+    return actorResponse;
   }
 
   class HookInboxObject {
@@ -117,9 +129,12 @@ export function createWorkerRuntime({ initWasm, wasmInput, WasmEdgeWorker, WasmH
     HookInboxObject,
     default: {
       async fetch(request, env, _ctx) {
-        const worker = await ensureInit();
+        await ensureInit();
+        if (env?.RELAY_DB?.connectionString && createPostgresQuery) {
+          env = { ...env, RELAY_DB: { query: createPostgresQuery(env.RELAY_DB) } };
+        }
         const url = new URL(request.url);
-        const rawBody = request.method === 'GET' || request.method === 'HEAD' ? null : await request.text();
+        const rawBody = request.method === 'GET' || request.method === 'HEAD' ? null : Array.from(new Uint8Array(await request.arrayBuffer()));
         const input = {
           method: request.method,
           path: url.pathname,
@@ -136,8 +151,26 @@ export function createWorkerRuntime({ initWasm, wasmInput, WasmEdgeWorker, WasmH
           preview.free?.();
         }
         input.preloaded = await preloadBindings(planned.effects, env);
-        const out = JSON.parse(worker.dispatch_with_bindings_json(JSON.stringify(input)));
-        await executeEffects(out.effects, env);
+        if (input.preloaded.hyperdriveReadError) return new Response('Relay storage unavailable', { status: 503 });
+        if (input.path.startsWith('/v1/hooks/') && input.preloaded.relayEnvironmentLinkActive) {
+          if (!input.preloaded.relayTargetBaseUrl) return new Response('Relay target unavailable', { status: 503 });
+          delete input.headers['x-legioncode-target-url'];
+          input.headers['x-legioncode-target-url'] = input.preloaded.relayTargetBaseUrl;
+          input.headers['x-legioncode-delivery-id'] = crypto.randomUUID();
+        }
+        const worker = new WasmEdgeWorker();
+        let out;
+        try {
+          out = JSON.parse(worker.dispatch_with_bindings_json(JSON.stringify(input)));
+        } finally {
+          worker.free?.();
+        }
+        try {
+          const actorResponse = await executeEffects(out.effects, env, input);
+          if (actorResponse) return actorResponse;
+        } catch {
+          return new Response('Binding write unavailable', { status: 503 });
+        }
         return new Response(out.response.bodyBytes ? new Uint8Array(out.response.bodyBytes) : out.response.bodyText ?? '', {
           status: out.response.status,
           headers: out.response.headers ?? {},

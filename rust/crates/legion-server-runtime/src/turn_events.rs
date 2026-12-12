@@ -34,6 +34,8 @@ pub struct TurnEmitContext {
     pub provider_instance_id: ProviderInstanceId,
     /// Attached provider session ID.
     pub provider_session_id: ProviderSessionId,
+    /// Provider-owned conversation identifier, distinct from the per-run session.
+    pub native_session_id: Option<String>,
     /// Provider thread ID.
     pub provider_thread_id: ProviderThreadId,
     /// Provider turn ID.
@@ -91,6 +93,7 @@ impl TurnEmitContext {
             driver,
             provider_instance_id: run.provider_instance_id.clone(),
             provider_session_id,
+            native_session_id: None,
             provider_thread_id,
             provider_turn_id,
             assistant_message_id,

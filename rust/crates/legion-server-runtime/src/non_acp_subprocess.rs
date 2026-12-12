@@ -42,10 +42,12 @@ pub struct NonAcpSubprocessInput {
     pub attempt: Option<RunAttempt>,
     /// Thread permission mode.
     pub runtime_mode: RuntimeMode,
+    /// User-selected interaction policy.
+    pub interaction_mode: legion_contracts::orchestration::ProviderInteractionMode,
     /// Workspace directory.
     pub workspace_root: PathBuf,
     /// User prompt text.
-    pub prompt: String,
+    pub prompt: crate::outbox_turn_dispatch::ProviderInput,
     /// Existing provider thread ID if bound.
     pub provider_thread_id: Option<ProviderThreadId>,
     /// ISO-8601 timestamp.
@@ -259,7 +261,7 @@ fn register_and_start_non_acp_turn(
         interrupt_notify: Arc::clone(&interrupt_notify),
     });
 
-    let ctx = TurnEmitContext::new(
+    let mut ctx = TurnEmitContext::new(
         &input.run,
         driver,
         session_id,
@@ -267,6 +269,7 @@ fn register_and_start_non_acp_turn(
         input.now_iso.clone(),
         input.next_item_ordinal,
     )?;
+    ctx.native_session_id.clone_from(&input.prompt.resume_id);
     let start_events =
         ctx.build_start_events(&input.run, input.attempt.as_ref(), &input.now_iso)?;
     commit_runtime_events(
@@ -317,7 +320,13 @@ pub(crate) async fn execute_scoped_non_acp_turn(
         .cwd
         .as_deref()
         .map_or_else(|| input.workspace_root.clone(), PathBuf::from);
-    let spawned = spawn_supervised_non_acp(launch, &cwd)?;
+    let mut launch = launch.clone();
+    if input.kind == NonAcpSubprocessKind::ClaudeStreamJson
+        && let Some(id) = &input.prompt.resume_id
+    {
+        launch.args.extend(["--resume".to_owned(), id.clone()]);
+    }
+    let spawned = spawn_supervised_non_acp(&launch, &cwd)?;
     let driver_slug = match input.kind {
         NonAcpSubprocessKind::CodexAppServer => "codex",
         NonAcpSubprocessKind::ClaudeStreamJson => "claudeAgent",

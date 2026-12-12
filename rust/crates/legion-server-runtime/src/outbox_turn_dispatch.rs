@@ -19,6 +19,10 @@ use crate::non_acp_subprocess_proto::NonAcpSubprocessKind;
 use crate::outbox_state::LoadedThreadContext;
 use crate::replay_driver::{ReplayTurnInput, execute_dev_replay_turn};
 
+#[path = "provider_input.rs"]
+mod provider_input;
+pub use provider_input::ProviderInput;
+
 /// Provider backend configured for a registered `provider_instance_id`.
 #[derive(Debug, Clone)]
 pub enum ProviderDriverMode {
@@ -66,8 +70,9 @@ struct TurnSharedMeta {
     run: Run,
     attempt: Option<RunAttempt>,
     runtime_mode: RuntimeMode,
+    interaction_mode: legion_contracts::orchestration::ProviderInteractionMode,
     workspace_root: PathBuf,
-    prompt: String,
+    prompt: ProviderInput,
     provider_thread_id: Option<ProviderThreadId>,
     now_iso: String,
     scope_id: CheckpointScopeId,
@@ -85,7 +90,21 @@ pub(crate) async fn dispatch_turn_start(
     let run = req.ctx.find_run(req.run_id)?.clone();
     crate::workflow_board::record_objective_process_owner(orchestrator, &req.driver_mode, &run)?;
     let attempt = req.ctx.find_attempt(&run);
-    let prompt = req.ctx.message_text(&run.user_message_id);
+    let prompt = ProviderInput::load(orchestrator, &req.ctx, &run, &req.driver_mode)?;
+    let side_run = run.fresh_context == Some(true)
+        && req
+            .ctx
+            .messages_by_id
+            .get(run.user_message_id.as_str())
+            .is_some_and(|m| m.scheduled_task_id.is_some());
+    let provider_thread_id = if side_run {
+        Some(
+            ProviderThreadId::new(format!("scheduled-{}", run.id))
+                .map_err(|e| ServerRuntimeError::Process(e.to_string()))?,
+        )
+    } else {
+        req.ctx.thread.active_provider_thread_id
+    };
     let scope_id = CheckpointScopeId::new(crate::git_checkpoints::thread_scope(&req.ctx.thread.id))
         .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
     let queue_title = req.ctx.thread.title_renamed != Some(true) && run.ordinal <= 1;
@@ -93,9 +112,10 @@ pub(crate) async fn dispatch_turn_start(
         run,
         attempt,
         runtime_mode: req.ctx.thread.runtime_mode,
+        interaction_mode: req.ctx.thread.interaction_mode,
         workspace_root: req.workspace_root,
         prompt,
-        provider_thread_id: req.ctx.thread.active_provider_thread_id,
+        provider_thread_id,
         now_iso: req.now_iso.to_owned(),
         scope_id,
         next_item_ordinal: req.ctx.next_item_ordinal,
@@ -108,7 +128,7 @@ pub(crate) async fn dispatch_turn_start(
                 run: meta.run,
                 attempt: meta.attempt,
                 workspace_root: meta.workspace_root.to_string_lossy().into_owned(),
-                prompt: meta.prompt,
+                prompt: meta.prompt.text,
                 provider_thread_id: meta.provider_thread_id,
                 scenario: None,
                 now_iso: meta.now_iso,
@@ -220,6 +240,7 @@ async fn execute_subprocess_mode(
     };
     let input = NonAcpSubprocessInput {
         kind,
+        interaction_mode: meta.interaction_mode,
         run: meta.run,
         attempt: meta.attempt,
         runtime_mode: meta.runtime_mode,

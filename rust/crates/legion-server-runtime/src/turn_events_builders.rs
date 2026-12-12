@@ -138,7 +138,15 @@ impl TurnEmitContext {
             provider_session_id: Some(self.provider_session_id.clone()),
             app_thread_id: Some(self.thread_id.clone()),
             owner_node_id: Some(self.root_node_id.clone()),
-            native_thread_ref: None,
+            native_thread_ref: self.native_session_id.as_ref().map(|id| {
+                legion_contracts::orchestration::ProviderRef {
+                    driver: self.driver.clone(),
+                    native_id: Some(id.clone()),
+                    strength: legion_contracts::orchestration::NativeRefStrength::Strong,
+                    fingerprint: None,
+                    ordinal: Some(ordinal),
+                }
+            }),
             native_conversation_head_ref: None,
             status: status.to_owned(),
             first_run_ordinal: Some(ordinal),

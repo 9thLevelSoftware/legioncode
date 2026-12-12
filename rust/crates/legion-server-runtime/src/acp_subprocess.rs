@@ -49,7 +49,7 @@ pub struct AcpTurnInput {
     /// Project/worktree working directory.
     pub workspace_root: PathBuf,
     /// User prompt text.
-    pub prompt: String,
+    pub prompt: crate::outbox_turn_dispatch::ProviderInput,
     /// Existing provider thread ID if already bound.
     pub provider_thread_id: Option<ProviderThreadId>,
     /// ISO-8601 base timestamp.
@@ -196,6 +196,7 @@ pub(crate) async fn execute_acp_turn_with_mcp(
         input.now_iso.clone(),
         input.next_item_ordinal,
     )?;
+    ctx.native_session_id.clone_from(&input.prompt.resume_id);
     let start_events =
         ctx.build_start_events(&input.run, input.attempt.as_ref(), &input.now_iso)?;
     commit_runtime_events(
@@ -260,7 +261,7 @@ async fn drive_acp_protocol(
         meta: None,
     };
     let init_id = io.writer.send_request(METHOD_INITIALIZE, Some(&init_req))?;
-    let init_resp: InitializeResponse = await_response(io, init_id).await?;
+    let init_resp: InitializeResponse = await_response(io, init_id, false).await?;
     if init_resp
         .agent_capabilities
         .as_ref()
@@ -285,29 +286,65 @@ async fn drive_acp_protocol(
             .map_or_default(|lease| vec![lease.server()]),
         meta: None,
     };
-    let new_id = io.writer.send_request(METHOD_SESSION_NEW, Some(&new_req))?;
-    let new_resp: NewSessionResponse = await_response(io, new_id).await?;
-    if let Ok(mut guard) = io.acp_session_id.lock() {
-        *guard = Some(new_resp.session_id.clone());
+    let supports = |path: &str| {
+        init_resp
+            .agent_capabilities
+            .as_ref()
+            .and_then(|c| c.pointer(path))
+            .and_then(Value::as_bool)
+            == Some(true)
+    };
+    if !io.input.prompt.images.is_empty() && !supports("/promptCapabilities/image") {
+        return Err(ServerRuntimeError::Process(
+            "The ACP provider does not support image attachments".into(),
+        ));
     }
-
+    let resume = io
+        .input
+        .prompt
+        .resume_id
+        .clone()
+        .filter(|_| supports("/loadSession"));
+    let (session_id, text) = if let Some(id) = resume {
+        let mut request = serde_json::to_value(&new_req)?;
+        request["sessionId"] = Value::String(id.clone());
+        let load_id = io
+            .writer
+            .send_request(legion_providers::acp::METHOD_SESSION_LOAD, Some(&request))?;
+        let _: Value = await_response(io, load_id, false).await?;
+        (id, io.input.prompt.text.clone())
+    } else {
+        let new_id = io.writer.send_request(METHOD_SESSION_NEW, Some(&new_req))?;
+        let response: NewSessionResponse = await_response(io, new_id, false).await?;
+        (response.session_id, io.input.prompt.with_history())
+    };
+    io.ctx.native_session_id = Some(session_id.clone());
+    if let Ok(mut guard) = io.acp_session_id.lock() {
+        *guard = Some(session_id.clone());
+    }
+    let mut prompt = vec![PromptContentBlock::Text { text }];
+    prompt.extend(io.input.prompt.images.iter().map(|(mime_type, data)| {
+        PromptContentBlock::Image {
+            mime_type: mime_type.clone(),
+            data: data.clone(),
+        }
+    }));
     let prompt_req = PromptRequest {
-        session_id: new_resp.session_id,
-        prompt: vec![PromptContentBlock::Text {
-            text: io.input.prompt.clone(),
-        }],
+        session_id,
+        prompt,
         meta: None,
     };
     let prompt_id = io
         .writer
         .send_request(METHOD_SESSION_PROMPT, Some(&prompt_req))?;
-    let prompt_resp: PromptResponse = await_response(io, prompt_id).await?;
+    let prompt_resp: PromptResponse = await_response(io, prompt_id, true).await?;
     Ok(prompt_resp.stop_reason)
 }
 
 async fn await_response<T: DeserializeOwned>(
     io: &mut AcpLoopIo<'_>,
     expected_id: JsonRpcId,
+    accept_updates: bool,
 ) -> Result<T, ServerRuntimeError> {
     loop {
         if io.interrupted.load(Ordering::SeqCst) {
@@ -358,6 +395,9 @@ async fn await_response<T: DeserializeOwned>(
                     )?;
                 }
                 JsonRpcEnvelope::Notification(notif) => {
+                    if !accept_updates {
+                        continue;
+                    }
                     if let Some(update) =
                         decode_session_update(&notif.method, notif.params.as_ref())
                     {

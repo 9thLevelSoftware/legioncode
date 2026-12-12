@@ -61,6 +61,9 @@ fn run_codex() {
             let accepted = approval.contains("\"approved\"");
             let tail = if accepted { "approved!" } else { "declined!" };
             emit(&format!(r#"{{"method":"item/agentMessage/delta","params":{{"delta":"{tail}","itemId":"i1","turnId":"turn-1"}}}}"#));
+            if line.contains("selected-code-42") && line.contains("data:image/png;base64,YWJj") {
+                emit(r#"{"method":"item/agentMessage/delta","params":{"delta":"image and context received","itemId":"i2","turnId":"turn-1"}}"#);
+            }
             emit(r#"{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":9,"outputTokens":4}}}}"#);
             emit(r#"{"method":"turn/completed","params":{"turn":{"id":"turn-1","status":"completed"}}}"#);
             break;
@@ -151,6 +154,13 @@ pub async fn run_subprocess_tests() -> TestResult {
         "Codex step 1 approved!"
     )?);
 
+    assert!(has_assistant_message_containing(
+        &fx.db,
+        &codex_thr,
+        "image and context received"
+    )?);
+    let native:Option<String>=fx.db.lock().map_err(|_| "db lock")?.query_row("SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') FROM orchestration_v2_projection_provider_threads WHERE thread_id=?1",[codex_thr.as_str()],|r|r.get(0))?;
+    assert_eq!(native.as_deref(), Some("codex-thr-1"));
     let claude_state = fx.orchestrator.load_thread_state(&claude_thr)?;
     assert_eq!(claude_state.runs[0].status, RunStatus::Completed);
     assert!(has_assistant_message_containing(

@@ -167,8 +167,22 @@ impl CodexAppServerCodec {
         &mut self,
         params: &CodexThreadStartParams,
     ) -> Result<(u64, String), NonAcpParseError> {
-        let val = serde_json::to_value(params)?;
-        self.encode_request_value("thread/start", &val)
+        self.encode_thread_open(params, None)
+    }
+
+    /// Open a new thread or resume a previously confirmed native thread.
+    pub fn encode_thread_open(
+        &mut self,
+        params: &CodexThreadStartParams,
+        resume: Option<&str>,
+    ) -> Result<(u64, String), NonAcpParseError> {
+        let mut val = serde_json::to_value(params)?;
+        if let Some(id) = resume {
+            val["threadId"] = json!(id);
+            self.encode_request_value("thread/resume", &val)
+        } else {
+            self.encode_request_value("thread/start", &val)
+        }
     }
 
     /// Encodes a Codex `turn/start` request line.
@@ -176,9 +190,22 @@ impl CodexAppServerCodec {
         &mut self,
         params: &CodexTurnStartParams,
     ) -> Result<(u64, String), NonAcpParseError> {
+        self.encode_turn_with_images(params, &[])
+    }
+
+    /// Encode text with inline image inputs.
+    pub fn encode_turn_with_images(
+        &mut self,
+        params: &CodexTurnStartParams,
+        images: &[(&str, &str)],
+    ) -> Result<(u64, String), NonAcpParseError> {
+        let mut input = vec![json!({"type":"text","text":params.text})];
+        input.extend(images.iter().map(
+            |(mime, data)| json!({"type":"image","url":format!("data:{mime};base64,{data}")}),
+        ));
         let mut obj = json!({
             "threadId": params.thread_id,
-            "input": [{ "type": "text", "text": params.text }],
+            "input":input,
         });
         if let Some(effort) = &params.effort
             && let Some(map) = obj.as_object_mut()

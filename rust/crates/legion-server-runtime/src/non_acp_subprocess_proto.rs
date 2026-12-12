@@ -78,7 +78,7 @@ pub(crate) fn write_initial_prompt(
     kind: NonAcpSubprocessKind,
     writer: &ChildLineWriter,
     codex_codec: &mut CodexAppServerCodec,
-    prompt: &str,
+    prompt: &crate::outbox_turn_dispatch::ProviderInput,
     cwd: &str,
     model: &str,
     runtime_mode: RuntimeMode,
@@ -106,31 +106,45 @@ pub(crate) fn write_initial_prompt(
                 RuntimeMode::ApprovalRequired => ("untrusted", "read-only"),
             };
             let (ts_id, ts_line) = codex_codec
-                .encode_thread_start(&CodexThreadStartParams {
-                    cwd: cwd.to_owned(),
-                    model: resolve_cli_model_arg("codex", model),
-                    approval_policy: approval_policy.to_owned(),
-                    sandbox: sandbox.to_owned(),
-                    experimental_raw_events: false,
-                })
+                .encode_thread_open(
+                    &CodexThreadStartParams {
+                        cwd: cwd.to_owned(),
+                        model: resolve_cli_model_arg("codex", model),
+                        approval_policy: approval_policy.to_owned(),
+                        sandbox: sandbox.to_owned(),
+                        experimental_raw_events: false,
+                    },
+                    prompt.resume_id.as_deref(),
+                )
                 .map_err(|e| ServerRuntimeError::Process(e.to_string()))?;
             writer.write_line(&ts_line)?;
             let _ = init_id;
             Ok((Some(ts_id), None))
         }
         NonAcpSubprocessKind::ClaudeStreamJson => {
-            let line = encode_claude_user_prompt_line(prompt, &[], None)
-                .map_err(|e| ServerRuntimeError::Process(e.to_string()))?;
+            let line = encode_claude_user_prompt_line(
+                &prompt.text,
+                &prompt.image_pairs(),
+                prompt.resume_id.as_deref(),
+            )
+            .map_err(|e| ServerRuntimeError::Process(e.to_string()))?;
             writer.write_line(&line)?;
             Ok((None, None))
         }
         NonAcpSubprocessKind::CursorSidecar => {
-            let req = build_cursor_send_request("req-1", None, prompt, Some(model), false, false);
+            let req = build_cursor_send_request(
+                "req-1",
+                prompt.resume_id.as_deref(),
+                &prompt.text,
+                Some(model),
+                false,
+                false,
+            );
             writer.write_line(&serde_json::to_string(&req)?)?;
             Ok((None, Some("req-1".to_owned())))
         }
         NonAcpSubprocessKind::PiCli => {
-            let cmd = build_pi_prompt_command(Some("pi-1"), prompt, false);
+            let cmd = build_pi_prompt_command(Some("pi-1"), &prompt.with_history(), false);
             writer.write_line(&serde_json::to_string(&cmd)?)?;
             Ok((None, Some("pi-1".to_owned())))
         }
@@ -141,14 +155,17 @@ pub(crate) fn send_codex_turn_start(
     writer: &ChildLineWriter,
     codex_codec: &mut CodexAppServerCodec,
     native_thread_id: &str,
-    prompt: &str,
+    prompt: &crate::outbox_turn_dispatch::ProviderInput,
 ) -> Result<u64, ServerRuntimeError> {
     let (turn_req_id, line) = codex_codec
-        .encode_turn_start(&CodexTurnStartParams {
-            thread_id: native_thread_id.to_owned(),
-            text: prompt.to_owned(),
-            effort: None,
-        })
+        .encode_turn_with_images(
+            &CodexTurnStartParams {
+                thread_id: native_thread_id.to_owned(),
+                text: prompt.text.clone(),
+                effort: None,
+            },
+            &prompt.image_pairs(),
+        )
         .map_err(|e| ServerRuntimeError::Process(e.to_string()))?;
     writer.write_line(&line)?;
     Ok(turn_req_id)

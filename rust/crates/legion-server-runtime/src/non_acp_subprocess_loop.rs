@@ -254,6 +254,7 @@ fn maybe_send_codex_turn_start(
         if let Ok(mut guard) = loop_ctx.native_thread_id.lock() {
             *guard = Some(thread_id_str.clone());
         }
+        loop_ctx.ctx.native_session_id = Some(thread_id_str.clone());
         let _ = send_codex_turn_start(
             loop_ctx.writer,
             loop_ctx.codex_codec,

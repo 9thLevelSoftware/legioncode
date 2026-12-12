@@ -56,7 +56,7 @@ pub struct NonAcpHttpTurnInput {
     /// Attempt record if present.
     pub attempt: Option<RunAttempt>,
     /// Prompt text.
-    pub prompt: String,
+    pub prompt: crate::outbox_turn_dispatch::ProviderInput,
     /// Existing provider thread ID if bound.
     pub provider_thread_id: Option<ProviderThreadId>,
     /// ISO-8601 timestamp.
@@ -112,6 +112,7 @@ pub async fn execute_non_acp_http_turn(
         input.now_iso.clone(),
         input.next_item_ordinal,
     )?;
+    ctx.native_session_id.clone_from(&input.prompt.resume_id);
     let start_events =
         ctx.build_start_events(&input.run, input.attempt.as_ref(), &input.now_iso)?;
     commit_runtime_events(
@@ -237,18 +238,25 @@ async fn run_opencode_http(
     model_override: Option<&str>,
     session_out: &mut Option<String>,
 ) -> Result<(), ServerRuntimeError> {
-    let create_spec =
-        build_opencode_create_session_request(base_url, None, None, Some("LegionCode Session"));
-    let create_resp = send_spec(state.client, create_spec, auth_header).await?;
-    let created: Value = create_resp
-        .json()
-        .await
-        .map_err(|e| ServerRuntimeError::Upstream(e.to_string()))?;
-    let session_id = created
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| ServerRuntimeError::Upstream("opencode response missing `id`".to_owned()))?
-        .to_owned();
+    let session_id = if let Some(id) = &state.input.prompt.resume_id {
+        id.clone()
+    } else {
+        let create_spec =
+            build_opencode_create_session_request(base_url, None, None, Some("LegionCode Session"));
+        let create_resp = send_spec(state.client, create_spec, auth_header).await?;
+        let created: Value = create_resp
+            .json()
+            .await
+            .map_err(|e| ServerRuntimeError::Upstream(e.to_string()))?;
+        created
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                ServerRuntimeError::Upstream("opencode response missing `id`".to_owned())
+            })?
+            .to_owned()
+    };
+    state.ctx.native_session_id = Some(session_id.clone());
     *session_out = Some(session_id.clone());
 
     let model_name = model_override.unwrap_or(&state.input.run.model_selection.model);
@@ -256,8 +264,13 @@ async fn run_opencode_http(
     let sse_spec = build_opencode_event_stream_request(base_url, None, None);
     let sse_resp = send_spec(state.client, sse_spec, auth_header).await?;
 
-    let prompt_spec =
-        build_opencode_prompt_request(base_url, None, &session_id, &state.input.prompt, model_pair);
+    let prompt_spec = build_opencode_prompt_request(
+        base_url,
+        None,
+        &session_id,
+        &state.input.prompt.text,
+        model_pair,
+    );
     let _ = send_spec(state.client, prompt_spec, auth_header).await?;
     consume_sse_response(
         state,
@@ -276,17 +289,21 @@ async fn run_grok_http(
 ) -> Result<(), ServerRuntimeError> {
     let model = model_override.unwrap_or(&state.input.run.model_selection.model);
     let base = (!endpoint_url.trim().is_empty()).then_some(endpoint_url);
-    let spec = build_grok_chat_completions_request(
-        base,
-        api_key,
-        model,
-        &[GrokChatMessage {
-            role: "user".to_owned(),
-            content: state.input.prompt.clone(),
-        }],
-        true,
-        None,
-    );
+    let mut messages: Vec<_> = state
+        .input
+        .prompt
+        .history
+        .iter()
+        .map(|(role, content)| GrokChatMessage {
+            role: role.clone(),
+            content: content.clone(),
+        })
+        .collect();
+    messages.push(GrokChatMessage {
+        role: "user".into(),
+        content: state.input.prompt.text.clone(),
+    });
+    let spec = build_grok_chat_completions_request(base, api_key, model, &messages, true, None);
     let resp = send_spec(state.client, spec, None).await?;
     consume_sse_response(state, resp, parse_grok_sse_chunk, model).await
 }

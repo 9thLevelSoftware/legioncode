@@ -158,8 +158,14 @@ pub async fn dispatch_thread_turn(
         initial_message: Some(InitialThreadMessage {
             message_id: MessageId::new(format!("msg-{suffix}"))?,
             text: prompt.to_owned(),
-            attachments: Vec::new(),
-            context: None,
+            attachments: if suffix == "codex" {
+                vec![
+                    serde_json::json!({"type":"image","mimeType":"image/png","dataUrl":"data:image/png;base64,YWJj"}),
+                ]
+            } else {
+                Vec::new()
+            },
+            context: (suffix == "codex").then(|| serde_json::json!({"text":"selected-code-42"})),
             title_seed: None,
             scheduled_task_id: None,
             sender_thread_id: None,

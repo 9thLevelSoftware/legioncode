@@ -112,6 +112,7 @@ pub fn apply_non_acp_update(
             summary.thinking_tracker.clear();
             summary.current_thinking_text.clear();
             summary.thinking_block_open = false;
+            ctx.native_session_id = Some(provider_session_id.clone());
             summary.native_session_id = Some(provider_session_id);
             let effective_model = model.as_deref().unwrap_or(model_name);
             let session =

@@ -151,7 +151,13 @@
     },
     "infra/relay": {
       // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
-      "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],
+      // The Rust distribution bundles the PostgreSQL adapter separately with Rolldown.
+      "entry": [
+        "alchemy.run.ts!",
+        "src/persistence/schema.ts!",
+        "src/worker.ts!",
+        "scripts/worker-postgres.mjs!",
+      ],
     },
     "packages/*": {
       // These workspace packages are private to this monorepo.

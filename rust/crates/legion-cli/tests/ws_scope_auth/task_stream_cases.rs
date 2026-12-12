@@ -50,7 +50,7 @@ async fn chunk(client: &mut WsTestClient, id: &str) -> Result<Value> {
 fn success(exit: RpcExit) -> Result<Value> {
     match exit {
         RpcExit::Success { value } => Ok(value),
-        other => Err(format!("RPC failure: {other:?}").into()),
+        other @ RpcExit::Failure { .. } => Err(format!("RPC failure: {other:?}").into()),
     }
 }
 
@@ -62,19 +62,12 @@ async fn task_and_pairing_mutations_refresh_two_live_clients() -> Result {
     let mut tasks = connect_ws(&server, &token).await?;
     let mut access = connect_ws(&server, &token).await?;
     let mut actor = connect_ws(&server, &token).await?;
-    assert!(
-        subscribe(&mut tasks, "tasks", "scheduledTasks.subscribe").await?["tasks"]
-            .as_array()
-            .ok_or("tasks")?
-            .is_empty()
+    assert_eq!(
+        subscribe(&mut tasks, "tasks", "scheduledTasks.subscribe").await?["tasks"],
+        json!([])
     );
     let initial = subscribe(&mut access, "access", "subscribeAuthAccess").await?;
-    assert!(
-        initial["payload"]["pairingLinks"]
-            .as_array()
-            .ok_or("links")?
-            .is_empty()
-    );
+    assert_eq!(initial["payload"]["pairingLinks"], json!([]));
     success(call_unary(&mut actor,"create-task","scheduledTasks.upsert",json!({"taskId":"stream-task","title":"Visible task","prompt":"Inspect","projectId":"fixture","schedule":{"type":"interval","everyMs":3_600_000},"modelSelection":{"instanceId":"devReplay","model":"showcase"}})).await?)?;
     let created = chunk(&mut tasks, "tasks").await?;
     assert_eq!(created["tasks"][0]["id"], "stream-task");
@@ -101,12 +94,7 @@ async fn task_and_pairing_mutations_refresh_two_live_clients() -> Result {
         )
         .await?,
     )?;
-    assert!(
-        chunk(&mut tasks, "tasks").await?["tasks"]
-            .as_array()
-            .ok_or("tasks")?
-            .is_empty()
-    );
+    assert_eq!(chunk(&mut tasks, "tasks").await?["tasks"], json!([]));
     let http = reqwest::Client::builder().no_proxy().build()?;
     let response = http
         .post(format!("{}/api/auth/pairing-token", server.origin()))
@@ -126,11 +114,9 @@ async fn task_and_pairing_mutations_refresh_two_live_clients() -> Result {
         .send()
         .await?;
     assert_eq!(response.status(), 200);
-    assert!(
-        chunk(&mut access, "access").await?["payload"]["pairingLinks"]
-            .as_array()
-            .ok_or("links")?
-            .is_empty()
+    assert_eq!(
+        chunk(&mut access, "access").await?["payload"]["pairingLinks"],
+        json!([])
     );
     drop((tasks, access, actor));
     server.shutdown().await?;

@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex};
 use legion_contracts::environment::ExecutionEnvironmentDescriptor;
 use legion_contracts::ids::EnvironmentId;
 use legion_orchestrator::Orchestrator;
-use legion_orchestrator::outbox::{EffectOutboxWorker, OutboxWorkerOptions};
+use legion_orchestrator::outbox::EffectOutboxWorker;
 use legion_persistence::ownership::{PersistedServerRuntimeState, ServerOwnerLock};
 use legion_persistence::paths::{
     ServerDerivedPaths, ensure_environment_id, ensure_server_directories,
@@ -44,9 +44,7 @@ use legion_persistence::sqlite::{BUILD_MIGRATION_HEAD, SqliteStore};
 use legion_persistence::{CancellationToken, read_migration_head};
 use legion_protocol::milestones::MilestoneHub;
 use legion_protocol::rpc_codec::OutputWindowRegistry;
-use legion_server_runtime::{
-    ManagedSpecMcp, RuntimeHttpState, RuntimeOutboxExecutor, TerminalRuntime,
-};
+use legion_server_runtime::{ManagedSpecMcp, RuntimeHttpState, TerminalRuntime};
 use legion_workflows::store::WorkflowStore;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -252,16 +250,8 @@ pub async fn spawn_server_with_dev_url(
     }
     let published = owner_lock.publish(runtime_state)?;
 
-    let outbox_executor = RuntimeOutboxExecutor::new(Arc::clone(&orchestrator))
-        .with_managed_spec_mcp(managed_spec_mcp.clone());
-    outbox_executor.set_settings_path(paths.settings_path.clone());
-    outbox_executor.set_secrets_dir(paths.secrets_dir.clone());
-    outbox_executor
-        .recover_queued_runs()
-        .await
-        .map_err(|error| ServeError::ServerTask(error.to_string()))?;
     let outbox_worker =
-        orchestrator.spawn_outbox_worker(outbox_executor, OutboxWorkerOptions::default());
+        init::start_outbox_worker(&orchestrator, &paths, managed_spec_mcp.clone()).await?;
     let terminal_runtime = Arc::new(TerminalRuntime::default());
     let milestone_hub = Arc::new(MilestoneHub::new());
     let (workflow_store, workflow_manager, mut bg_tasks) = init_workflow_and_bg_tasks(

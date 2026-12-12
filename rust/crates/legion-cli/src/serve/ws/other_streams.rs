@@ -194,7 +194,7 @@ async fn stream_scheduled_tasks(ctx: &StreamContext) -> RpcExit {
             let Ok(conn) = ctx.state.orchestrator.sink().db().lock() else {
                 return rpc_fail("ScheduledTaskError", "db mutex poisoned");
             };
-            load_scheduled_tasks_json(&conn).map_err(|err| err.to_string())
+            load_scheduled_tasks_json(&conn)
         };
         let tasks = match tasks_res {
             Ok(list) => list,

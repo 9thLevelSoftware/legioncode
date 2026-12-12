@@ -114,7 +114,11 @@ async fn due_occurrence_recovers_committed_launch_once_and_settles_interruption(
     assert_eq!(task["runCount"], 1);
     assert_eq!(task["lastRunStatus"], "failed");
     assert!(task["nextRunAt"].is_null());
+}
 
+#[tokio::test]
+async fn accepted_webhook_dispatches_once_and_rejects_replaced_task_identity() {
+    let (_temporary, orchestrator, restarted, project) = fixture();
     let saved=restarted.upsert(json!({"taskId":"webhook","title":"Webhook","prompt":"Template","projectId":project,"schedule":{"type":"webhook","signature":null},"modelSelection":{"instanceId":"devReplay","model":"showcase"},"workspaceStrategy":{"type":"root","branch":null}})).expect("webhook");
     {
         let conn = orchestrator.sink().db().lock().expect("database");
@@ -129,16 +133,18 @@ async fn due_occurrence_recovers_committed_launch_once_and_settles_interruption(
         restarted.task("webhook").expect("load").expect("task")["runCount"],
         1
     );
-    let conn = orchestrator.sink().db().lock().expect("database");
-    let prompt:String=conn.query_row("SELECT json_extract(payload_json,'$.text') FROM orchestration_v2_projection_messages WHERE json_extract(payload_json,'$.scheduledTaskId')='webhook' AND role='user'",[],|r|r.get(0)).expect("webhook message");
-    assert_eq!(prompt, "Rendered payload");
-    conn.execute("INSERT INTO scheduled_task_webhook_pending(delivery_id,task_id,coalesce_key,due_at,state,task_json,request_json,delivery_ids_json) VALUES('old-delivery','webhook','old-delivery',0,'pending',?1,'{}','[]')",[saved["task"].to_string()]).expect("old accepted delivery");
-    conn.execute(
+    {
+        let conn = orchestrator.sink().db().lock().expect("database");
+        let prompt:String=conn.query_row("SELECT json_extract(payload_json,'$.text') FROM orchestration_v2_projection_messages WHERE json_extract(payload_json,'$.scheduledTaskId')='webhook' AND role='user'",[],|r|r.get(0)).expect("webhook message");
+        assert_eq!(prompt, "Rendered payload");
+        conn.execute("INSERT INTO scheduled_task_webhook_pending(delivery_id,task_id,coalesce_key,due_at,state,task_json,request_json,delivery_ids_json) VALUES('old-delivery','webhook','old-delivery',0,'pending',?1,'{}','[]')",[saved["task"].to_string()]).expect("old accepted delivery");
+        conn.execute(
         "UPDATE scheduled_tasks SET created_at='2099-01-01T00:00:00.000Z' WHERE task_id='webhook'",
         [],
     )
     .expect("replacement identity");
-    drop(conn);
+    }
+
     restarted
         .process_webhooks()
         .await

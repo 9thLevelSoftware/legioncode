@@ -43,7 +43,9 @@ vi.mock("node:fs", async (importOriginal) => {
       try {
         return actual.renameSync(...args);
       } catch (error) {
-        if (["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+        if (
+          ["EEXIST", "ENOTEMPTY", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")
+        ) {
           leaseObserver.contended(String(args[1]));
         }
         throw error;
@@ -185,7 +187,7 @@ it.each([
 const macInstallerPath =
   "/opt/homebrew/bin:/Users/theo/.npm-global/bin:/Users/theo/.nvm/versions/node/v22.16.0/bin:/usr/bin:/bin";
 
-const linuxFixtureDirectory = Effect.fn("test.linuxFixtureDirectory")(function* (prefix: string) {
+const posixFixtureDirectory = Effect.fn("test.posixFixtureDirectory")(function* (prefix: string) {
   const fs = yield* FileSystem.FileSystem;
   const windows = (yield* HostProcess.Platform) === "win32";
   const directory = windows ? yield* HostProcess.WorkingDirectory : undefined;
@@ -201,11 +203,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   installBinDir?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const pathLayer = platform === "linux" ? EffectNodePath.layerPosix : EffectNodePath.layer;
+  const pathLayer = platform === "win32" ? EffectNodePath.layer : EffectNodePath.layerPosix;
   const path = yield* Effect.service(Path.Path).pipe(Effect.provide(pathLayer));
   const home =
-    platform === "linux"
-      ? yield* linuxFixtureDirectory("legion-boot-service-test-")
+    platform !== "win32"
+      ? yield* posixFixtureDirectory("legion-boot-service-test-")
       : yield* fs.makeTempDirectoryScoped({ prefix: "legion-boot-service-test-" });
   const managerUnitDir = path.join(
     managerXdgConfigHome !== undefined && path.isAbsolute(managerXdgConfigHome)
@@ -415,6 +417,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   const service = yield* makeService();
   return {
     service,
+    path,
     makeService,
     fs,
     home,
@@ -557,7 +560,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
   it.effect("installs into the unit directory of the user manager that lingering starts", () =>
     Effect.gen(function* () {
       const path = yield* Effect.service(Path.Path).pipe(Effect.provide(EffectNodePath.layerPosix));
-      const shellConfigHome = yield* linuxFixtureDirectory("legion-xdg-config-");
+      const shellConfigHome = yield* posixFixtureDirectory("legion-xdg-config-");
       const { makeService, home, control } = yield* makeHarness(
         "linux",
         undefined,
@@ -728,7 +731,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     Effect.gen(function* () {
       const path = yield* Effect.service(Path.Path).pipe(Effect.provide(EffectNodePath.layerPosix));
       const fs = yield* FileSystem.FileSystem;
-      const configRoot = yield* linuxFixtureDirectory("legion-xdg-config-");
+      const configRoot = yield* posixFixtureDirectory("legion-xdg-config-");
       const xdgConfigHome = {
         unset: undefined,
         empty: "",
@@ -926,11 +929,8 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     "install with start=false rewrites files, preserves service.env, and marks a restart pending on %s",
     (platform) =>
       Effect.gen(function* () {
-        const { service, fs, baseDir, statePath, commands, makeService } =
+        const { service, fs, baseDir, statePath, commands, makeService, path } =
           yield* makeHarness(platform);
-        const path = yield* Effect.service(Path.Path).pipe(
-          Effect.provide(platform === "linux" ? EffectNodePath.layerPosix : EffectNodePath.layer),
-        );
         const envPath = path.join(baseDir, SERVICE_ENV_FILE);
         const envBytes = new TextEncoder().encode(
           '# user configuration\r\nLEGIONCODE_TOKEN="literal $HOME # token"',
@@ -1037,7 +1037,18 @@ import cp from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 const server = Promise.withResolvers();
 const originalSpawn = cp.spawn;
-cp.spawn = (...args) => { const child = originalSpawn(...args); server.resolve(child); return child; };
+if (process.platform === "win32") {
+  for (const entry of ${JSON.stringify([runtime.entryPath, pinnedRuntimePaths(path, plan.baseDir, "1.2.5", "linux").entryPath])}) {
+    await fs.copyFile(entry, entry + ".exe");
+  }
+}
+cp.spawn = (command, args, options) => {
+  const child = process.platform === "win32" && command.endsWith("legioncode.exe")
+    ? originalSpawn(process.execPath, [command.slice(0, -4), ...args], options)
+    : originalSpawn(command, args, options);
+  server.resolve(child);
+  return child;
+};
 process.on("message", async message => {
   if (message === "installed") (await server.promise).send("request-update");
 });
@@ -1231,7 +1242,7 @@ process.disconnect();
       control.enabled = true;
       control.active = true;
 
-      const otherHome = yield* linuxFixtureDirectory("legion-doctor-other-");
+      const otherHome = yield* posixFixtureDirectory("legion-doctor-other-");
       const other = yield* makeService(undefined, "1.2.3", otherHome);
       commands.length = 0;
       expect(yield* other.withStopped(Effect.sync(() => control.active))).toBe(true);
@@ -1245,7 +1256,7 @@ process.disconnect();
       const plan = yield* service.install();
       const unit = yield* fs.readFileString(plan.unitPath);
       const path = yield* Effect.service(Path.Path).pipe(Effect.provide(EffectNodePath.layerPosix));
-      const otherHome = yield* linuxFixtureDirectory("legion-other-home-");
+      const otherHome = yield* posixFixtureDirectory("legion-other-home-");
 
       const other = yield* makeService(undefined, "1.2.3", path.join(otherHome, ".legioncode"));
       commands.length = 0;
@@ -1258,7 +1269,11 @@ process.disconnect();
       expect(commands).toEqual([]);
       expect((yield* other.status).otherBaseDir).toBe(baseDir);
 
-      const quoted = yield* makeService(undefined, "1.2.3", path.join(otherHome, 'Legion "Data"'));
+      const quoted = yield* makeService(
+        undefined,
+        "1.2.3",
+        path.join(otherHome, "Theo's LegionCode"),
+      );
       commands.length = 0;
       const unloadable = yield* quoted.install().pipe(Effect.flip);
       expect(unloadable._tag).toBe("BootServiceBaseDirUnsupportedError");
@@ -1272,7 +1287,7 @@ process.disconnect();
     Effect.gen(function* () {
       const { fs, commands, invocations, control, makeService } = yield* makeHarness();
       const path = yield* Effect.service(Path.Path).pipe(Effect.provide(EffectNodePath.layerPosix));
-      const home = yield* linuxFixtureDirectory("legion-handoff-");
+      const home = yield* posixFixtureDirectory("legion-handoff-");
       const baseDir = path.join(home, "LegionCode Data 100%", "${UNSET}", "$literal");
       const outside = yield* makeService(undefined, "1.2.3", baseDir);
       const plan = yield* outside.install();
@@ -1428,8 +1443,8 @@ process.disconnect();
 
   it.effect("installs, reports current state, and uninstalls on macOS", () =>
     Effect.gen(function* () {
-      const { service, fs, statePath, commands, timeouts, runtime } = yield* makeHarness("darwin");
-      const path = yield* Path.Path;
+      const { service, fs, statePath, commands, timeouts, runtime, path } =
+        yield* makeHarness("darwin");
       const plan = yield* service.install();
 
       expect(
@@ -1621,8 +1636,7 @@ process.disconnect();
   // regression: #17532
   it.effect("puts the runtime an update installs on the launch agent PATH", () =>
     Effect.gen(function* () {
-      const { makeService, fs, baseDir, runtime } = yield* makeHarness("darwin");
-      const path = yield* Path.Path;
+      const { makeService, fs, baseDir, runtime, path } = yield* makeHarness("darwin");
       const previous = runtime.versionDir;
       const installed = pinnedRuntimePaths(path, baseDir, "1.2.4", "darwin").versionDir;
       // The 1.2.3 CLI, or the 1.2.3 service's own PATH, installs 1.2.4.

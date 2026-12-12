@@ -35,11 +35,8 @@ class LegionReviewDiffModule : Module() {
       Prop("selectedRowIdsJson") { view: LegionReviewDiffView, selectedRowIdsJson: String ->
         view.setSelectedRowIdsJson(selectedRowIdsJson)
       }
-      Prop("collapsedCommentIdsJson") {
-          view: LegionReviewDiffView,
-          collapsedCommentIdsJson: String
-        ->
-        view.setCollapsedCommentIdsJson(collapsedCommentIdsJson)
+      Prop("collapsedCommentIdsJson") { view: LegionReviewDiffView, ids: String ->
+        view.setCollapsedCommentIdsJson(ids)
       }
       Prop("appearanceScheme") { view: LegionReviewDiffView, appearanceScheme: String ->
         view.setAppearanceScheme(appearanceScheme)
@@ -76,23 +73,15 @@ class LegionReviewDiffModule : Module() {
 
       Events(REVIEW_DIFF_EVENTS)
 
-      AsyncFunction("scrollToFile") {
-          view: LegionReviewDiffView,
-          fileId: String,
-          animated: Boolean
-        ->
-        view.scrollToFile(fileId, animated)
+      AsyncFunction("scrollToFile") { view: LegionReviewDiffView, id: String, animate: Boolean ->
+        view.scrollToFile(id, animate)
       }
       AsyncFunction("scrollToTop") { view: LegionReviewDiffView, animated: Boolean ->
         view.scrollToTop(animated)
       }
-      AsyncFunction("setRowsJson") {
-          view: LegionReviewDiffView,
-          rowsJson: String,
-          resetKey: String
-        ->
+      AsyncFunction("setRowsJson") { view: LegionReviewDiffView, rows: String, resetKey: String ->
         view.setContentResetKey(resetKey)
-        view.setRowsJson(rowsJson)
+        view.setRowsJson(rows)
       }
       AsyncFunction("setTokensJson") { view: LegionReviewDiffView, tokensJson: String ->
         view.setTokensJson(tokensJson)

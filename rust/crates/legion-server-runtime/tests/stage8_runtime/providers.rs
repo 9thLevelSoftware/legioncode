@@ -266,6 +266,12 @@ async fn spawn_mock_http_sse_server()
                     }))
                     .into_response();
                 }
+                if body["messages"].to_string().contains("Apply prior requirements") {
+                    let first=body["messages"][0]["content"].as_str().unwrap_or_default();
+                    if !first.contains("prior-req") || !first.contains("selected-code-42") {
+                        return axum::http::StatusCode::UNPROCESSABLE_ENTITY.into_response();
+                    }
+                }
                 let sse = concat!(
                     "data: {\"id\":\"g1\",\"model\":\"grok-4\",\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"Grok SSE reply.\"}}]}\n\n",
                     "data: {\"id\":\"g1\",\"model\":\"grok-4\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":6,\"completion_tokens\":4}}\n\n",
@@ -338,6 +344,12 @@ pub async fn run_http_sse_and_title_tests() -> TestResult {
     );
     approvals?;
     result?;
+    fx.orchestrator.dispatch_now(&serde_json::from_value(json!({
+        "type":"message.dispatch","createdBy":"user","creationSource":"web",
+        "threadId":grok_thr.as_str(),"commandId":"history-followup","messageId":"followup","text":"Apply prior requirements",
+        "dispatchMode":{"type":"start_immediately"}
+    }))?).await?;
+    worker.drain().await?;
     srv.abort();
 
     let oc_state = fx.orchestrator.load_thread_state(&oc_thr)?;
@@ -352,6 +364,7 @@ pub async fn run_http_sse_and_title_tests() -> TestResult {
     )?);
 
     let grok_state = fx.orchestrator.load_thread_state(&grok_thr)?;
+    assert_eq!(grok_state.runs[1].status, RunStatus::Completed);
     assert_eq!(grok_state.runs[0].status, RunStatus::Completed);
     assert!(has_assistant_message_containing(
         &fx.db,

@@ -71,17 +71,24 @@ pub(super) async fn drive_acp_protocol(
             .and_then(Value::as_bool)
             == Some(true)
     };
-    if !io.input.prompt.images.is_empty() && !supports("/promptCapabilities/image") {
-        return Err(ServerRuntimeError::Process(
-            "The ACP provider does not support image attachments".into(),
-        ));
-    }
     let resume = io
         .input
         .prompt
         .resume_id
         .clone()
         .filter(|_| supports("/loadSession"));
+    let fallback = resume.is_none();
+    if fallback && let Some(reason) = &io.input.prompt.fallback_error {
+        return Err(ServerRuntimeError::Process(reason.clone()));
+    }
+    if (!io.input.prompt.images.is_empty()
+        || (fallback && !io.input.prompt.fallback_images.is_empty()))
+        && !supports("/promptCapabilities/image")
+    {
+        return Err(ServerRuntimeError::Process(
+            "The ACP provider does not support image attachments".into(),
+        ));
+    }
     let (session_id, text) = if let Some(id) = resume {
         let mut request = serde_json::to_value(&new_req)?;
         request["sessionId"] = Value::String(id.clone());
@@ -100,12 +107,18 @@ pub(super) async fn drive_acp_protocol(
         *guard = Some(session_id.clone());
     }
     let mut prompt = vec![PromptContentBlock::Text { text }];
-    prompt.extend(io.input.prompt.images.iter().map(|(mime_type, data)| {
-        PromptContentBlock::Image {
-            mime_type: mime_type.clone(),
-            data: data.clone(),
-        }
-    }));
+    prompt.extend(
+        io.input
+            .prompt
+            .fallback_images
+            .iter()
+            .filter(|_| fallback)
+            .chain(&io.input.prompt.images)
+            .map(|(mime_type, data)| PromptContentBlock::Image {
+                mime_type: mime_type.clone(),
+                data: data.clone(),
+            }),
+    );
     let prompt_req = PromptRequest {
         session_id,
         prompt,

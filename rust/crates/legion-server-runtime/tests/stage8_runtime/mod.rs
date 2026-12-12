@@ -169,10 +169,15 @@ pub async fn dispatch_thread_turn(
                 vec![
                     serde_json::json!({"type":"image","mimeType":"image/png","dataUrl":"data:image/png;base64,YWJj"}),
                 ]
+            } else if suffix == "grok" {
+                vec![
+                    serde_json::json!({"mimeType":"text/plain","name":"req.txt","dataUrl":"data:text/plain;base64,cHJpb3ItcmVx"}),
+                ]
             } else {
                 Vec::new()
             },
-            context: (suffix == "codex").then(|| serde_json::json!({"text":"selected-code-42"})),
+            context: matches!(suffix, "codex" | "grok")
+                .then(|| serde_json::json!({"text":"selected-code-42"})),
             title_seed: None,
             scheduled_task_id: None,
             sender_thread_id: None,

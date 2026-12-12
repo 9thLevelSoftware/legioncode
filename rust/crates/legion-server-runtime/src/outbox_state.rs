@@ -107,8 +107,7 @@ impl LoadedThreadContext {
     pub fn message_text(&self, message_id: &MessageId) -> String {
         self.messages_by_id
             .get(message_id.as_str())
-            .map(|message| message.text.clone())
-            .unwrap_or_default()
+            .map_or_default(|message| message.text.clone())
     }
 
     pub fn checkpoint_by_id(&self, checkpoint_id: &CheckpointId) -> Option<&Checkpoint> {

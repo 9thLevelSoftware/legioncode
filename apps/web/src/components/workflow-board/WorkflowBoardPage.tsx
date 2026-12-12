@@ -899,6 +899,7 @@ export function WorkflowBoardPage({
               projectTab ??
               (search.decision || (stage === "ship" && inspectShipNonce) ? "feature" : undefined)
             }
+            toolRequest={JSON.stringify([projectTab, search.decision, inspectShipNonce])}
             projectTools={{
               ...(productTargetSupported ? { product: renderProjectTool("product") } : {}),
               ...(decisionsSupported ? { decisions: renderProjectTool("decisions") } : {}),

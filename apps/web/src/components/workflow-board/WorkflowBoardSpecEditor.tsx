@@ -47,6 +47,7 @@ import {
   type BrownfieldDraft,
 } from "./WorkflowBoardBrownfieldContextEditor";
 import {
+  canStartWorkflowBoardAuthoring,
   formatAcceptanceCriteriaLines,
   isSafeWorkflowBoardInputPath,
   normalizeWorkspaceStrategy,
@@ -123,6 +124,7 @@ export function WorkflowBoardSpecEditor(props: {
 
   const canUpdateSpec = useAtomValue(workflowBoard.updateSpec.permissionAtom(props.environmentId));
   const canStartStage = useAtomValue(workflowBoard.startStage.permissionAtom(props.environmentId));
+  const authoringActive = canStartWorkflowBoardAuthoring(card);
 
   const updateSpec = useAtomCommand(workflowBoard.updateSpec, {
     label: "workflow board update spec",
@@ -294,6 +296,7 @@ export function WorkflowBoardSpecEditor(props: {
   const handleStartSpecThread = async () => {
     if (
       !canStartStage ||
+      !authoringActive ||
       !props.settings.workflowsEnabled ||
       startingSpec ||
       effectiveModelSelection === null ||
@@ -357,6 +360,7 @@ export function WorkflowBoardSpecEditor(props: {
             variant="outline"
             disabled={
               !canStartStage ||
+              !authoringActive ||
               !props.settings.workflowsEnabled ||
               startingSpec ||
               effectiveModelSelection === null ||

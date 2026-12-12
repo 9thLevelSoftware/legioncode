@@ -14,7 +14,16 @@ export interface MobileMapEdge {
 export function layoutMobileMap(nodes: readonly MobileMapNode[], edges: readonly MobileMapEdge[]) {
   const ids = new Set(nodes.map((node) => node.id));
   const levels = new Map<string, number>();
-  const incoming = new Set(edges.filter((edge) => ids.has(edge.source)).map((edge) => edge.target));
+  const incoming = new Set<string>();
+  const outgoing = new Map<string, string[]>();
+  for (const edge of edges) {
+    const source = edge.source;
+    if (!ids.has(source) || !ids.has(edge.target)) continue;
+    incoming.add(edge.target);
+    const targets = outgoing.get(source) ?? [];
+    targets.push(edge.target);
+    outgoing.set(source, targets);
+  }
   const roots = nodes.filter((node) => !incoming.has(node.id));
   const queue = (roots.length ? roots : nodes.slice(0, 1)).map((node) => ({
     id: node.id,
@@ -24,9 +33,9 @@ export function layoutMobileMap(nodes: readonly MobileMapNode[], edges: readonly
     const current = queue[index]!;
     if (levels.has(current.id) || !ids.has(current.id)) continue;
     levels.set(current.id, current.level);
-    for (const edge of edges) {
-      if (edge.source === current.id && !levels.has(edge.target)) {
-        queue.push({ id: edge.target, level: current.level + 1 });
+    for (const target of outgoing.get(current.id) ?? []) {
+      if (!levels.has(target)) {
+        queue.push({ id: target, level: current.level + 1 });
       }
     }
   }

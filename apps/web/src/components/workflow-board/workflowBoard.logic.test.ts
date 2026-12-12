@@ -364,6 +364,22 @@ describe("workflowBoard.logic", () => {
         workflowsEnabled: true,
       }),
     ).toBe(true);
+    for (const status of ["paused", "completed"] as const) {
+      expect(
+        canStartWorkflowBoardPlan({
+          detail: { ...approvedDetail, status },
+          canOperate: true,
+          workflowsEnabled: true,
+        }),
+      ).toBe(false);
+    }
+    expect(
+      canStartWorkflowBoardPlan({
+        detail: { ...approvedDetail, deliveryStatus: "shipped" },
+        canOperate: true,
+        workflowsEnabled: true,
+      }),
+    ).toBe(false);
     expect(
       canStartWorkflowBoardPlan({
         detail: approvedDetail,

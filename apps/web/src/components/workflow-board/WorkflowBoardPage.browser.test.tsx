@@ -2871,6 +2871,32 @@ describe("WorkflowBoardPage", () => {
       .toBeVisible();
   });
 
+  it("opens requested project tools without changing the mounted stage", async () => {
+    setup({
+      projectProductWorkflowVersion: 68,
+      productTargetSnapshot: {
+        projectId: PROJECT_ID,
+        revision: NonNegativeInt.make(0),
+        draft: null,
+        accepted: null,
+        coverage: [],
+        legacyCardIds: [],
+      },
+    });
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage spatialDefault />);
+    state.search = { stage: "spec", product: true };
+    await screen.rerender(<WorkflowBoardPage spatialDefault />);
+    await expect
+      .element(screen.getByRole("heading", { name: "Product target", exact: true }))
+      .toBeVisible();
+    state.search = { stage: "spec", decisions: true };
+    await screen.rerender(<WorkflowBoardPage spatialDefault />);
+    await expect
+      .element(screen.getByRole("group", { name: "Decision status", exact: true }))
+      .toBeVisible();
+  });
+
   it("opens a feature from the spatial map and carries its draft across stage navigation", async () => {
     setup({ cardDetail: makeDetail() });
     state.snapshot = {

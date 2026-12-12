@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
   inspectArchivedCliTitleReconciliations,
@@ -49,31 +50,34 @@ export function WorkflowBoardArchivedCliTitles({
       return;
     }
     setPending(true);
-    try {
-      const result = await exportIntent({ environmentId, input: { projectId } });
-      setSourceReviews(
-        result._tag === "Success" && result.value !== null
-          ? inspectArchivedCliSourceReviews(result.value, projectId)
-          : null,
-      );
-      setSourceReturns(
-        result._tag === "Success" && result.value !== null
-          ? inspectArchivedCliSourceReturns(result.value, projectId)
-          : null,
-      );
-      setExecutionEvidence(
-        result._tag === "Success" && result.value !== null
-          ? inspectArchivedCliExecutionEvidence(result.value, projectId)
-          : null,
-      );
-      setView(
-        result._tag === "Success" && result.value !== null
-          ? inspectArchivedCliTitleReconciliations(result.value, projectId)
-          : null,
-      );
-    } finally {
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await exportIntent({ environmentId, input: { projectId } });
+        setSourceReviews(
+          result._tag === "Success" && result.value !== null
+            ? inspectArchivedCliSourceReviews(result.value, projectId)
+            : null,
+        );
+        setSourceReturns(
+          result._tag === "Success" && result.value !== null
+            ? inspectArchivedCliSourceReturns(result.value, projectId)
+            : null,
+        );
+        setExecutionEvidence(
+          result._tag === "Success" && result.value !== null
+            ? inspectArchivedCliExecutionEvidence(result.value, projectId)
+            : null,
+        );
+        setView(
+          result._tag === "Success" && result.value !== null
+            ? inspectArchivedCliTitleReconciliations(result.value, projectId)
+            : null,
+        );
+      },
+      () => {
+        setPending(false);
+      },
+    );
   }
 
   if (!canRead) return null;

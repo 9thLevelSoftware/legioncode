@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
   currentAcceptanceMethodSelection,
@@ -95,45 +96,48 @@ export function WorkflowBoardCliComponentAssurancePanel(props: {
     inFlight.current = true;
     setPending(true);
     props.onActionError(null);
-    try {
-      const common = {
-        projectId: card.projectId,
-        cardId: card.cardId,
-        source: requested,
-        commandId: randomUUID(),
-        expectedRevision: preview.cardRevision,
-      };
-      if (action === "bind") {
-        const result = await bind({
-          environmentId,
-          input: {
-            ...common,
-            expectedBindingDigest: preview.bindingDigest,
-            subject: preview.subject,
-          },
-        });
-        if (result._tag === "Failure")
-          props.onActionError(
-            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-              gt("Could not bind the source validator."),
-          );
-      } else if (preview.bindingDigest) {
-        const result = await run({
-          environmentId,
-          input: { ...common, expectedBindingDigest: preview.bindingDigest },
-        });
-        if (result._tag === "Failure")
-          props.onActionError(
-            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-              gt("Could not run the native validator."),
-          );
-        else setRecorded(result.value);
-      }
-      previewQuery.refresh();
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const common = {
+          projectId: card.projectId,
+          cardId: card.cardId,
+          source: requested,
+          commandId: randomUUID(),
+          expectedRevision: preview.cardRevision,
+        };
+        if (action === "bind") {
+          const result = await bind({
+            environmentId,
+            input: {
+              ...common,
+              expectedBindingDigest: preview.bindingDigest,
+              subject: preview.subject,
+            },
+          });
+          if (result._tag === "Failure")
+            props.onActionError(
+              workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+                gt("Could not bind the source validator."),
+            );
+        } else if (preview.bindingDigest) {
+          const result = await run({
+            environmentId,
+            input: { ...common, expectedBindingDigest: preview.bindingDigest },
+          });
+          if (result._tag === "Failure")
+            props.onActionError(
+              workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+                gt("Could not run the native validator."),
+            );
+          else setRecorded(result.value);
+        }
+        previewQuery.refresh();
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   };
   if (!source && !saved) return null;
 

@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isCurrentCliVerificationOutputPreview,
@@ -152,25 +153,28 @@ export function WorkflowBoardCliVerificationOutput({
     setPending(true);
     setAttempt(input);
     setActionError(null);
-    try {
-      const result = await submit({ environmentId, input });
-      if (result._tag === "Success") {
-        const { source } = result.value.input;
-        if (source.projectId === card.projectId && source.cardId === card.cardId) {
-          setRecent(result.value);
+    return runWithCleanup(
+      async () => {
+        const result = await submit({ environmentId, input });
+        if (result._tag === "Success") {
+          const { source } = result.value.input;
+          if (source.projectId === card.projectId && source.cardId === card.cardId) {
+            setRecent(result.value);
+          }
+          setAttempt(null);
+        } else {
+          setActionError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not observe verification output."),
+          );
         }
-        setAttempt(null);
-      } else {
-        setActionError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not observe verification output."),
-        );
-      }
-      history.refresh();
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+        history.refresh();
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
 
   if (!canRead) return null;

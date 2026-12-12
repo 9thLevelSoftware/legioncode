@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import {
@@ -118,29 +119,32 @@ export function WorkflowBoardCliTitleSourceReview({
       proposalAttempt.current = { key: currentTitle.commandId, id: CommandId.make(randomUUID()) };
     }
     const proposalId = proposalAttempt.current.id;
-    try {
-      const result = await propose({
-        environmentId,
-        input: {
-          proposalId,
-          subject: { ...scope.input, reconciliationCommandId: currentTitle.commandId },
-        },
-      });
-      if (result._tag === "Success" && result.value.proposalId === proposalId) {
-        setProposal(result.value);
-        setReason("");
-        proposalAttempt.current = null;
-      } else {
-        setError(
-          result._tag === "Failure"
-            ? (workflowBoardErrorMessage(Cause.squash(result.cause), messages) ?? errorText)
-            : errorText,
-        );
-      }
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await propose({
+          environmentId,
+          input: {
+            proposalId,
+            subject: { ...scope.input, reconciliationCommandId: currentTitle.commandId },
+          },
+        });
+        if (result._tag === "Success" && result.value.proposalId === proposalId) {
+          setProposal(result.value);
+          setReason("");
+          proposalAttempt.current = null;
+        } else {
+          setError(
+            result._tag === "Failure"
+              ? (workflowBoardErrorMessage(Cause.squash(result.cause), messages) ?? errorText)
+              : errorText,
+          );
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
 
   async function recordSourceReview(decision: "accept" | "reject") {
@@ -156,33 +160,36 @@ export function WorkflowBoardCliTitleSourceReview({
       reviewAttempt.current = { key, id: CommandId.make(randomUUID()) };
     }
     const commandId = reviewAttempt.current.id;
-    try {
-      const result = await review({
-        environmentId,
-        input: { commandId, proposal, decision, reason: explanation },
-      });
-      if (
-        result._tag === "Success" &&
-        result.value.input.commandId === commandId &&
-        result.value.input.proposal.proposalDigest === proposal.proposalDigest
-      ) {
-        if (result.value.sourceRevision !== null) {
-          setAcceptedTitleCommand(proposal.proof.receipt.commandId);
+    return runWithCleanup(
+      async () => {
+        const result = await review({
+          environmentId,
+          input: { commandId, proposal, decision, reason: explanation },
+        });
+        if (
+          result._tag === "Success" &&
+          result.value.input.commandId === commandId &&
+          result.value.input.proposal.proposalDigest === proposal.proposalDigest
+        ) {
+          if (result.value.sourceRevision !== null) {
+            setAcceptedTitleCommand(proposal.proof.receipt.commandId);
+          }
+          setProposal(null);
+          setReason("");
+          history.refresh();
+        } else {
+          setError(
+            result._tag === "Failure"
+              ? (workflowBoardErrorMessage(Cause.squash(result.cause), messages) ?? errorText)
+              : errorText,
+          );
         }
-        setProposal(null);
-        setReason("");
-        history.refresh();
-      } else {
-        setError(
-          result._tag === "Failure"
-            ? (workflowBoardErrorMessage(Cause.squash(result.cause), messages) ?? errorText)
-            : errorText,
-        );
-      }
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
 
   return (

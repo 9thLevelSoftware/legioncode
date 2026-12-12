@@ -422,7 +422,9 @@ export function WorkflowBoardCliImportDialog(props: {
       };
       if (mode === "assessed") {
         if (!compatibility || !preparationProposal) {
-          throw new Error(gt("Preview the source again before adopting a native draft."));
+          setApplying(false);
+          setApplyError(gt("Preview the source again before adopting a native draft."));
+          return;
         }
         result = await adoptAssessedCliDraft({
           environmentId: props.environmentId,

@@ -86,7 +86,9 @@ it("keeps settled source identities passive and inspectable with zero ordinary r
     .element(screen.getByText("Unavailable or omitted settled revisions: 1."))
     .toBeVisible();
   await expect.element(screen.getByText("Withdrawn in source", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Source approver · 2026-11-29T12:01:00Z")).toBeVisible();
+  await expect
+    .element(screen.getByText("Settled by: Source approver · 2026-11-29T12:01:00Z"))
+    .toBeVisible();
   await expect.element(screen.getByText(digest("b"), { exact: true })).not.toBeInTheDocument();
   await screen.getByText("Settled revision identities", { exact: true }).nth(0).click();
   await expect.element(screen.getByText("Previous answer digest", { exact: true })).toBeVisible();

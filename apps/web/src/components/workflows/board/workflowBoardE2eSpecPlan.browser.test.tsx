@@ -1266,7 +1266,9 @@ describe("workflowBoardE2eSpecPlan (F4–F12)", () => {
     await exploration.getByLabelText("Answer for DEC-1").fill("Use SQLite WAL mode");
     await exploration.getByRole("button", { name: "Submit round answers" }).click();
     await expect.element(exploration.getByText(/Resolved decisions/)).toBeVisible();
-    await expect.element(exploration.getByText(/: Use SQLite WAL mode/)).toBeVisible();
+    await expect
+      .element(exploration.getByText("Use SQLite WAL mode", { exact: true }))
+      .toBeVisible();
     expect(env.cards.get("card-f5-actions")?.decisions?.[0]?.answer).toBe("Use SQLite WAL mode");
   });
 
@@ -1297,7 +1299,7 @@ describe("workflowBoardE2eSpecPlan (F4–F12)", () => {
       await userEvent.fill(page.getByLabelText("Answer for DEC-1"), "Keep SQLite");
       await userEvent.click(page.getByRole("button", { name: "Submit round answers" }));
       const exploration = page.getByRole("region", { name: "Guided exploration" });
-      await expect.element(exploration.getByText(/: Keep SQLite/)).toBeVisible();
+      await expect.element(exploration.getByText("Keep SQLite", { exact: true })).toBeVisible();
       await exploration.getByRole("button", { name: "Pause", exact: true }).click();
       await expect
         .element(exploration.getByRole("button", { name: "Resume exploration" }))
@@ -1310,7 +1312,7 @@ describe("workflowBoardE2eSpecPlan (F4–F12)", () => {
       stageTab: "Spec",
     });
     await userEvent.click(page.getByRole("button", { name: "Resume exploration" }));
-    await expect.element(page.getByText(/: Keep SQLite/)).toBeVisible();
+    await expect.element(page.getByText("Keep SQLite", { exact: true })).toBeVisible();
     await expect.element(page.getByText("DEC-2 Retention")).toBeVisible();
     await expect.element(page.getByText("DEC-3 Lock policy")).toBeVisible();
   });

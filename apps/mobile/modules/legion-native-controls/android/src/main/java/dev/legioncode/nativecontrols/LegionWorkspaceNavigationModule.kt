@@ -79,7 +79,10 @@ class LegionWorkspaceNavigationModule : Module() {
       }
       Prop("rail") { view: LegionWorkspaceNavigationView, value: Boolean -> view.rail = value }
       Prop("dark") { view: LegionWorkspaceNavigationView, value: Boolean -> view.dark = value }
-      Prop("textScale") { view: LegionWorkspaceNavigationView, value: Float -> view.textScale = value }
+      Prop("textScale") { view: LegionWorkspaceNavigationView, value: Float ->
+        view.textScale =
+          value
+      }
       Prop("newEnabled") { view: LegionWorkspaceNavigationView, value: Boolean ->
         view.newEnabled = value
       }

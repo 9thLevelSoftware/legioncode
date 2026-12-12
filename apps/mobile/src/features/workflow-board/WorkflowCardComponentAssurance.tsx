@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
   workflowBoardComponentAssuranceSource,
@@ -91,17 +92,20 @@ export function WorkflowCardComponentAssurance({
     setError(null);
     const id = attempts.current?.key === key ? attempts.current.id : uuidv4();
     attempts.current = { key, id };
-    try {
-      const failure = await act(id);
-      if (failure) setError(failure);
-      else {
-        attempts.current = null;
-        query.refresh();
-      }
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const failure = await act(id);
+        if (failure) setError(failure);
+        else {
+          attempts.current = null;
+          query.refresh();
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
 
   if ((!source && !bound) || !canRead) return null;

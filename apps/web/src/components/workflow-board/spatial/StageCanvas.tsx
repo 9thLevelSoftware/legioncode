@@ -171,6 +171,10 @@ const types = { entry: Entry };
 const width = 254;
 const height = 116;
 
+function loadLayoutWorker() {
+  return Promise.all([import("elkjs/lib/elk-api.js"), import("elkjs/lib/elk-worker.min.js?url")]);
+}
+
 function initialPositions(topology: string): Record<string, Box> {
   const graph = JSON.parse(topology) as {
     children: { id: string }[];
@@ -254,10 +258,7 @@ export function StageCanvas(props: {
 
     let terminate: (() => void) | undefined;
     async function run() {
-      const [{ default: ELK }, { default: workerUrl }] = await Promise.all([
-        import("elkjs/lib/elk-api.js"),
-        import("elkjs/lib/elk-worker.min.js?url"),
-      ]);
+      const [{ default: ELK }, { default: workerUrl }] = await loadLayoutWorker();
       if (cancelled) return;
       const elk = new ELK({ workerUrl });
       terminate = () => elk.terminateWorker();

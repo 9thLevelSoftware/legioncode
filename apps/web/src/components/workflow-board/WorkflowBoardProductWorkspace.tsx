@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useWorkflowBoardAuthoringDrafts } from "./WorkflowBoardAuthoringDrafts";
 import { WorkflowBoardLocalDraftNotice } from "./WorkflowBoardLocalDraftNotice";
 import { WorkflowBoardAcceptanceHistory } from "./WorkflowBoardAcceptanceHistory";
@@ -348,15 +349,20 @@ export function WorkflowBoardProductWorkspace(props: {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (file === undefined) return;
-    try {
-      const parsed: unknown = JSON.parse(await file.text());
-      setImportedBundle(decodeProductIntentBundle(parsed));
-      setError(null);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      input.value = "";
-    }
+    return runWithCleanup(
+      async () => {
+        try {
+          const parsed: unknown = JSON.parse(await file.text());
+          setImportedBundle(decodeProductIntentBundle(parsed));
+          setError(null);
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+      },
+      () => {
+        input.value = "";
+      },
+    );
   };
 
   const downloadIntent = async () => {

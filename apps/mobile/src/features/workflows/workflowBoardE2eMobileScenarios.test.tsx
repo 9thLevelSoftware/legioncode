@@ -13,7 +13,8 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-vi.mock("expo-crypto", () => ({ randomUUID: () => globalThis.crypto.randomUUID() }));
+vi.mock("expo-device", () => ({ manufacturer: "test" }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => "00000000-0000-4000-8000-000000000001" }));
 
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "../../i18n/locales";
 import {
@@ -99,7 +100,55 @@ function withIsolatedMobileHolders(): Disposable {
   };
 }
 
+vi.mock("../../components/ui/ListChoiceRow", () => ({
+  ListChoiceRow: ({
+    label,
+    onPress,
+    disabled,
+  }: {
+    label: string;
+    onPress?: () => void;
+    disabled?: boolean;
+  }) => (
+    <button disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/NavigationRow", () => ({
+  NavigationRow: ({
+    title,
+    onPress,
+    disabled,
+  }: {
+    title: string;
+    onPress?: () => void;
+    disabled?: boolean;
+  }) => (
+    <button disabled={disabled} onClick={onPress}>
+      {title}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("react-native-svg", () => ({
+  default: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Path: () => null,
+}));
+vi.mock("expo-file-system", () => ({
+  Directory: class {
+    create() {}
+  },
+  File: class {
+    exists = false;
+    create() {}
+    write() {}
+  },
+  Paths: { document: "memory://stage-workspaces" },
+}));
 vi.mock("react-native", () => ({
+  Platform: { OS: "ios", Version: 18 },
+  ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Pressable: ({
     children,
@@ -440,6 +489,9 @@ vi.mock("../../state/workflowBoard", () => {
           method: "workflowBoard.getCard",
           arg,
         }),
+      reviewRemediationReadPermissionAtom: (environmentId: EnvironmentId | null) =>
+        atomSupport.tagAtom({ kind: "readPermission", environmentId }),
+      reviewRemediation: () => null,
       // Artifact and diff reads are not under test; an absent atom yields an idle query.
       artifact: () => null,
       cardDiff: () => null,
@@ -668,7 +720,7 @@ describe("E2E-M5 Tier 3 mobile pairwise & Tier 4 cross-surface scenarios", () =>
       <WorkflowCardRouteScreen route={{ params: readOnlyNav.initialParams } as never} />,
     );
     expect(roTree.container.textContent).toContain("Cross-Surface Mobile Card");
-    const approveBtn = findButtonMatching(roTree.container, /approve delivery/i);
+    const approveBtn = findButtonMatching(roTree.container, /accept change/i);
     const pauseBtn = findButtonMatching(roTree.container, /pause|resume/i);
     expect(isDisabledButton(approveBtn)).toBe(true);
     expect(isDisabledButton(pauseBtn)).toBe(true);
@@ -711,7 +763,7 @@ describe("E2E-M5 Tier 3 mobile pairwise & Tier 4 cross-surface scenarios", () =>
       );
       const text = tree.container.textContent ?? "";
       expect(text).toContain("Cross-Surface Mobile Card");
-      expect(text).toContain("Ready to ship");
+      expect(text).toContain("Ready for acceptance");
       expect(text).toContain("AC-1");
       expect(text).toContain("Observed on desktop before handoff");
       expect(text).not.toMatch(/wireframe editor|git push/i);
@@ -727,12 +779,12 @@ describe("E2E-M5 Tier 3 mobile pairwise & Tier 4 cross-surface scenarios", () =>
         params: { environmentId: capableEnv.environmentId, threadId: "thr-m5-mobile-1" },
       });
 
-      const approveBtn = findButtonMatching(tree.container, /approve delivery/i);
+      const approveBtn = findButtonMatching(tree.container, /accept change/i);
       expect(isDisabledButton(approveBtn)).toBe(false);
       act(() => {
         approveBtn?.click();
       });
-      const retryBtn = findButtonMatching(tree.container, /approv/i);
+      const retryBtn = findButtonMatching(tree.container, /accepting change/i);
       expect(isDisabledButton(retryBtn)).toBe(true);
       expect(isDisabledButton(findButtonMatching(tree.container, /pause/i))).toBe(true);
       act(() => {
@@ -829,7 +881,7 @@ describe("E2E-M5 Tier 3 mobile pairwise & Tier 4 cross-surface scenarios", () =>
     using tree = mountMobileTestTree(renderCard());
     expect(tree.container.textContent).toContain("Observed on desktop before handoff");
     // A paused card cannot ship until it is resumed.
-    expect(isDisabledButton(findButtonMatching(tree.container, /approve delivery/i))).toBe(true);
+    expect(isDisabledButton(findButtonMatching(tree.container, /accept change/i))).toBe(true);
 
     const resumeBtn = findButtonMatching(tree.container, /resume/i);
     expect(isDisabledButton(resumeBtn)).toBe(false);
@@ -857,7 +909,7 @@ describe("E2E-M5 Tier 3 mobile pairwise & Tier 4 cross-surface scenarios", () =>
       params: { environmentId: capableEnv.environmentId, threadId: "thr-m5-mobile-1" },
     });
 
-    const approveBtn = findButtonMatching(tree.container, /approve delivery/i);
+    const approveBtn = findButtonMatching(tree.container, /accept change/i);
     expect(isDisabledButton(approveBtn)).toBe(false);
     await act(async () => {
       approveBtn?.click();

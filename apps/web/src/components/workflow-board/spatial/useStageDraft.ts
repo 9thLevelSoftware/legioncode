@@ -129,7 +129,8 @@ export function useStageDraft(props: StageWorkspaceProps) {
       }
       if (!path || !isSafeWorkflowBoardNonGitPath(path)) return;
       let i = tasks.length + 1;
-      while (tasks.some((t) => t.taskId === "TSK-" + i)) i++;
+      const taskIds = new Set(tasks.map((task) => task.taskId));
+      while (taskIds.has("TSK-" + i)) i += 1;
       const taskId = "TSK-" + i;
       changeTasks([
         ...tasks,
@@ -161,7 +162,8 @@ export function useStageDraft(props: StageWorkspaceProps) {
       );
     } else if ((kind === "criterion" || kind === "feature") && card) {
       let i = criteria.length + 1;
-      while (criteria.some((c) => c.id === "AC-" + i)) i++;
+      const criterionIds = new Set(criteria.map((criterion) => criterion.id));
+      while (criterionIds.has("AC-" + i)) i += 1;
       const next = ref
         ? criteria.map((c) => (c.id === ref ? { ...c, text: value } : c))
         : [...criteria, { id: "AC-" + i, text: value }];

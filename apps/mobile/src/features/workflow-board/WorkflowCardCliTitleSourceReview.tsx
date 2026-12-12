@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { WorkflowCardCliSourceReturn } from "./WorkflowCardCliSourceReturn";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
@@ -128,46 +129,49 @@ function SourceReview({ card, environmentId, sourceReturnAvailable }: Props) {
     flight.current = true;
     setPending(true);
     setError(null);
-    try {
-      if (!decision) {
-        if (proposal?.proof.status === "blocked") proposalId.current = CommandId.make(uuidv4());
-        const result = await propose({
-          environmentId,
-          input: {
-            proposalId: proposalId.current,
-            subject: {
-              projectId: card.projectId,
-              cardId: card.cardId,
-              reconciliationCommandId: title.commandId,
+    return runWithCleanup(
+      async () => {
+        if (!decision) {
+          if (proposal?.proof.status === "blocked") proposalId.current = CommandId.make(uuidv4());
+          const result = await propose({
+            environmentId,
+            input: {
+              proposalId: proposalId.current,
+              subject: {
+                projectId: card.projectId,
+                cardId: card.cardId,
+                reconciliationCommandId: title.commandId,
+              },
             },
-          },
-        });
-        if (result._tag === "Success") setProposal(result.value);
-        else
-          setError(
-            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-              gt("Could not review the CLI title source."),
-          );
-      } else if (proposal) {
-        const key = JSON.stringify([proposal, decision, reason.trim()]);
-        if (attempt.current?.key !== key) attempt.current = { key, id: CommandId.make(uuidv4()) };
-        const result = await review({
-          environmentId,
-          input: { commandId: attempt.current.id, proposal, decision, reason: reason.trim() },
-        });
-        if (result._tag === "Success") {
-          setSettled(true);
-          history.refresh();
-        } else
-          setError(
-            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-              gt("Could not review the CLI title source."),
-          );
-      }
-    } finally {
-      flight.current = false;
-      setPending(false);
-    }
+          });
+          if (result._tag === "Success") setProposal(result.value);
+          else
+            setError(
+              workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+                gt("Could not review the CLI title source."),
+            );
+        } else if (proposal) {
+          const key = JSON.stringify([proposal, decision, reason.trim()]);
+          if (attempt.current?.key !== key) attempt.current = { key, id: CommandId.make(uuidv4()) };
+          const result = await review({
+            environmentId,
+            input: { commandId: attempt.current.id, proposal, decision, reason: reason.trim() },
+          });
+          if (result._tag === "Success") {
+            setSettled(true);
+            history.refresh();
+          } else
+            setError(
+              workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+                gt("Could not review the CLI title source."),
+            );
+        }
+      },
+      () => {
+        flight.current = false;
+        setPending(false);
+      },
+    );
   }
   if (!canRead) return null;
   return (

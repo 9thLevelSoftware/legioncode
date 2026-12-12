@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { sourceImpactState } from "@legioncode/client-runtime/stage-graph";
 import { useAtomValue } from "@effect/atom-react";
 import { createArchitectureEnvironmentAtoms } from "@legioncode/client-runtime/state/architecture";
@@ -54,11 +55,14 @@ export function useArchitecture(props: StageWorkspaceProps, scope: string | null
     if (!canRefresh || busy) return;
     setFailed(false);
     setBusy(true);
-    try {
-      await invalidate();
-    } finally {
-      setBusy(false);
-    }
+    return runWithCleanup(
+      async () => {
+        await invalidate();
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
   const settlement = JSON.stringify(
     props.card?.stageRuns.map((run) => [run.id, run.endedAt, run.status]),

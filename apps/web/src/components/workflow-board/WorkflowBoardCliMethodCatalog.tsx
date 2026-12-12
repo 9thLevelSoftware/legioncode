@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import {
@@ -434,34 +435,37 @@ export function WorkflowBoardCliMethodCompletion(props: {
     inFlight.current = true;
     setPending(true);
     props.onActionError(null);
-    try {
-      const result = await complete({
-        environmentId,
-        input: {
-          projectId: card.projectId,
-          cardId: card.cardId,
-          receiptId,
-          expectedRevision,
-          expectedPlanDigest: planDigest,
-          expectedManifestDigest: manifestDigest,
-          expectedCatalogDigest: catalogDigest,
-          expectedHistoricalDigest: historicalDigest,
-          localMethods,
-          ...(predecessorReceiptId === null ? {} : { predecessorReceiptId }),
-        },
-      });
-      if (result._tag === "Failure") {
-        props.onActionError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not confirm the imported acceptance methods."),
-        );
-      } else {
-        setConfirmedKey(key);
-      }
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await complete({
+          environmentId,
+          input: {
+            projectId: card.projectId,
+            cardId: card.cardId,
+            receiptId,
+            expectedRevision,
+            expectedPlanDigest: planDigest,
+            expectedManifestDigest: manifestDigest,
+            expectedCatalogDigest: catalogDigest,
+            expectedHistoricalDigest: historicalDigest,
+            localMethods,
+            ...(predecessorReceiptId === null ? {} : { predecessorReceiptId }),
+          },
+        });
+        if (result._tag === "Failure") {
+          props.onActionError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not confirm the imported acceptance methods."),
+          );
+        } else {
+          setConfirmedKey(key);
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   };
   return (
     <section

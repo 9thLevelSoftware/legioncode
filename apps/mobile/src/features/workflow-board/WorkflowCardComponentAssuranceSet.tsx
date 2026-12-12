@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
   currentAcceptanceMethodSelection,
@@ -185,31 +186,34 @@ function AssuranceSetInspection({
     ]);
     const commandId = attempt.current?.key === key ? attempt.current.id : uuidv4();
     attempt.current = { key, id: commandId };
-    try {
-      const result = await run({
-        environmentId,
-        input: {
-          projectId: card.projectId,
-          cardId: card.cardId,
-          source: member.source,
-          commandId,
-          expectedRevision: card.revision,
-          expectedBindingDigest: member.bindingDigest,
-        },
-      });
-      if (result._tag === "Failure")
-        setError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not run the trusted validator."),
-        );
-      else attempt.current = null;
-      setRefreshFrom(query.successResult);
-      query.refresh();
-    } finally {
-      busy.current = false;
-      setPending(false);
-      setRunningBinding(null);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await run({
+          environmentId,
+          input: {
+            projectId: card.projectId,
+            cardId: card.cardId,
+            source: member.source,
+            commandId,
+            expectedRevision: card.revision,
+            expectedBindingDigest: member.bindingDigest,
+          },
+        });
+        if (result._tag === "Failure")
+          setError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not run the trusted validator."),
+          );
+        else attempt.current = null;
+        setRefreshFrom(query.successResult);
+        query.refresh();
+      },
+      () => {
+        busy.current = false;
+        setPending(false);
+        setRunningBinding(null);
+      },
+    );
   }
   if (!canRead) return null;
   return (

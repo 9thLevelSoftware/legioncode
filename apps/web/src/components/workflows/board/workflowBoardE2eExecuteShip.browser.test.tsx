@@ -1552,7 +1552,7 @@ describe("workflowBoardE2eExecuteShip (F13–F21)", () => {
       .element(browserPage.getByRole("listitem").filter({ hasText: "CHK-1 failed (exit 1)" }))
       .toBeVisible();
     await expect
-      .element(browserPage.getByRole("button", { name: "Approve delivery", exact: true }))
+      .element(browserPage.getByRole("button", { name: "Accept change", exact: true }))
       .toBeDisabled();
   });
 
@@ -1629,9 +1629,7 @@ describe("workflowBoardE2eExecuteShip (F13–F21)", () => {
       cardTitle: "Unresolved Finding Ship Block Card",
       stageTab: "Ship",
     });
-    await expect
-      .element(browserPage.getByRole("button", { name: "Approve delivery" }))
-      .toBeDisabled();
+    await expect.element(browserPage.getByRole("button", { name: "Accept change" })).toBeDisabled();
   });
 
   it("[F17-T2-2] Tier 2 (Board-UI-Gated): malformed review output stays unverified with Retry review button", async () => {
@@ -1682,7 +1680,7 @@ describe("workflowBoardE2eExecuteShip (F13–F21)", () => {
       stageTab: "Ship",
     });
     await expect.element(browserPage.getByRole("tab", { name: "Ship", exact: true })).toBeVisible();
-    const approve = browserPage.getByRole("button", { name: "Approve delivery", exact: true });
+    const approve = browserPage.getByRole("button", { name: "Accept change", exact: true });
     await expect.element(approve).toBeDisabled();
     await browserPage.getByRole("combobox", { name: "Verdict for AC-2" }).click();
     await browserPage.getByRole("option", { name: "Pass", exact: true }).click();
@@ -1760,9 +1758,7 @@ describe("workflowBoardE2eExecuteShip (F13–F21)", () => {
       cardTitle: "Failing AC Block Card",
       stageTab: "Ship",
     });
-    await expect
-      .element(browserPage.getByRole("button", { name: "Approve delivery" }))
-      .toBeDisabled();
+    await expect.element(browserPage.getByRole("button", { name: "Accept change" })).toBeDisabled();
     expect(env.stub.calls.some((c) => c.method === "workflowBoard.approveDelivery")).toBe(false);
   });
 
@@ -1782,7 +1778,7 @@ describe("workflowBoardE2eExecuteShip (F13–F21)", () => {
       cardTitle: "Ship No Auto Commit Card",
       stageTab: "Ship",
     });
-    const approveBtn = browserPage.getByRole("button", { name: "Approve delivery" });
+    const approveBtn = browserPage.getByRole("button", { name: "Accept change" });
     await expect.element(approveBtn).toBeEnabled();
     await approveBtn.click();
     await vi.waitFor(() => {

@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
   currentAcceptanceMethodSelection,
@@ -200,32 +201,35 @@ export function WorkflowBoardCliComponentAssuranceSetPanel({
     inFlight.current = true;
     setPending(true);
     onActionError(null);
-    try {
-      const result = await bind({
-        environmentId,
-        input: {
-          projectId: card.projectId,
-          cardId: card.cardId,
-          commandId: randomUUID(),
-          expectedRevision: preview.cardRevision,
-          expectedSetDigest: preview.setDigest,
-          expectedBindingDigest: preview.bindingDigest,
-          source: requested,
-          subjects: preview.members.map((member) => member.subject),
-        },
-      });
-      if (result._tag === "Failure")
-        onActionError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not bind the complete validator set."),
-        );
-      else setInspected(true);
-      previewQuery.refresh();
-      currentQuery.refresh();
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await bind({
+          environmentId,
+          input: {
+            projectId: card.projectId,
+            cardId: card.cardId,
+            commandId: randomUUID(),
+            expectedRevision: preview.cardRevision,
+            expectedSetDigest: preview.setDigest,
+            expectedBindingDigest: preview.bindingDigest,
+            source: requested,
+            subjects: preview.members.map((member) => member.subject),
+          },
+        });
+        if (result._tag === "Failure")
+          onActionError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not bind the complete validator set."),
+          );
+        else setInspected(true);
+        previewQuery.refresh();
+        currentQuery.refresh();
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   };
   const runMember = async (member: WorkflowBoardComponentAssuranceCardState) => {
     if (
@@ -239,29 +243,32 @@ export function WorkflowBoardCliComponentAssuranceSetPanel({
     inFlight.current = true;
     setPending(true);
     onActionError(null);
-    try {
-      const result = await run({
-        environmentId,
-        input: {
-          projectId: card.projectId,
-          cardId: card.cardId,
-          source: member.source,
-          commandId: randomUUID(),
-          expectedRevision: card.revision,
-          expectedBindingDigest: member.bindingDigest,
-        },
-      });
-      if (result._tag === "Failure")
-        onActionError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not run the native validator."),
-        );
-      else setReceipts((current) => ({ ...current, [sourceKey(member.source)]: result.value }));
-      currentQuery.refresh();
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await run({
+          environmentId,
+          input: {
+            projectId: card.projectId,
+            cardId: card.cardId,
+            source: member.source,
+            commandId: randomUUID(),
+            expectedRevision: card.revision,
+            expectedBindingDigest: member.bindingDigest,
+          },
+        });
+        if (result._tag === "Failure")
+          onActionError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not run the native validator."),
+          );
+        else setReceipts((current) => ({ ...current, [sourceKey(member.source)]: result.value }));
+        currentQuery.refresh();
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   };
   if (!sources) return null;
   return (

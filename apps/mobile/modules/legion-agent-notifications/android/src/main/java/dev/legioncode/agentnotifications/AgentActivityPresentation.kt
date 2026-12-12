@@ -129,7 +129,9 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     if (tint != null) builder.setColor(tint)
     // Tint the summary only when it names an outcome or a request; a plain
     // "3 working" stays neutral so the accent keeps meaning something.
-    val tintedSummary = tint != null && rows.size > 1 && phase != ActivityPhase.RUNNING &&
+    val tintedSummary = tint != null &&
+      rows.size > 1 &&
+      phase != ActivityPhase.RUNNING &&
       phase != ActivityPhase.STARTING
     builder.setContentTitle(if (tintedSummary) tinted(summary, tint!!) else summary)
     if (rows.size > 1) {

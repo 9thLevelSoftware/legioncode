@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 const state = vi.hoisted(() => ({
   scopes: new Set<string>(),
   baseDirectory: "",
+  platform: "linux",
   projects: [] as string[],
   existingProjects: [] as {
     environmentId: string;
@@ -118,7 +119,7 @@ vi.mock("../../state/entities", () => ({
       [
         "environment",
         {
-          environment: { platform: { os: "linux" }, capabilities: {} },
+          environment: { platform: { os: state.platform }, capabilities: {} },
           newProjectsRoot: state.newProjectsRoot,
           settings: { addProjectBaseDirectory: state.baseDirectory },
         },
@@ -258,6 +259,7 @@ function cloneAction() {
 
 describe("clone project permissions", () => {
   beforeEach(async () => {
+    state.platform = NodePath.sep === "\\" ? "windows" : "linux";
     state.baseDirectory = await NodeFSP.mkdtemp(
       NodePath.join(NodeOS.tmpdir(), "legion-clone-permissions-"),
     );
@@ -267,6 +269,7 @@ describe("clone project permissions", () => {
   });
 
   afterEach(async () => {
+    state.platform = "linux";
     await NodeFSP.rm(state.baseDirectory, { recursive: true, force: true });
   });
 

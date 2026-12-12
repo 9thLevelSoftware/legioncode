@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import {
   workflowBoardDeliveryExceptionIds,
   workflowBoardDeliveryAuthorizationCurrent,
@@ -426,15 +427,19 @@ export function WorkflowBoardReleaseDelivery(props: {
         : !props.canReconcileLocalDelivery || !isUnresolved(active))
     )
       return;
+    const onLocalOperation = props.onLocalOperation;
     localInFlight.current = true;
     setLocalPending(true);
     setError(null);
-    try {
-      setError(await props.onLocalOperation(kind, active));
-    } finally {
-      localInFlight.current = false;
-      setLocalPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        setError(await onLocalOperation(kind, active));
+      },
+      () => {
+        localInFlight.current = false;
+        setLocalPending(false);
+      },
+    );
   };
 
   const submit = async (action: ReleaseAction, version: ReleaseVersion) => {

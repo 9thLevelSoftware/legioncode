@@ -1,3 +1,4 @@
+import { runWithCleanup } from "~/lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import { CommandId, type EnvironmentId, type WorkflowCardDetail } from "@legioncode/contracts";
@@ -73,26 +74,29 @@ export function WorkflowBoardCliTitleReconciliation({
       attempt.current = { digest: subject.subjectDigest, commandId: CommandId.make(randomUUID()) };
     }
     const { commandId } = attempt.current;
-    try {
-      const result = await accept({ environmentId, input: { commandId, subject } });
-      if (result._tag === "Success") {
-        if (
-          result.value.commandId === commandId &&
-          result.value.subject.subjectDigest === subject.subjectDigest
-        ) {
-          setAcceptedRevision(result.value.revision);
-          history.refresh();
+    return runWithCleanup(
+      async () => {
+        const result = await accept({ environmentId, input: { commandId, subject } });
+        if (result._tag === "Success") {
+          if (
+            result.value.commandId === commandId &&
+            result.value.subject.subjectDigest === subject.subjectDigest
+          ) {
+            setAcceptedRevision(result.value.revision);
+            history.refresh();
+          }
+        } else {
+          setError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not accept the CLI title."),
+          );
         }
-      } else {
-        setError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not accept the CLI title."),
-        );
-      }
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
 
   if (!canRead) return null;

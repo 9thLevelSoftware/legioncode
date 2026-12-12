@@ -243,13 +243,15 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
         after.orEmpty().any { it.fontStyle and 3 != 0 }
       ) {
         // Native run boundaries and fallback fonts can change advances, including ASCII italics.
-        before?.size != after?.size || before.orEmpty().indices.any { index ->
-          val old = before.orEmpty()[index]
-          val new = after.orEmpty()[index]
-          old.content != new.content || old.fontStyle and 3 != new.fontStyle and 3
-        }
+        before?.size != after?.size ||
+          before.orEmpty().indices.any { index ->
+            val old = before.orEmpty()[index]
+            val new = after.orEmpty()[index]
+            old.content != new.content || old.fontStyle and 3 != new.fontStyle and 3
+          }
       } else {
-        before != null && after != null &&
+        before != null &&
+          after != null &&
           before.sumOf { it.content.length } != after.sumOf { it.content.length }
       }
     }

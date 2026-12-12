@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import type {
@@ -128,34 +129,37 @@ export function WorkflowCardReviewRemediationForm(props: {
     submitted.current = true;
     setPending(true);
     setError(null);
-    try {
-      const result = await qualify({
-        environmentId: props.environmentId,
-        input: {
-          projectId: props.projectId,
-          cardId: card.cardId,
-          expectedRevision: card.revision,
-          commandId: uuidv4(),
-          expectedSubjectDigest: props.snapshot.subjectDigest,
-          findingId: props.obligation.findingId,
-          disposition,
-          reason: reason.trim(),
-          scope: scope.trim(),
-          owner: disposition === "defer" ? owner.trim() : null,
-          verificationReviewId: disposition === "fixed" ? selectedReview : null,
-          checkReceiptIds: disposition === "fixed" ? selectedChecks : [],
-        },
-      });
-      if (result._tag === "Failure")
-        setError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not qualify this finding. Refresh remediation before trying again."),
-        );
-      props.onRefresh();
-    } finally {
-      submitted.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await qualify({
+          environmentId: props.environmentId,
+          input: {
+            projectId: props.projectId,
+            cardId: card.cardId,
+            expectedRevision: card.revision,
+            commandId: uuidv4(),
+            expectedSubjectDigest: props.snapshot.subjectDigest,
+            findingId: props.obligation.findingId,
+            disposition,
+            reason: reason.trim(),
+            scope: scope.trim(),
+            owner: disposition === "defer" ? owner.trim() : null,
+            verificationReviewId: disposition === "fixed" ? selectedReview : null,
+            checkReceiptIds: disposition === "fixed" ? selectedChecks : [],
+          },
+        });
+        if (result._tag === "Failure")
+          setError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not qualify this finding. Refresh remediation before trying again."),
+          );
+        props.onRefresh();
+      },
+      () => {
+        submitted.current = false;
+        setPending(false);
+      },
+    );
   }
   if (!permitted) return null;
   return (

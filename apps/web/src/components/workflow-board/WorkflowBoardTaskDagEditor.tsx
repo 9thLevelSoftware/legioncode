@@ -258,7 +258,11 @@ export function WorkflowBoardTaskDagEditor(props: {
                           disabled={props.disabled}
                           value={task.testingIntent?.[key] ?? ""}
                           onChange={(event) => {
-                            const { [key]: _removed, ...rest } = task.testingIntent ?? {};
+                            const rest = Object.fromEntries(
+                              Object.entries(task.testingIntent ?? {}).filter(
+                                ([field]) => field !== key,
+                              ),
+                            );
                             updateTask(index, {
                               ...task,
                               testingIntent: event.target.value

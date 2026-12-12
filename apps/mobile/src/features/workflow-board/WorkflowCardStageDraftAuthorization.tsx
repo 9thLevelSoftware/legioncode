@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
   workflowBoardErrorMessage,
@@ -153,23 +154,26 @@ function DraftControls(props: {
     inFlight.current = true;
     setPending(true);
     setError(null);
-    try {
-      const response = await (revoking ? revoke : authorize)({
-        environmentId: props.environmentId,
-        input: props.input,
-      });
-      if (response._tag === "Failure")
-        setError(
-          workflowBoardErrorMessage(Cause.squash(response.cause), messages) ??
-            (isPlan
-              ? gt("Could not change the linked Plan draft authorization.")
-              : gt("Could not change the linked Spec draft authorization.")),
-        );
-      query.refresh();
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const response = await (revoking ? revoke : authorize)({
+          environmentId: props.environmentId,
+          input: props.input,
+        });
+        if (response._tag === "Failure")
+          setError(
+            workflowBoardErrorMessage(Cause.squash(response.cause), messages) ??
+              (isPlan
+                ? gt("Could not change the linked Plan draft authorization.")
+                : gt("Could not change the linked Spec draft authorization.")),
+          );
+        query.refresh();
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
   return (
     <View className="gap-3 rounded-2xl border border-border bg-card p-4">

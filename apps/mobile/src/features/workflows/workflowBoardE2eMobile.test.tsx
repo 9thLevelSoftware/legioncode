@@ -15,7 +15,8 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-vi.mock("expo-crypto", () => ({ randomUUID: () => globalThis.crypto.randomUUID() }));
+vi.mock("expo-device", () => ({ manufacturer: "test" }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => "00000000-0000-4000-8000-000000000001" }));
 
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "../../i18n/locales";
 import {
@@ -103,7 +104,55 @@ function withIsolatedMobileHolders(): Disposable {
   };
 }
 
+vi.mock("../../components/ui/ListChoiceRow", () => ({
+  ListChoiceRow: ({
+    label,
+    onPress,
+    disabled,
+  }: {
+    label: string;
+    onPress?: () => void;
+    disabled?: boolean;
+  }) => (
+    <button disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/NavigationRow", () => ({
+  NavigationRow: ({
+    title,
+    onPress,
+    disabled,
+  }: {
+    title: string;
+    onPress?: () => void;
+    disabled?: boolean;
+  }) => (
+    <button disabled={disabled} onClick={onPress}>
+      {title}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("react-native-svg", () => ({
+  default: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Path: () => null,
+}));
+vi.mock("expo-file-system", () => ({
+  Directory: class {
+    create() {}
+  },
+  File: class {
+    exists = false;
+    create() {}
+    write() {}
+  },
+  Paths: { document: "memory://stage-workspaces" },
+}));
 vi.mock("react-native", () => ({
+  Platform: { OS: "ios", Version: 18 },
+  ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Pressable: ({
     children,
@@ -458,6 +507,9 @@ vi.mock("../../state/workflowBoard", () => {
           method: "workflowBoard.getCard",
           arg,
         }),
+      reviewRemediationReadPermissionAtom: (environmentId: EnvironmentId | null) =>
+        atomSupport.tagAtom({ kind: "readPermission", environmentId }),
+      reviewRemediation: () => null,
       // Artifact and diff reads are not under test; an absent atom yields an idle query.
       artifact: () => null,
       cardDiff: () => null,
@@ -704,7 +756,7 @@ describe("F23 mobile capability gating, error isolation & 10-locale resolution",
     const text = boardTree.container.textContent ?? "";
     expect(text).toContain("Mobile Qualification Card");
     expect(text).toContain("AC-1");
-    expect(text).toContain("Ready to ship");
+    expect(text).toContain("Ready for acceptance");
     expect(text).toContain("Autonomy: Automate");
     expect(text).toContain("Qualification: Qualified (1/1)");
     expect(text).toContain("Computational: 1/1 passed");
@@ -724,7 +776,7 @@ describe("F23 mobile capability gating, error isolation & 10-locale resolution",
       params: { environmentId: capableEnv.environmentId, threadId: "thr-mobile-exec-1" },
     });
 
-    const approveBtn = findButtonMatching(boardTree.container, /approve delivery/i);
+    const approveBtn = findButtonMatching(boardTree.container, /accept change/i);
     expect(approveBtn).toBeDefined();
     await act(async () => {
       approveBtn?.click();
@@ -845,7 +897,7 @@ describe("F23 mobile capability gating, error isolation & 10-locale resolution",
     using roTree = mountMobileTestTree(
       <WorkflowCardRouteScreen route={{ params: boardNav.initialParams } as never} />,
     );
-    const approveBtn = findButtonMatching(roTree.container, /approve delivery/i);
+    const approveBtn = findButtonMatching(roTree.container, /accept change/i);
     const pauseResumeBtn = findButtonMatching(roTree.container, /pause|resume/i);
     expect(approveBtn).toBeDefined();
     expect(approveBtn?.disabled).toBe(true);

@@ -235,7 +235,8 @@ internal class TerminalCanvasView(context: Context) : View(context) {
       }
     }
 
-    if (currentFrame.cursorVisible && cursorOn &&
+    if (currentFrame.cursorVisible &&
+      cursorOn &&
       currentFrame.cursorX in 0 until currentFrame.cols &&
       currentFrame.cursorY in 0 until currentFrame.rows
     ) {

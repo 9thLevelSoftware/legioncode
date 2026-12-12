@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isCurrentCliVerificationOutputPreview,
@@ -137,29 +138,32 @@ function OutputInspection(props: Props) {
     const active = { key, input };
     attemptRef.current = active;
     setAttempt(active);
-    try {
-      const result = await run({ environmentId: props.environmentId, input });
-      if (result._tag === "Failure")
-        setError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt(
-              "Outcome pending confirmation. Inspect observations and retry with the same request identity.",
-            ),
-        );
-      else {
-        if (
-          result.value.input.source.projectId === props.projectId &&
-          result.value.input.source.cardId === props.card.cardId
-        )
-          setLastReceipt(result.value);
-        attemptRef.current = null;
-        setAttempt(null);
-        if (historyOpened) history.refresh();
-      }
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result = await run({ environmentId: props.environmentId, input });
+        if (result._tag === "Failure")
+          setError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt(
+                "Outcome pending confirmation. Inspect observations and retry with the same request identity.",
+              ),
+          );
+        else {
+          if (
+            result.value.input.source.projectId === props.projectId &&
+            result.value.input.source.cardId === props.card.cardId
+          )
+            setLastReceipt(result.value);
+          attemptRef.current = null;
+          setAttempt(null);
+          if (historyOpened) history.refresh();
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   }
   return (
     <ListSection title={gt("Adopted verification output")}>

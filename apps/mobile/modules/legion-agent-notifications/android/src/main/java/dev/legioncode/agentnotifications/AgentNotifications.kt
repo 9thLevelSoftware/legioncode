@@ -85,7 +85,8 @@ object AgentNotifications {
     context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().clear().apply()
     val manager = manager(context)
     manager.activeNotifications.filter {
-      it.tag == ACTIVITY_TAG || it.tag == ALERT_TAG ||
+      it.tag == ACTIVITY_TAG ||
+        it.tag == ALERT_TAG ||
         it.tag?.startsWith("$ALERT_TAG-summary:") == true
     }
       .forEach { manager.cancel(it.tag, it.id) }
@@ -158,11 +159,12 @@ object AgentNotifications {
         (seen.takeLast(63) + alertId).joinToString("\n")
       ).apply()
       // Android drops posts to a blocked channel, so that alert shows nothing.
-      return !onScreen && (
-        Build.VERSION.SDK_INT < 26 ||
-          manager(context).getNotificationChannel(ALERT_CHANNEL)?.importance !=
-          NotificationManager.IMPORTANCE_NONE
-        )
+      return !onScreen &&
+        (
+          Build.VERSION.SDK_INT < 26 ||
+            manager(context).getNotificationChannel(ALERT_CHANNEL)?.importance !=
+            NotificationManager.IMPORTANCE_NONE
+          )
     }
     return false
   }

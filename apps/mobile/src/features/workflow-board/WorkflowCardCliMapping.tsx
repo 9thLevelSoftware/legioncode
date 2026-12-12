@@ -1,3 +1,4 @@
+import { runWithCleanup } from "../../lib/runWithCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
   buildWorkflowBoardCliMappingConfirmation,
@@ -71,23 +72,26 @@ export function WorkflowCardCliMapping({
     inFlight.current = true;
     setPending(true);
     setError(null);
-    try {
-      const result =
-        request.phase === "spec"
-          ? await confirmSpec({ environmentId, input: request.input })
-          : await confirmPlan({ environmentId, input: request.input });
-      if (result._tag === "Failure") {
-        setError(
-          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-            gt("Could not confirm the CLI source mapping."),
-        );
-      } else {
-        setCompletedKey(key);
-      }
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
+    return runWithCleanup(
+      async () => {
+        const result =
+          request.phase === "spec"
+            ? await confirmSpec({ environmentId, input: request.input })
+            : await confirmPlan({ environmentId, input: request.input });
+        if (result._tag === "Failure") {
+          setError(
+            workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+              gt("Could not confirm the CLI source mapping."),
+          );
+        } else {
+          setCompletedKey(key);
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setPending(false);
+      },
+    );
   };
   return (
     <ListSection title={phase === "spec" ? gt("CLI Spec mapping") : gt("CLI Plan mapping")}>

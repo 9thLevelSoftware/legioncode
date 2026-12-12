@@ -95,7 +95,10 @@ export function applyAppearanceFontVariables(
   if (markerWidth === null) {
     root.style.removeProperty("--list-marker-sans");
   } else {
-    root.style.setProperty("--list-marker-sans", `${(markerWidth / PROBE_FONT_SIZE).toFixed(3)}em`);
+    root.style.setProperty(
+      "--list-marker-sans",
+      `${Math.ceil((markerWidth / PROBE_FONT_SIZE) * 1000) / 1000}em`,
+    );
   }
 
   root.style.fontSize = `${clampInterfaceFontSize(preferences.sizeInterface)}px`;

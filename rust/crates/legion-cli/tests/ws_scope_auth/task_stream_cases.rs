@@ -71,7 +71,7 @@ async fn task_and_pairing_mutations_refresh_two_live_clients() -> Result {
     success(call_unary(&mut actor,"create-task","scheduledTasks.upsert",json!({"taskId":"stream-task","title":"Visible task","prompt":"Inspect","projectId":"fixture","schedule":{"type":"interval","everyMs":3_600_000},"modelSelection":{"instanceId":"devReplay","model":"showcase"}})).await?)?;
     let created = chunk(&mut tasks, "tasks").await?;
     assert_eq!(created["tasks"][0]["id"], "stream-task");
-    assert!(!created["timeZone"].as_str().ok_or("timezone")?.is_empty());
+    assert_ne!(created["timeZone"].as_str().ok_or("timezone")?, "");
     success(
         call_unary(
             &mut actor,

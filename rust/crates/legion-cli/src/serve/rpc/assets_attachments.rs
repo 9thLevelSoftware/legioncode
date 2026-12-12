@@ -249,45 +249,7 @@ fn write_data_url_if_base64(dir: &Path, id: &str, data_url: &str) -> Result<(), 
 }
 
 fn decode_standard_base64(input: &str) -> Option<Vec<u8>> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
     let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if !clean.len().is_multiple_of(4) {
-        return None;
-    }
-    let val = |b: u8| -> Option<u8> {
-        match b {
-            b'A'..=b'Z' => Some(b - b'A'),
-            b'a'..=b'z' => Some(b - b'a' + 26),
-            b'0'..=b'9' => Some(b - b'0' + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
-    };
-    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
-    for (index, chunk) in clean.as_chunks::<4>().0.iter().enumerate() {
-        let final_chunk = index + 1 == clean.len() / 4;
-        if (chunk[2] == b'=' && (chunk[3] != b'=' || !final_chunk))
-            || (chunk[3] == b'=' && !final_chunk)
-        {
-            return None;
-        }
-        let c0 = val(chunk[0])?;
-        let c1 = val(chunk[1])?;
-        if chunk[2] == b'=' && c1 & 15 != 0 {
-            return None;
-        }
-        out.push((c0 << 2) | (c1 >> 4));
-        if chunk[2] != b'=' {
-            let c2 = val(chunk[2])?;
-            if chunk[3] == b'=' && c2 & 3 != 0 {
-                return None;
-            }
-            out.push((c1 << 4) | (c2 >> 2));
-            if chunk[3] != b'=' {
-                let c3 = val(chunk[3])?;
-                out.push((c2 << 6) | c3);
-            }
-        }
-    }
-    Some(out)
+    STANDARD.decode(clean).ok()
 }

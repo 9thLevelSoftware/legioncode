@@ -323,6 +323,9 @@ pub async fn run(args: &[String]) -> i32 {
 }
 
 #[cfg(test)]
+use legion_server_runtime::RuntimeOutboxExecutor;
+
+#[cfg(test)]
 mod managed_codex_draft_tests;
 #[cfg(test)]
 mod managed_codex_plan_draft_tests;

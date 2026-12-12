@@ -10,8 +10,6 @@ workspace = true
 [dependencies]
 boa_engine.workspace = true
 legion-contracts = { path = "../legion-contracts" }
-legion-persistence = { path = "../legion-persistence" }
-legion-shared = { path = "../legion-shared" }
 regex.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
@@ -21,3 +19,6 @@ tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+legion-persistence = { path = "../legion-persistence" }

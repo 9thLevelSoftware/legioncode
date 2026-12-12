@@ -2113,6 +2113,7 @@ name = "legion-cli"
 version = "0.1.11"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "futures-util",
  "http",
  "legion-client-core",
@@ -2453,7 +2454,6 @@ dependencies = [
  "boa_engine",
  "legion-contracts",
  "legion-persistence",
- "legion-shared",
  "regex",
  "rusqlite",
  "serde",

@@ -216,16 +216,7 @@ async fn replay_turn_captures_git_checkpoint_and_bug02_rollback_restores_workspa
         .await?;
     let _ = worker.drain().await?;
 
-    assert_eq!(
-        std::fs::read_to_string(repo_dir.path().join("README.md"))?,
-        "initial committed line\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(repo_dir.path().join("dirty.txt"))?,
-        "pre-turn dirty content\n"
-    );
-    assert!(!repo_dir.path().join("extra-untracked.txt").exists());
-
+    assert_restored(repo_dir.path())?;
     let after_state = orchestrator.load_thread_state(&thread_id)?;
     let after_thread = after_state.thread.ok_or("thread missing after rollback")?;
     assert!(after_thread.rollback_request_id.is_none());
@@ -274,5 +265,19 @@ fn assert_recovery(orchestrator: &Orchestrator, thread_id: &ThreadId) -> TestRes
             .as_str()
             .is_some_and(|s| s.contains("scope"))
     );
+    Ok(())
+}
+
+fn assert_restored(dir: &Path) -> TestResult {
+    assert_eq!(
+        std::fs::read_to_string(dir.join("README.md"))?,
+        "initial committed line\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("dirty.txt"))?,
+        "pre-turn dirty content\n"
+    );
+    assert!(!dir.join("extra-untracked.txt").exists());
+
     Ok(())
 }

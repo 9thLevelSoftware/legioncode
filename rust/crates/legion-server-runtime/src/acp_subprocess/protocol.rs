@@ -21,22 +21,7 @@ pub(super) async fn drive_acp_protocol(
     io: &mut AcpLoopIo<'_>,
     broker: Option<&ManagedSpecMcp>,
 ) -> Result<StopReason, ServerRuntimeError> {
-    let init_req = InitializeRequest {
-        protocol_version: ACP_PROTOCOL_VERSION,
-        client_capabilities: ClientCapabilities {
-            fs: FileSystemCapabilities {
-                read_text_file: false,
-                write_text_file: false,
-            },
-            terminal: false,
-        },
-        client_info: Some(ImplementationInfo {
-            name: "legion-server-runtime".to_owned(),
-            title: Some("LegionCode Server Runtime".to_owned()),
-            version: crate::SERVER_RUNTIME_VERSION.to_owned(),
-        }),
-        meta: None,
-    };
+    let init_req = initialize_request();
     let init_id = io.writer.send_request(METHOD_INITIALIZE, Some(&init_req))?;
     let init_resp: InitializeResponse = await_response(io, init_id, false).await?;
     if init_resp
@@ -250,5 +235,24 @@ fn redact_managed_event(
         }
         AcpIoEvent::Error(message) => Ok(AcpIoEvent::Error(lease.redact(&message))),
         AcpIoEvent::Eof => Ok(AcpIoEvent::Eof),
+    }
+}
+
+fn initialize_request() -> InitializeRequest {
+    InitializeRequest {
+        protocol_version: ACP_PROTOCOL_VERSION,
+        client_capabilities: ClientCapabilities {
+            fs: FileSystemCapabilities {
+                read_text_file: false,
+                write_text_file: false,
+            },
+            terminal: false,
+        },
+        client_info: Some(ImplementationInfo {
+            name: "legion-server-runtime".to_owned(),
+            title: Some("LegionCode Server Runtime".to_owned()),
+            version: crate::SERVER_RUNTIME_VERSION.to_owned(),
+        }),
+        meta: None,
     }
 }

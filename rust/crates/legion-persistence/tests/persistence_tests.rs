@@ -152,7 +152,10 @@ fn sqlite_store_applies_wal_pragmas_ddl_and_fts5() -> TestResult {
         [BUILD_MIGRATION_HEAD + 1],
     )?;
     store.close()?;
-    assert_eq!(read_migration_head(&db_path), Some(BUILD_MIGRATION_HEAD + 1));
+    assert_eq!(
+        read_migration_head(&db_path),
+        Some(BUILD_MIGRATION_HEAD + 1)
+    );
     Ok(())
 }
 

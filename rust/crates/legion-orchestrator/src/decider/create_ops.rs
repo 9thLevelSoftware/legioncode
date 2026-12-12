@@ -41,51 +41,7 @@ pub(crate) fn decide_thread_create(
         )?;
     }
     let mut thread = build_new_thread(cmd, now_iso);
-    let imported = cmd
-        .imported_native_thread
-        .as_ref()
-        .map(|payload| {
-            let reference = &payload.reference;
-            if reference.strength != "strong"
-                || reference.native_id.trim().is_empty()
-                || reference.native_id.contains(char::is_control)
-            {
-                return Err(DeciderError::InvalidRequest(
-                    "A strong native thread identifier is required for import.".into(),
-                ));
-            }
-            let id = ProviderThreadId::new(format!("pthread-{}", cmd.thread_id))
-                .map_err(|err| DeciderError::InvalidId(err.to_string()))?;
-            thread.active_provider_thread_id = Some(id.clone());
-            Ok(ProviderThread {
-                id,
-                driver: reference.driver.clone(),
-                provider_instance_id: thread.provider_instance_id.clone(),
-                provider_session_id: None,
-                app_thread_id: Some(cmd.thread_id.clone()),
-                owner_node_id: None,
-                native_thread_ref: Some(ProviderRef {
-                    driver: reference.driver.clone(),
-                    native_id: Some(reference.native_id.clone()),
-                    strength: NativeRefStrength::Strong,
-                    fingerprint: None,
-                    ordinal: None,
-                }),
-                native_conversation_head_ref: None,
-                status: "not_loaded".to_owned(),
-                first_run_ordinal: None,
-                last_run_ordinal: None,
-                handoff_ids: Vec::new(),
-                forked_from: None,
-                pending_background_tasks: Vec::new(),
-                context_usage: None,
-                native_metadata: payload.metadata.clone(),
-                goal: None,
-                created_at: now_iso.to_owned(),
-                updated_at: now_iso.to_owned(),
-            })
-        })
-        .transpose()?;
+    let imported = imported_provider_thread(cmd, &mut thread, now_iso)?;
     let mut events = vec![make_thread_event(
         &cmd.command_id,
         0,
@@ -329,4 +285,55 @@ fn build_initial_message(
         updated_at: now_iso.to_owned(),
         delegated_completion: None,
     }
+}
+
+fn imported_provider_thread(
+    cmd: &ThreadCreateCommand,
+    thread: &mut AppThread,
+    now_iso: &str,
+) -> Result<Option<ProviderThread>, DeciderError> {
+    cmd.imported_native_thread
+        .as_ref()
+        .map(|payload| {
+            let reference = &payload.reference;
+            if reference.strength != "strong"
+                || reference.native_id.trim().is_empty()
+                || reference.native_id.contains(char::is_control)
+            {
+                return Err(DeciderError::InvalidRequest(
+                    "A strong native thread identifier is required for import.".into(),
+                ));
+            }
+            let id = ProviderThreadId::new(format!("pthread-{}", cmd.thread_id))
+                .map_err(|err| DeciderError::InvalidId(err.to_string()))?;
+            thread.active_provider_thread_id = Some(id.clone());
+            Ok(ProviderThread {
+                id,
+                driver: reference.driver.clone(),
+                provider_instance_id: thread.provider_instance_id.clone(),
+                provider_session_id: None,
+                app_thread_id: Some(cmd.thread_id.clone()),
+                owner_node_id: None,
+                native_thread_ref: Some(ProviderRef {
+                    driver: reference.driver.clone(),
+                    native_id: Some(reference.native_id.clone()),
+                    strength: NativeRefStrength::Strong,
+                    fingerprint: None,
+                    ordinal: None,
+                }),
+                native_conversation_head_ref: None,
+                status: "not_loaded".to_owned(),
+                first_run_ordinal: None,
+                last_run_ordinal: None,
+                handoff_ids: Vec::new(),
+                forked_from: None,
+                pending_background_tasks: Vec::new(),
+                context_usage: None,
+                native_metadata: payload.metadata.clone(),
+                goal: None,
+                created_at: now_iso.to_owned(),
+                updated_at: now_iso.to_owned(),
+            })
+        })
+        .transpose()
 }

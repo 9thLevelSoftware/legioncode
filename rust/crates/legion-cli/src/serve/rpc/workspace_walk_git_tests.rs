@@ -45,7 +45,7 @@ async fn actual_reads_and_materialized_ancestors_are_bounded() {
     )
     .await;
     let (entries, incomplete, _) = listing.output();
-    assert!(entries.is_empty());
+    assert_eq!(entries, [] as [serde_json::Value; 0]);
     assert!(incomplete);
 }
 #[tokio::test(start_paused = true)]
@@ -79,8 +79,10 @@ async fn ignored_files_do_not_consume_the_small_git_entry_budget() {
         .expect("ignored");
     }
     fs::write(temp.path().join("visible"), "visible").expect("visible");
-    let mut budget = Limits::default();
-    budget.entries = 2;
+    let budget = Limits {
+        entries: 2,
+        ..Limits::default()
+    };
     let (entries, incomplete, skipped) = collect_with_limits(temp.path(), budget).await;
     assert_eq!(entries.len(), 2);
     assert!(entries.iter().any(|entry| entry["path"] == "visible"));

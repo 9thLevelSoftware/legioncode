@@ -99,7 +99,7 @@ pub(super) async fn thread_launch(state: &Arc<AppState>, args: &Value) -> Result
             reuse_existing_thread,
             project_id: project.id,
             title,
-            title_renamed: None,
+            title_renamed: (generate_title == Some(false)).then_some(true),
             generate_title,
             model_selection,
             runtime_mode,

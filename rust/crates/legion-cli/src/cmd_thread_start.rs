@@ -204,7 +204,12 @@ pub(crate) async fn run_start(
         .launch_thread(&ThreadLaunchRequest {
             project_id,
             title: title.clone(),
-            generate_title: opts.generate_title.then_some(true),
+            generate_title: opts.generate_title.then_some(true).or_else(|| {
+                opts.title
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|_| false)
+            }),
             message: Some(message),
             model_selection,
             output_schema: schema,

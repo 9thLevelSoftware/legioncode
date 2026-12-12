@@ -1,5 +1,6 @@
 //! Shared fixtures and helpers for Stage 8 live integration tests.
 
+mod continuity;
 pub mod control_plane;
 pub mod control_plane_srv;
 pub mod preview_cdp;
@@ -153,7 +154,13 @@ pub async fn dispatch_thread_turn(
         worktree_path: None,
         link_origin: None,
         delegated_from: None,
-        imported_native_thread: None,
+        imported_native_thread: if suffix == "imported" {
+            Some(serde_json::from_value(
+                serde_json::json!({"ref":{"driver":"codex","nativeId":"old-id","strength":"strong"}}),
+            )?)
+        } else {
+            None
+        },
         generate_title: None,
         initial_message: Some(InitialThreadMessage {
             message_id: MessageId::new(format!("msg-{suffix}"))?,

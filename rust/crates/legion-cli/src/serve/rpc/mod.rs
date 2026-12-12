@@ -34,7 +34,7 @@ mod server_ops;
 pub(crate) mod server_settings;
 mod server_telemetry;
 mod server_updates;
-mod tasks_sessions_mcp;
+pub(crate) mod tasks_sessions_mcp;
 mod tasks_webhooks_mcp;
 pub(super) mod tile_assistant;
 mod vcs_git;

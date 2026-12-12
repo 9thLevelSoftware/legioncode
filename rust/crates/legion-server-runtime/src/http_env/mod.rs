@@ -15,7 +15,9 @@ pub(crate) mod pull_requests;
 pub(crate) mod voice;
 pub(crate) mod voice_models;
 pub(crate) mod voice_state;
+mod webhook_request;
 pub(crate) mod webhooks;
+mod webhooks_scheduled;
 
 use axum::Json;
 use axum::http::header::HOST;

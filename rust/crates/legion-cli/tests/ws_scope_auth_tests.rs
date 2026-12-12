@@ -8,6 +8,8 @@ mod component_assurance_set_cases;
 mod helpers;
 #[path = "ws_scope_auth/integration_ref_cases.rs"]
 mod integration_ref_cases;
+#[path = "ws_scope_auth/task_stream_cases.rs"]
+mod task_stream_cases;
 #[path = "ws_scope_auth/verification_output_cases.rs"]
 mod verification_output_cases;
 

@@ -417,7 +417,7 @@ export const PiOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
   makeProviderAdapterRegistryLayer: (transcript) =>
     layer({
       scenario: transcript.scenario,
-      binaryPath: "pi",
+      binaryPath: "legion-pi-replay-fixture",
       launchArgs: metadataString(transcript, "launchArgs"),
       spawner: Layer.effect(
         ChildProcessSpawner.ChildProcessSpawner,

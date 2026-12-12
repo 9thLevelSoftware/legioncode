@@ -2702,7 +2702,9 @@ describe("UsageService", () => {
       const removed = yield* service.readSummary(WINDOW);
       assert.deepStrictEqual(removed.buckets, summary.buckets);
 
-      const sources = summary.sources.filter((source) => source.status === "ok");
+      const sources = summary.sources.filter(
+        (source) => source.status === "ok" && source.scannedFiles > 0,
+      );
       assert.strictEqual(sources.length, 4);
       assert.strictEqual(
         sources.reduce((sum, source) => sum + source.scannedFiles, 0),

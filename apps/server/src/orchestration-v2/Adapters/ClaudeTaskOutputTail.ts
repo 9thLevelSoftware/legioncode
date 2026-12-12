@@ -19,8 +19,8 @@ export function claudeTaskOutputRoot(
   path: Path.Path,
   cwd: string | null,
   platform: NodeJS.Platform,
+  uid: number | undefined = process.getuid?.(),
 ): string | undefined {
-  const uid = process.getuid?.();
   if (uid === undefined) return undefined;
   // Claude Code's macOS build falls back to /tmp and ignores the TMPDIR that
   // launchd always sets. Its other builds use `os.tmpdir()`, which reads these

@@ -1,3 +1,4 @@
+import { createAttachmentId } from "../../attachmentStore.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -1540,7 +1541,7 @@ it.effect.each([
 ])("legion_thread_send_attachments $outcome", ({ refusal, reply }) => {
   const stored = ChatImageAttachment.make({
     type: "image",
-    id: "owned-image",
+    id: createAttachmentId(sendTargetId)!,
     name: "original.png",
     mimeType: "image/png",
     sizeBytes: 12,

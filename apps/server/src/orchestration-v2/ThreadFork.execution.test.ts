@@ -730,7 +730,12 @@ const writeParentRun = (input: {
             status: input.status,
             queuePosition: null,
             requestedAt: now,
-            startedAt: now,
+            startedAt:
+              input.status === "preparing" ||
+              input.status === "failed" ||
+              input.status === "interrupted"
+                ? null
+                : now,
             completedAt:
               input.status === "preparing" ||
               input.status === "running" ||

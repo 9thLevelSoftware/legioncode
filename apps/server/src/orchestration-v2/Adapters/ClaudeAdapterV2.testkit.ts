@@ -977,6 +977,8 @@ function layerClaudeAgentSdkReplay(
   );
 }
 
+const REPLAY_USER_ID = 1000;
+
 /** Replays write recorded Bash output to task_started files under a scenario-owned CLAUDE_CODE_TMPDIR. */
 const writeReplayTaskOutputFiles = Effect.fn("ClaudeReplay.writeTaskOutputFiles")(function* (
   transcript: ClaudeAgentSdkReplayTranscript,
@@ -1007,6 +1009,7 @@ const writeReplayTaskOutputFiles = Effect.fn("ClaudeReplay.writeTaskOutputFiles"
     path,
     null,
     yield* HostProcess.Platform,
+    REPLAY_USER_ID,
   );
   for (const frame of frames) {
     if (frame.type !== "system" || frame.subtype !== "task_started") continue;
@@ -1056,6 +1059,7 @@ function layerClaudeProviderAdapterRegistryReplay(
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.succeed(HostProcess.UserId, REPLAY_USER_ID),
         layerClaudeAgentSdkReplay(transcript, options),
         IdAllocator.layer,
         ProviderInstallationGate.layer,

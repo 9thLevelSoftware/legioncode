@@ -440,9 +440,9 @@ setInterval(() => {}, 1_000);
             "LEGIONCODE_HOME=/bad",
             "legioncode_home=/bad",
             "LEGIONCODE_BOOT_SERVICE_UNIT=bad",
-            "legion_boot_service_unit=bad",
+            "legioncode_boot_service_unit=bad",
             "LEGIONCODE_SERVICE_LAUNCHER_CONTEXT=bad",
-            "legion_service_launcher_context=bad",
+            "legioncode_service_launcher_context=bad",
           ].join("\n"),
         );
         assert.deepEqual(yield* Effect.promise(() => readServiceEnvironment(root, inherited)), {

@@ -159,7 +159,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         });
         const replaceAccount = store.set(new TextEncoder().encode(replacement)).pipe(Effect.orDie);
         const executable = {
-          executablePath: "/user/bin/codex",
+          executablePath: yield* HostProcess.ExecutablePath,
           managedVersionDirectory: null,
           source: "local" as const,
           version: "0.156.1",
@@ -921,7 +921,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
         displayName: "Codex auth watch",
         enabled: true,
         environment: [],
-        config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+        config: {
+          ...CodexDriver.defaultConfig(),
+          homePath: codexHome,
+          binaryPath: yield* HostProcess.ExecutablePath,
+        },
       }).pipe(
         // OS watchers can miss events written right after they start, so the test supplies them.
         Effect.provideService(FileSystem.FileSystem, {

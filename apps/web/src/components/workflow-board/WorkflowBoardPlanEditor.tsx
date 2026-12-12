@@ -1,3 +1,4 @@
+import { useFeatureDraft } from "./WorkflowBoardAuthoringDrafts";
 import { WorkflowBoardPlanOutcomes } from "./WorkflowBoardPlanOutcomes";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -99,7 +100,7 @@ const isValidPlanAlternativesPair = Schema.is(WorkflowBoardPlanAlternativesPair)
 const isValidTaskContractsArray = Schema.is(WorkflowBoardTaskContractsArray);
 const isValidAcEvidenceMappingsArray = Schema.is(WorkflowBoardAcEvidenceMappingsArray);
 
-interface PlanDraftState {
+export interface PlanDraftState {
   readonly baseRevision: number;
   readonly lenses: ReadonlyArray<WorkflowBoardPlanLensEntry>;
   readonly alternatives: ReadonlyArray<WorkflowBoardPlanAlternative>;
@@ -125,7 +126,7 @@ interface PlanDraftState {
     | undefined;
 }
 
-function buildPlanDraft(card: WorkflowCardDetail): PlanDraftState {
+export function buildPlanDraft(card: WorkflowCardDetail): PlanDraftState {
   const plan = card.plan ?? null;
   const existingLenses = plan?.lenses ?? card.lenses ?? [];
   const fullLenses = WORKFLOW_BOARD_PLAN_LENSES.map(
@@ -232,7 +233,12 @@ export function WorkflowBoardPlanEditor(props: {
     reportFailure: false,
   });
 
-  const [draft, setDraft] = useState<PlanDraftState | null>(null);
+  const [draft, setDraft] = useFeatureDraft(
+    props.environmentId,
+    card.projectId,
+    card.cardId,
+    "plan",
+  );
   const [savingPlan, setSavingPlan] = useState(false);
   const [approvingPlan, setApprovingPlan] = useState(false);
   const [startingPlan, setStartingPlan] = useState(false);

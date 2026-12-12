@@ -1,0 +1,48 @@
+{
+  "name": "architecture_read",
+  "description": "Inspect the project's locally analyzed architecture. Read a shallow component map, expand a relative scope, locate a node's source, or trace the potential impact of changed files. File paths, source ranges and relationship confidence identify supporting evidence. Inferred or unresolved dependencies do not establish runtime behavior. This tool does not edit source, create tasks, approve work or call a model. A stage thread is confined to its bound project and feature worktree.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "snapshot",
+          "source",
+          "impact"
+        ]
+      },
+      "projectId": {
+        "type": "string",
+        "description": "Existing project ID. A bound stage thread can omit it."
+      },
+      "cardId": {
+        "type": "string",
+        "description": "Existing feature ID for its worktree. Must match the thread's bound feature when present."
+      },
+      "scope": {
+        "type": "string",
+        "description": "Relative component or file path to expand. Omit for the project overview."
+      },
+      "nodeId": {
+        "type": "string",
+        "description": "Exact node ID returned by snapshot, required for source."
+      },
+      "changedPaths": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Relative file paths, required for impact."
+      },
+      "baselineRevision": {
+        "type": "string",
+        "description": "Optional Git commit or ref to compare to the current source, for impact. Comparison reports source-backed added, modified and removed nodes and dependencies."
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  }
+}

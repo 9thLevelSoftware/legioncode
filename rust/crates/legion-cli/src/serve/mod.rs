@@ -12,6 +12,7 @@ mod mcp_stage_draft;
 mod mcp_tools;
 mod mcp_wf_feedback;
 pub mod mcp_workbench;
+mod mcp_architecture;
 mod mcp_workflow_board;
 mod mcp_workflow_board_exec;
 mod mcp_workflow_board_propose;

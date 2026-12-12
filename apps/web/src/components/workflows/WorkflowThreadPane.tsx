@@ -31,17 +31,24 @@ export function WorkflowThreadTabLabel({ threadRef }: { readonly threadRef: Scop
  * An agent step's thread beside its run: the same chat as anywhere, composer included, so a
  * person can read what the agent did and talk to it without leaving the run.
  */
-export default function WorkflowThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export default function WorkflowThreadPane({
+  threadRef,
+  onOpenToolDiff,
+  onRunShellCommand,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onOpenToolDiff?: SideChatParentPanel["openToolDiff"] | undefined;
+  readonly onRunShellCommand?: SideChatParentPanel["runShellCommand"] | undefined;
+}) {
   const gt = useGT();
   const openThreadPage = useOpenThreadPage();
   const shell = useQuietThreadShell(threadRef);
   const snapshotLoaded = useEnvironmentShellHasSnapshot(threadRef.environmentId);
   const openFull = () => openThreadPage(threadRef);
-  // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
   const panel: SideChatParentPanel = {
     hostRef: threadRef,
-    openToolDiff: openFull,
-    runShellCommand: openFull,
+    openToolDiff: onOpenToolDiff ?? openFull,
+    runShellCommand: onRunShellCommand ?? openFull,
   };
   return shell === null ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">

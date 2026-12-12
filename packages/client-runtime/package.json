@@ -51,6 +51,10 @@
       "types": "./src/workflows.ts",
       "default": "./src/workflows.ts"
     },
+    "./stage-graph": {
+      "types": "./src/stageGraph.ts",
+      "default": "./src/stageGraph.ts"
+    },
     "./workflow-board": {
       "types": "./src/workflowBoard.ts",
       "default": "./src/workflowBoard.ts"
@@ -686,6 +690,10 @@
     "./wasm/rust-core-bridge": {
       "types": "./src/wasm/rustCoreBridge.ts",
       "default": "./src/wasm/rustCoreBridge.ts"
+    },
+    "./state/architecture": {
+      "types": "./src/state/architecture.ts",
+      "default": "./src/state/architecture.ts"
     }
   },
   "scripts": {

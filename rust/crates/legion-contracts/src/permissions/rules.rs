@@ -16,7 +16,11 @@ pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope
         | WsMethod::ProviderMcpSignInStart
         | WsMethod::ProviderMcpSignInComplete => Some(EnvironmentScope::ProvidersManage),
         WsMethod::PreviewClose => Some(EnvironmentScope::PreviewOperate),
-        WsMethod::WorkflowBoardInspectDesignSources => Some(EnvironmentScope::FilesystemRead),
+        WsMethod::ArchitectureSnapshot
+        | WsMethod::ArchitectureRefresh
+        | WsMethod::ArchitectureImpact
+        | WsMethod::ArchitectureSource
+        | WsMethod::WorkflowBoardInspectDesignSources => Some(EnvironmentScope::FilesystemRead),
         WsMethod::PreviewStopLocalServer
         | WsMethod::WorkflowsSaveDefinition
         | WsMethod::WorkflowsDeleteDefinition => Some(EnvironmentScope::TerminalOperate),

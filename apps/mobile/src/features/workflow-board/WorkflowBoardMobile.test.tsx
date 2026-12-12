@@ -203,6 +203,23 @@ const { Children, mocks } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("expo-file-system", () => ({
+  Directory: class {
+    create() {}
+  },
+  File: class {
+    exists = false;
+    create() {}
+    write() {}
+  },
+  Paths: { document: "memory://stage-workspaces" },
+}));
+
+vi.mock("react-native-svg", () => ({
+  default: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Path: () => null,
+}));
+
 vi.mock("react-native", () => ({
   Platform: { OS: "ios", Version: 18 },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -1857,7 +1874,7 @@ describe("WorkflowBoard mobile screens", () => {
       _tag: "Success",
       value: mocks.objectiveData,
     });
-    const route = { params: { environmentId: ENV_1, projectId: PROJ_1 } };
+    const route = { params: { environmentId: ENV_1, projectId: PROJ_1, stage: "execute" } };
     act(() => root.render(<WorkflowBoardRouteScreen route={route} />));
     expect(mocks.executionObjective).not.toHaveBeenCalled();
     clickButton("Inspect objective");
@@ -2149,11 +2166,14 @@ describe("WorkflowBoard mobile screens", () => {
     clickButton("Inspect archived decisions (1)");
     expect(container.textContent).toContain("Accepted in source");
     expect(container.textContent).toContain("sha256:old-selection");
+    expect(container.textContent).not.toContain("Verification & Release");
+    clickButton("Ship");
     expect(container.textContent).toContain("Verification & Release");
     expect(container.textContent).toContain(
       "Release tracking is not supported by this server version.",
     );
     expect(mocks.release).not.toHaveBeenCalled();
+    clickButton("Spec");
 
     mocks.canReadProduct = false;
     mocks.productTarget.mockClear();
@@ -2459,6 +2479,7 @@ describe("WorkflowBoard mobile screens", () => {
       input: { projectId: PROJ_1 },
     });
     expect(mocks.design).not.toHaveBeenCalled();
+    clickButton("Plan");
     clickButton("Inspect design");
     expect(mocks.design).toHaveBeenCalledWith({
       environmentId: ENV_1,
@@ -2466,6 +2487,8 @@ describe("WorkflowBoard mobile screens", () => {
     });
     expect(container.textContent).toContain("Access design");
     expect(container.textContent).toContain("src/access.ts · sha256:source");
+    expect(container.textContent).not.toContain("Mobile release candidate");
+    clickButton("Ship");
     expect(container.textContent).toContain("Mobile release candidate");
     expect(container.textContent).toContain("Verified Git commit");
     expect(container.textContent).toContain("a".repeat(40));
@@ -2738,7 +2761,10 @@ describe("WorkflowBoard mobile screens", () => {
     expect(container.textContent).toContain("Mobile feature delivery");
     expect(container.textContent).toContain("Check failed");
     expect(container.textContent).toContain("Needs reconciliation");
+    clickButton("Execute");
     clickButton("Mobile feature delivery");
+    expect(mocks.navigationDispatch).not.toHaveBeenCalled();
+    clickButton("Open focused tools");
     expect(mocks.navigationDispatch).toHaveBeenCalledWith({
       type: "PUSH",
       payload: {

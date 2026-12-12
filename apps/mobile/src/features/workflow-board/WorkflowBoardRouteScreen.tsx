@@ -1,3 +1,5 @@
+import { MobileProjectStageWorkspace } from "./MobileProjectStageWorkspace";
+import { mobileStageForRoute } from "./mobileStageMap.logic";
 import { WorkflowReleaseAccessValidation } from "./WorkflowReleaseAccessValidation";
 import { WorkflowBoardArchivedValidatorEvidence } from "./WorkflowBoardArchivedValidatorEvidence";
 import { WorkflowBoardArchivedCliTitles } from "./WorkflowBoardArchivedCliTitles";
@@ -23,7 +25,7 @@ import { T, useGT, useMessages, Var } from "gt-react-native";
 
 import { useState } from "react";
 
-import { Pressable, ScrollView as HorizontalScrollView, View } from "react-native";
+import { ScrollView as HorizontalScrollView, View } from "react-native";
 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -40,14 +42,10 @@ import type {
   ProductReleaseSnapshot,
   ProductTargetSnapshot,
   ProjectId,
-  WorkflowBoardCardSummary,
+  WorkflowBoardStage,
 } from "@legioncode/contracts";
 
-import { StatusPill, type StatusTone } from "../../components/StatusPill";
-
 import { AppBar } from "../../components/ui/AppBar";
-
-import { SymbolView } from "../../components/ui/AppSymbol";
 
 import { AppText as Text } from "../../components/ui/AppText";
 
@@ -79,28 +77,13 @@ import { openSettings } from "../settings/settings-navigation";
 import { HarnessReadinessSummaryCard } from "./WorkflowCardInspectSections";
 
 import {
-  MOBILE_BOARD_STAGE_FILTERS,
-  defaultMobileBoardStageFilter,
-  groupWorkflowBoardCards,
-  mobileBoardStageFilterLabel,
+  WORKFLOW_BOARD_STAGES,
   resolveMobileWorkflowBoardTarget,
-  selectMobileBoardStageCards,
   workflowBoardAvailabilityNotice,
-  workflowBoardCardBlocker,
-  workflowBoardCardNextAction,
-  workflowBoardCardStatusLabel,
-  workflowBoardDeliveryStatusLabel,
   workflowBoardErrorMessage,
-  workflowBoardNeedsRecovery,
-  workflowBoardPlanApprovalLabel,
-  workflowBoardPlanApprovalState,
   workflowBoardProjectNotFoundNotice,
   workflowBoardReadPermissionNotice,
-  workflowBoardSpecApprovalLabel,
-  workflowBoardSpecApprovalState,
   workflowBoardStageLabel,
-  isWorkflowBoardCardShipped,
-  type MobileBoardStageFilter,
   type MobileWorkflowBoardCandidate,
 } from "./workflowBoard.logic";
 
@@ -113,209 +96,6 @@ export type WorkflowBoardRouteParams =
       readonly stage?: string | undefined;
     }
   | undefined;
-
-function cardStatusTone(status: WorkflowBoardCardSummary["status"], label: string): StatusTone {
-  switch (status) {
-    case "blocked":
-      return {
-        label,
-
-        pillClassName: "bg-danger",
-
-        textClassName: "text-danger-foreground",
-      };
-
-    case "paused":
-      return {
-        label,
-
-        pillClassName: "bg-warning",
-
-        textClassName: "text-warning-foreground",
-      };
-
-    case "completed":
-      return {
-        label,
-
-        pillClassName: "bg-primary",
-
-        textClassName: "text-primary-foreground",
-      };
-
-    case "active":
-      return {
-        label,
-
-        pillClassName: "bg-subtle",
-
-        textClassName: "text-foreground-secondary",
-      };
-  }
-}
-
-function approvalBadgeClassName(state: "approved" | "stale" | "unapproved"): {
-  readonly pill: string;
-
-  readonly text: string;
-} {
-  switch (state) {
-    case "approved":
-      return { pill: "bg-subtle-strong", text: "text-primary-text" };
-
-    case "stale":
-      return { pill: "bg-warning", text: "text-warning-foreground" };
-
-    case "unapproved":
-      return { pill: "bg-subtle", text: "text-foreground-muted" };
-  }
-}
-
-function WorkflowBoardCardRow(props: {
-  readonly card: WorkflowBoardCardSummary;
-
-  readonly separated: boolean;
-
-  readonly onPress: () => void;
-}) {
-  const gt = useGT();
-
-  const messages = useMessages();
-
-  const statusLabel = workflowBoardCardStatusLabel(props.card.status, messages);
-
-  const blocker = workflowBoardCardBlocker(props.card, messages);
-
-  const nextAction = workflowBoardCardNextAction(props.card, messages);
-
-  const specState = workflowBoardSpecApprovalState(props.card);
-
-  const specClasses = approvalBadgeClassName(specState);
-
-  const planState = workflowBoardPlanApprovalState(props.card);
-
-  const planClasses = approvalBadgeClassName(planState);
-
-  const needsRecovery = workflowBoardNeedsRecovery(props.card);
-
-  const shipped = isWorkflowBoardCardShipped(props.card);
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-
-      accessibilityLabel={props.card.title}
-
-      onPress={props.onPress}
-
-      className={
-        props.separated
-          ? "gap-2.5 border-t border-border-subtle bg-grouped-card p-4 active:opacity-75"
-          : "gap-2.5 bg-grouped-card p-4 active:opacity-75"
-      }
-    >
-      <View className="flex-row items-start justify-between gap-3">
-        <View className="min-w-0 flex-1 gap-1">
-          <Text
-            textRole="headline"
-
-            className="font-legion-semibold text-foreground"
-
-            numberOfLines={2}
-          >
-            {props.card.title}
-          </Text>
-
-          <Text textRole="caption" className="text-foreground-muted">
-            {workflowBoardStageLabel(props.card.stage, messages)} ·{" "}
-            <T>
-              rev <Var>{props.card.revision}</Var>
-            </T>
-          </Text>
-        </View>
-
-        <View className="flex-row items-center gap-2">
-          <StatusPill {...cardStatusTone(props.card.status, statusLabel)} size="compact" />
-
-          <SymbolView
-            name="chevron.right"
-
-            size={14}
-
-            tintColorClassName="accent-chevron"
-
-            type="monochrome"
-
-            weight="semibold"
-          />
-        </View>
-      </View>
-
-      {blocker !== null ? (
-        <Text
-          textRole="footnote"
-
-          className="font-legion-medium text-danger-foreground"
-
-          numberOfLines={2}
-        >
-          {blocker}
-        </Text>
-      ) : props.card.currentTask !== null ? (
-        <Text textRole="footnote" className="text-foreground-secondary" numberOfLines={2}>
-          {props.card.currentTask}
-        </Text>
-      ) : null}
-
-      <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
-        <T>
-          Next: <Var>{nextAction}</Var>
-        </T>
-      </Text>
-
-      <View className="flex-row flex-wrap items-center gap-1.5">
-        <View className={`rounded-full px-2.5 py-0.5 ${specClasses.pill}`}>
-          <Text className={`font-legion-medium text-xs ${specClasses.text}`}>
-            {workflowBoardSpecApprovalLabel(props.card.specApprovalStatus, messages)}
-          </Text>
-        </View>
-
-        {props.card.planApprovalStatus !== undefined && props.card.planApprovalStatus !== null ? (
-          <View className={`rounded-full px-2.5 py-0.5 ${planClasses.pill}`}>
-            <Text className={`font-legion-medium text-xs ${planClasses.text}`}>
-              {workflowBoardPlanApprovalLabel(props.card.planApprovalStatus, messages)}
-            </Text>
-          </View>
-        ) : null}
-
-        {shipped ? (
-          <View className="rounded-full bg-primary px-2.5 py-0.5">
-            <Text className="font-legion-medium text-xs text-primary-foreground">
-              {workflowBoardDeliveryStatusLabel("shipped", messages)}
-            </Text>
-          </View>
-        ) : null}
-
-        {needsRecovery ? (
-          <View className="rounded-full bg-warning px-2.5 py-0.5">
-            <Text className="font-legion-medium text-xs text-warning-foreground">
-              {gt("Needs reconciliation")}
-            </Text>
-          </View>
-        ) : null}
-
-        {props.card.specApprovalStatus === "historical" ||
-        props.card.planApprovalStatus === "historical" ? (
-          <View className="rounded-full bg-subtle px-2.5 py-0.5">
-            <Text className="font-legion-medium text-xs text-foreground-muted">
-              {gt("CLI import")}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-    </Pressable>
-  );
-}
 
 function WorkflowBoardProductSummary({
   environmentId,
@@ -846,7 +626,7 @@ export function WorkflowBoardRouteScreen({ route }: StaticScreenProps<WorkflowBo
   const [stageOverride, setStageOverride] = useState<{
     readonly scopeKey: string;
 
-    readonly stage: MobileBoardStageFilter;
+    readonly stage: WorkflowBoardStage;
   } | null>(null);
 
   const activeOverride = selectedOverride?.routeKey === routeTargetKey ? selectedOverride : null;
@@ -967,14 +747,10 @@ export function WorkflowBoardRouteScreen({ route }: StaticScreenProps<WorkflowBo
     setStageOverride(null);
   };
 
-  const columns = groupWorkflowBoardCards(snapshotQuery.data?.cards ?? []);
-
-  const selectedStage: MobileBoardStageFilter =
+  const selectedStage: WorkflowBoardStage =
     stageOverride !== null && stageOverride.scopeKey === activeScopeKey
       ? stageOverride.stage
-      : defaultMobileBoardStageFilter(columns, route?.params?.stage);
-
-  const visibleCards = selectMobileBoardStageCards(columns, selectedStage);
+      : mobileStageForRoute(route?.params?.stage);
 
   const loadingNotice = workflowBoardAvailabilityNotice("loading", messages);
 
@@ -1127,28 +903,73 @@ export function WorkflowBoardRouteScreen({ route }: StaticScreenProps<WorkflowBo
               {snapshotErrorText !== null ? (
                 <Notice tone="danger" message={snapshotErrorText} />
               ) : null}
-              {harnessHealthQuery.data !== null ? (
+              <SegmentedControl
+                options={WORKFLOW_BOARD_STAGES.map((stage) => ({
+                  value: stage,
+                  label: workflowBoardStageLabel(stage, messages),
+                }))}
+                selected={selectedStage}
+                onSelect={(stage) => setStageOverride({ scopeKey: activeScopeKey, stage })}
+              />
+              {activeEnvironmentId && activeProjectId ? (
+                <MobileProjectStageWorkspace
+                  key={activeScopeKey}
+                  environmentId={activeEnvironmentId}
+                  projectId={activeProjectId}
+                  stage={selectedStage}
+                  cards={snapshotQuery.data?.cards ?? []}
+                  product={productEnabled ? productQuery.data : null}
+                  release={
+                    releaseEnabled && releaseQuery.failure === null ? releaseQuery.data : null
+                  }
+                  architecture={
+                    activeCapabilities?.nativeArchitecture && activeCandidate
+                      ? {
+                          workspaceRoot: activeCandidate.workspaceRoot,
+                          projectTitle: activeCandidate.projectTitle,
+                        }
+                      : null
+                  }
+                  designSupported={isProjectDesignWorkflowSupported(activeCapabilities)}
+                  onOpenCard={(cardId) =>
+                    navigation.dispatch(
+                      StackActions.push("WorkflowCard", {
+                        environmentId: String(activeEnvironmentId),
+                        projectId: String(activeProjectId),
+                        cardId: String(cardId),
+                        stage: selectedStage,
+                      }),
+                    )
+                  }
+                />
+              ) : null}
+              {selectedStage === "execute" && harnessHealthQuery.data !== null ? (
                 <HarnessReadinessSummaryCard
                   health={harnessHealthQuery.data}
                   activeHumanGates={harnessHealthQuery.data.activeHumanGates}
                 />
               ) : null}
 
-              <WorkflowBoardProductSummary
-                key={`product:${activeScopeKey}`}
-                environmentId={activeEnvironmentId}
-                projectId={activeProjectId}
-                archivedCliTitlesAvailable={
-                  (activeCapabilities?.projectProductWorkflowVersion ?? 0) >= 60
-                }
+              {selectedStage === "spec" ? (
+                <WorkflowBoardProductSummary
+                  key={`product:${activeScopeKey}`}
+                  environmentId={activeEnvironmentId}
+                  projectId={activeProjectId}
+                  archivedCliTitlesAvailable={
+                    (activeCapabilities?.projectProductWorkflowVersion ?? 0) >= 60
+                  }
 
-                target={productEnabled && productQuery.failure === null ? productQuery.data : null}
+                  target={
+                    productEnabled && productQuery.failure === null ? productQuery.data : null
+                  }
 
-                loading={productEnabled && productQuery.isPending}
-              />
+                  loading={productEnabled && productQuery.isPending}
+                />
+              ) : null}
 
               {activeEnvironmentId &&
               activeProjectId &&
+              selectedStage === "execute" &&
               isExecutionObjectiveSupported(activeCapabilities) ? (
                 <WorkflowBoardObjectiveSummary
                   key={`objective:${activeScopeKey}`}
@@ -1166,6 +987,7 @@ export function WorkflowBoardRouteScreen({ route }: StaticScreenProps<WorkflowBo
 
               {activeEnvironmentId &&
               activeProjectId &&
+              selectedStage === "plan" &&
               isProjectDesignWorkflowSupported(activeCapabilities) ? (
                 <WorkflowBoardDesignSummary
                   key={activeScopeKey}
@@ -1176,92 +998,38 @@ export function WorkflowBoardRouteScreen({ route }: StaticScreenProps<WorkflowBo
                 />
               ) : null}
 
-              <WorkflowBoardReleaseSummary
-                accessSetupAvailable={(activeCapabilities?.projectProductWorkflowVersion ?? 0) >= 9}
-                integrationRefRecoveryAvailable={
-                  (activeCapabilities?.projectProductWorkflowVersion ?? 0) >= 53
-                }
-                integrationRefAvailable={
-                  (activeCapabilities?.projectProductWorkflowVersion ?? 0) >= 52
-                }
-                environmentId={activeEnvironmentId}
+              {selectedStage === "ship" ? (
+                <WorkflowBoardReleaseSummary
+                  accessSetupAvailable={
+                    (activeCapabilities?.projectProductWorkflowVersion ?? 0) >= 9
+                  }
+                  integrationRefRecoveryAvailable={
+                    (activeCapabilities?.projectProductWorkflowVersion ?? 0) >= 53
+                  }
+                  integrationRefAvailable={
+                    (activeCapabilities?.projectProductWorkflowVersion ?? 0) >= 52
+                  }
+                  environmentId={activeEnvironmentId}
 
-                projectId={activeProjectId}
+                  projectId={activeProjectId}
 
-                snapshot={
-                  releaseEnabled && releaseQuery.failure === null ? releaseQuery.data : null
-                }
+                  snapshot={
+                    releaseEnabled && releaseQuery.failure === null ? releaseQuery.data : null
+                  }
 
-                availability={
-                  !releaseSupported
-                    ? "unsupported"
-                    : !canReadRelease
-                      ? "denied"
-                      : releaseQuery.isPending
-                        ? "loading"
-                        : releaseQuery.failure !== null || releaseQuery.data === null
-                          ? "unavailable"
-                          : "available"
-                }
-              />
-
-              <SegmentedControl
-                options={MOBILE_BOARD_STAGE_FILTERS.map((stage) => ({
-                  value: stage,
-
-                  label: mobileBoardStageFilterLabel(stage, messages),
-                }))}
-
-                selected={selectedStage}
-
-                onSelect={(stage) => setStageOverride({ scopeKey: activeScopeKey, stage })}
-              />
-
-              {visibleCards.length === 0 ? (
-                <EmptyState
-                  title={gt("No cards in {stage}", {
-                    stage: mobileBoardStageFilterLabel(selectedStage, messages),
-                  })}
-
-                  detail={
-                    selectedStage === "completed"
-                      ? gt("Accepted changes appear here.")
-                      : gt("Cards in this stage will appear here as work progresses.")
+                  availability={
+                    !releaseSupported
+                      ? "unsupported"
+                      : !canReadRelease
+                        ? "denied"
+                        : releaseQuery.isPending
+                          ? "loading"
+                          : releaseQuery.failure !== null || releaseQuery.data === null
+                            ? "unavailable"
+                            : "available"
                   }
                 />
-              ) : (
-                <ListSection
-                  title={gt("{stage} ({count})", {
-                    stage: mobileBoardStageFilterLabel(selectedStage, messages),
-
-                    count: visibleCards.length,
-                  })}
-                >
-                  {visibleCards.map((card, index) => (
-                    <WorkflowBoardCardRow
-                      key={card.cardId}
-
-                      card={card}
-
-                      separated={index > 0}
-
-                      onPress={() =>
-                        navigation.dispatch(
-                          StackActions.push("WorkflowCard", {
-                            environmentId: String(activeEnvironmentId),
-
-                            projectId: String(activeProjectId),
-
-                            cardId: String(card.cardId),
-
-                            stage: card.stage,
-                          }),
-                        )
-                      }
-                    />
-                  ))}
-                </ListSection>
-              )}
+              ) : null}
             </>
           )}
         </ScrollView>

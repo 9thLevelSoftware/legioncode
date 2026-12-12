@@ -1,3 +1,5 @@
+import { isProjectWorkflowBoardEnabled } from "@legioncode/client-runtime/workflow-board";
+import { useSettingsProjectGroups } from "../components/settings/useSettingsProjectGroups";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@legioncode/client-runtime/environment";
@@ -18,6 +20,7 @@ import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
   useProjects,
+  useServerConfigs,
   useVisibleThreadShells,
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
@@ -36,6 +39,8 @@ function ChatIndexRouteView() {
 
 function IndexDraftLanding() {
   const projects = useProjects();
+  const groups = useSettingsProjectGroups();
+  const configs = useServerConfigs();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const handleNewThread = useNewThreadHandler();
@@ -51,9 +56,23 @@ function IndexDraftLanding() {
       threads,
       "updated_at",
     )[0] ?? null;
+  const config = mostRecentProject && configs.get(mostRecentProject.environmentId);
+  const home =
+    mostRecentProject &&
+    isProjectWorkflowBoardEnabled({
+      settings: config?.settings,
+      capabilities: config?.environment.capabilities,
+    })
+      ? groups.find((g) =>
+          g.memberProjects.some(
+            (p) =>
+              p.id === mostRecentProject.id && p.environmentId === mostRecentProject.environmentId,
+          ),
+        )?.projectKey
+      : undefined;
   const attempt = startState.retryRequest;
 
-  // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
+  // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- opens the most recent workspace or draft thread and navigates to it while still on the index
   useEffect(() => {
     // Starting a draft after the user has left would replace the page they picked.
     if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
@@ -64,6 +83,17 @@ function IndexDraftLanding() {
       return;
     }
     startedAttemptRef.current = attempt;
+    if (home) {
+      void router
+        .navigate({
+          to: "/projects/$projectKey/board",
+          params: { projectKey: home },
+          search: { env: mostRecentProject.environmentId, projectId: mostRecentProject.id },
+          replace: true,
+        })
+        .catch(() => setStartState((s) => ({ ...s, failed: true })));
+      return;
+    }
     void handleNewThread(projectRef, { replace: true })
       .then((opened) => {
         if (opened === null) {
@@ -73,7 +103,7 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, handleNewThread, mostRecentProject, home, router]);
 
   if (mostRecentProject !== null) {
     return startState.failed ? (

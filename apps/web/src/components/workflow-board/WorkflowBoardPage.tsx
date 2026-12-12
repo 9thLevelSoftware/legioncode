@@ -92,6 +92,7 @@ import {
   type WorkflowBoardTab,
 } from "./workflowBoard.logic";
 
+const StageWorkspace = lazy(() => import("./spatial/StageWorkspace"));
 const WorkflowPane = lazy(() => import("../workflows/WorkflowPane"));
 
 function BoardNotice(props: { readonly title: string; readonly description: ReactNode }) {
@@ -170,7 +171,17 @@ function StageSidebarCardButton(props: {
 
 const BOARD_TABS: readonly WorkflowBoardTab[] = ["overview", ...WORKFLOW_BOARD_STAGES];
 
-export function WorkflowBoardPage() {
+export function WorkflowBoardPage({
+  spatialDefault = false,
+}: { readonly spatialDefault?: boolean } = {}) {
+  const [spatial, setSpatial] = useState(() => {
+    if (!spatialDefault) return false;
+    try {
+      return localStorage.getItem("legioncode:workspace:view") !== "board";
+    } catch {
+      return true;
+    }
+  });
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
@@ -240,8 +251,13 @@ export function WorkflowBoardPage() {
       : null,
   );
 
+  const requestedStage =
+    search.stage ?? snapshotQuery.data?.cards.find((c) => c.cardId === search.card)?.stage;
   const designQuery = useEnvironmentQuery(
-    boardEnabled && designSupported && canReadBoard && search.design
+    boardEnabled &&
+      designSupported &&
+      canReadBoard &&
+      (search.design || (spatial && requestedStage === "plan"))
       ? workflowBoard.design({
           environmentId: activeEnvironmentId,
           input: { projectId: activeProjectId },
@@ -250,7 +266,10 @@ export function WorkflowBoardPage() {
   );
 
   const releaseQuery = useEnvironmentQuery(
-    boardEnabled && releaseSupported && canReadBoard && search.release
+    boardEnabled &&
+      releaseSupported &&
+      canReadBoard &&
+      (search.release || (spatial && requestedStage === "ship"))
       ? workflowBoard.release({
           environmentId: activeEnvironmentId,
           input: { projectId: activeProjectId },
@@ -309,6 +328,14 @@ export function WorkflowBoardPage() {
   const projectTab = (["release", "design", "decisions", "product"] as const).find(
     (tab) => boardTabs.includes(tab) && search[tab],
   );
+  const stage =
+    projectTab === "release"
+      ? "ship"
+      : projectTab === "design"
+        ? "plan"
+        : projectTab
+          ? "spec"
+          : (requestedStage ?? "spec");
   const activeTab: WorkflowBoardTab = projectTab ?? search.stage ?? "overview";
 
   const updateSearch = (next: WorkflowBoardSearch) => {
@@ -316,7 +343,7 @@ export function WorkflowBoardPage() {
       to: "/projects/$projectKey/board",
       params: { projectKey },
       search: next,
-      replace: true,
+      replace: !spatial,
     });
   };
 
@@ -435,8 +462,13 @@ export function WorkflowBoardPage() {
       <WorkspaceBreadcrumb ariaLabel={gt("Workflow board breadcrumb")} className="flex-1">
         <WorkspaceBreadcrumbItem>
           <Link
-            to="/projects/$projectKey"
+            to="/projects/$projectKey/board"
             params={{ projectKey }}
+            search={{
+              ...(activeEnvironmentId ? { env: activeEnvironmentId } : {}),
+              ...(activeProjectId ? { projectId: activeProjectId } : {}),
+              stage,
+            }}
             className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <WorkspaceBreadcrumbText>
@@ -465,9 +497,7 @@ export function WorkflowBoardPage() {
               </WorkspaceBreadcrumbText>
             </button>
           ) : (
-            <h1 className="truncate">
-              <T>Workflow board</T>
-            </h1>
+            <h1 className="truncate">{spatial ? gt("Workspace") : gt("Workflow board")}</h1>
           )}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
@@ -517,6 +547,22 @@ export function WorkflowBoardPage() {
         <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
       ) : null}
 
+      {spatialDefault && boardEnabled && activeLayer === "overview" ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setSpatial(!spatial);
+            try {
+              localStorage.setItem("legioncode:workspace:view", spatial ? "board" : "map");
+            } catch {
+              /* Session-only preference. */
+            }
+          }}
+        >
+          {spatial ? gt("Board view") : gt("Map view")}
+        </Button>
+      ) : null}
       <Button size="sm" variant="outline" render={<Link to="/workflows" />}>
         <WorkflowIcon />
         <T>Open workflows</T>
@@ -535,13 +581,237 @@ export function WorkflowBoardPage() {
           </Button>
           <Button size="sm" disabled={!canCreateCard} onClick={() => setCreateOpen(true)}>
             <PlusIcon />
-            <T>New card</T>
+            {spatial ? gt("New feature") : gt("New card")}
           </Button>
         </>
       ) : null}
     </WorkspacePageHeader>
   );
 
+  const renderFeature = (onOpenAgent?: (thread: ThreadId) => void) => {
+    if (activeEnvironmentId === null || activeProjectId === null || !activeMember) return null;
+    return selectedCardId === null ? (
+      <BoardNotice
+        title={gt("Select a card")}
+        description={gt("Pick a card from this stage or create a new card.")}
+      />
+    ) : cardDetailQuery.error !== null ? (
+      <BoardNotice title={gt("Could not load card")} description={cardDetailQuery.error} />
+    ) : cardDetailQuery.data === null ? (
+      <p className="p-6 text-sm text-muted-foreground" role="status">
+        <T>Loading card…</T>
+      </p>
+    ) : (
+      <WorkflowBoardCardWorkspace
+        key={`${activeEnvironmentId}:${activeProjectId}:${cardDetailQuery.data.cardId}`}
+        environmentId={activeEnvironmentId}
+        workflowContextAvailable={workflowContextAvailable}
+        nativeAdoptionAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 40}
+        nativeMethodCompletionAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 41}
+        nativeIntegrationMethodsAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 44}
+        nativeReviewRemediationAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 54}
+        nativeStageDraftAuthorizationAvailable={
+          (capabilities?.projectProductWorkflowVersion ?? 0) >= 55
+        }
+        nativePlanDraftAuthorizationAvailable={
+          (capabilities?.projectProductWorkflowVersion ?? 0) >= 57
+        }
+        nativeComponentAssuranceAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 50}
+        nativeComponentAssuranceSetAvailable={
+          (capabilities?.projectProductWorkflowVersion ?? 0) >= 56
+        }
+        nativeVerificationOutputAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 58}
+        nativeTitleReconciliationAvailable={
+          (capabilities?.projectProductWorkflowVersion ?? 0) >= 59
+        }
+        nativeTitleSourceReviewAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 61}
+        nativeCliSourceReturnAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 63}
+        nativeCliOriginalSourceRestorationAvailable={
+          (capabilities?.projectProductWorkflowVersion ?? 0) >= 65
+        }
+        intakeSourceAssessmentAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 66}
+        nativeMixedMethodsAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 49}
+        nativeCliDecisionAdoptionAvailable={
+          (capabilities?.projectProductWorkflowVersion ?? 0) >= 42
+        }
+        planOutcomesAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 26}
+        explicitOutcomeClearAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 35}
+        exclusiveResourcesAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 51}
+        immutableCheckCandidatesAvailable={
+          environment?.platform?.os === "linux" &&
+          (capabilities?.projectProductWorkflowVersion ?? 0) >= 37
+        }
+        preventiveControlsAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 59}
+        taskHierarchyAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 64}
+        testingIntentAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 23}
+        testingOrderEvidenceAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 29}
+        preparationAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 30}
+        riskProbeAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 32}
+        retirementGateAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 33}
+        decisionGraphAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 34}
+        stdoutEqualsSupported={(capabilities?.projectProductWorkflowVersion ?? 0) >= 22}
+        checkObservationSupported={(capabilities?.projectProductWorkflowVersion ?? 0) >= 25}
+        acceptanceMethodCatalogAvailable={isAcceptanceMethodCatalogSupported(capabilities)}
+        criterionApplicabilityAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 20}
+        changedTaskOutputsAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 19}
+        decisionFollowupAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 11}
+        decisionInvestigationProbeAvailable={
+          (capabilities?.projectProductWorkflowVersion ?? 0) >= 67
+        }
+        decisionRevisionAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 68}
+        decisionDelegationAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 10}
+        acceptanceProceduresAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 8}
+        changeDispositionAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 13}
+        projectId={activeProjectId}
+        workspaceRoot={activeMember.workspaceRoot}
+        card={cardDetailQuery.data}
+        spatial={spatial}
+        onOpenAgent={onOpenAgent}
+        requestedStage={spatial ? stage : search.stage}
+        selectedDecisionId={
+          cardDetailQuery.data.cardId === selectedCardId ? search.decision : undefined
+        }
+        inspectShipNonce={inspectShipNonce}
+        providers={providers}
+        settings={serverSettings}
+        existingWorktreePaths={existingWorktreePaths}
+        onStageStarted={(startedThread: ThreadId) => {
+          onOpenAgent?.(startedThread);
+          cardDetailQuery.refresh();
+        }}
+        onCardRefresh={() => {
+          cardDetailQuery.refresh();
+        }}
+        onRequestTransition={(card, transition) => setPendingTransition({ card, transition })}
+      />
+    );
+  };
+  const renderProjectTool = (tab: "product" | "design" | "release" | "decisions") => {
+    if (activeEnvironmentId === null || activeProjectId === null) return null;
+    return tab === "decisions" ? (
+      <WorkflowBoardDecisionsWorkspace
+        key={JSON.stringify([activeEnvironmentId, activeProjectId])}
+        environmentId={activeEnvironmentId}
+        projectId={activeProjectId}
+        onOpenCard={(cardId, decisionId) =>
+          updateSearch({
+            env: activeEnvironmentId,
+            projectId: activeProjectId,
+            card: cardId,
+            stage: "spec",
+            decision: decisionId,
+          })
+        }
+      />
+    ) : tab === "design" ? (
+      designQuery.error !== null ? (
+        <BoardNotice title={gt("Could not load design")} description={designQuery.error} />
+      ) : designQuery.data === null ? (
+        <p className="p-6 text-sm text-muted-foreground" role="status">
+          <T>Loading design…</T>
+        </p>
+      ) : (
+        <WorkflowBoardDesignWorkspace
+          artifactDependenciesAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 58}
+          sourceInspectionAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 16}
+          key={JSON.stringify([activeEnvironmentId, activeProjectId])}
+          environmentId={activeEnvironmentId}
+          snapshot={designQuery.data}
+          requirements={
+            productTargetQuery.data?.accepted != null &&
+            productTargetQuery.data.accepted.baselineId === designQuery.data.currentBaselineId
+              ? productTargetQuery.data.accepted.target.requirements
+              : []
+          }
+          onRefresh={designQuery.refresh}
+        />
+      )
+    ) : tab === "release" ? (
+      releaseQuery.error !== null ? (
+        <BoardNotice
+          title={gt("Could not load release candidates")}
+          description={releaseQuery.error}
+        />
+      ) : releaseQuery.data === null ? (
+        <p className="p-6 text-sm text-muted-foreground" role="status">
+          <T>Loading release candidates…</T>
+        </p>
+      ) : (
+        <WorkflowBoardReleaseWorkspace
+          key={JSON.stringify([activeEnvironmentId, activeProjectId])}
+          environmentId={activeEnvironmentId}
+          snapshot={releaseQuery.data}
+          classifiedObservationsAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 27}
+          ongoingObservationsAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 24}
+          gitIntegrationAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 28}
+          nativeCheckAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 39}
+          localDeliveryAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 60}
+          integrationRefAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 52}
+          integrationRefRecoveryAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 53}
+          managedDelivery={isManagedReleaseDeliverySupported(capabilities)}
+          accessSetupSupported={(capabilities?.projectProductWorkflowVersion ?? 0) >= 9}
+          releaseExceptionsAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 12}
+          target={
+            productTargetQuery.data?.accepted != null &&
+            productTargetQuery.data.accepted.baselineId === releaseQuery.data.currentBaselineId
+              ? productTargetQuery.data.accepted.target
+              : null
+          }
+          onRefresh={releaseQuery.refresh}
+          onOpenDecision={(cardId, decisionId) =>
+            updateSearch({
+              env: activeEnvironmentId,
+              projectId: activeProjectId,
+              card: cardId,
+              stage: "spec",
+              decision: decisionId,
+            })
+          }
+        />
+      )
+    ) : productTargetQuery.error !== null ? (
+      <BoardNotice
+        title={gt("Could not load product target")}
+        description={productTargetQuery.error}
+      />
+    ) : productTargetQuery.data === null || snapshotQuery.data === null ? (
+      <p className="p-6 text-sm text-muted-foreground" role="status">
+        <T>Loading product target…</T>
+      </p>
+    ) : (
+      <WorkflowBoardProductWorkspace
+        key={JSON.stringify([activeEnvironmentId, activeProjectId])}
+        decisionLinksAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 15}
+        archivedCliTitlesAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 60}
+        releaseExceptionsAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 12}
+        environmentId={activeEnvironmentId}
+        projectId={activeProjectId}
+        snapshot={productTargetQuery.data}
+        cards={allCards}
+        onOpenCard={(card) => selectCard(card.cardId, card.stage)}
+        onRefresh={productTargetQuery.refresh}
+      />
+    );
+  };
+  const renderObjective = () => {
+    if (activeEnvironmentId === null || activeProjectId === null) return null;
+    return isExecutionObjectiveSupported(capabilities) ? (
+      <WorkflowBoardExecutionObjective
+        verificationAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 14}
+        automaticVerificationAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 17}
+        reviewAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 18}
+        orderedReviewAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 31}
+        shipAcceptanceAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 36}
+        releaseIntegrationAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 38}
+        releaseChecksAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 45}
+        onOpenExecutionCard={(cardId) => selectCard(cardId, "execute")}
+        key={JSON.stringify([activeEnvironmentId, activeProjectId])}
+        environmentId={activeEnvironmentId}
+        projectId={activeProjectId}
+        cards={allCards}
+      />
+    ) : null;
+  };
   const overviewBody = (
     <>
       {target.group === null && !allProjectSnapshotsReady ? (
@@ -585,6 +855,58 @@ export function WorkflowBoardPage() {
           title={readPermissionNotice.title}
           description={readPermissionNotice.description}
         />
+      ) : spatial ? (
+        <Suspense
+          fallback={
+            <p className="p-6">
+              <T>Loading workspace…</T>
+            </p>
+          }
+        >
+          <StageWorkspace
+            key={JSON.stringify([activeEnvironmentId, activeProjectId])}
+            environmentId={activeEnvironmentId}
+            projectId={activeProjectId}
+            workspaceRoot={activeMember.workspaceRoot}
+            title={target.group.displayName}
+            stage={stage}
+            cards={allCards}
+            cardId={selectedCardId}
+            card={cardDetailQuery.data?.cardId === selectedCardId ? cardDetailQuery.data : null}
+            error={snapshotQuery.error ?? cardDetailQuery.error}
+            loading={snapshotQuery.data === null}
+            product={productTargetQuery.data}
+            design={designQuery.data}
+            release={releaseQuery.error ? null : releaseQuery.data}
+            architectureEnabled={capabilities?.nativeArchitecture === true}
+            canCreate={canCreateCard}
+            onCreate={() => setCreateOpen(true)}
+            onFocus={(nextStage, card) =>
+              updateSearch({
+                env: activeEnvironmentId,
+                projectId: activeProjectId,
+                stage: nextStage,
+                ...(card ? { card } : {}),
+              })
+            }
+            feature={renderFeature}
+            initialTool={
+              projectTab ??
+              (search.decision || (stage === "ship" && inspectShipNonce) ? "feature" : undefined)
+            }
+            projectTools={{
+              ...(productTargetSupported ? { product: renderProjectTool("product") } : {}),
+              ...(decisionsSupported ? { decisions: renderProjectTool("decisions") } : {}),
+              ...(designSupported ? { design: renderProjectTool("design") } : {}),
+              ...(releaseSupported ? { release: renderProjectTool("release") } : {}),
+              ...(isExecutionObjectiveSupported(capabilities)
+                ? { objective: renderObjective() }
+                : {}),
+            }}
+            workbench={workbenchSupported ? selectLayer : undefined}
+            artifactDependencies={(capabilities?.projectProductWorkflowVersion ?? 0) >= 58}
+          />
+        </Suspense>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
           <div
@@ -690,129 +1012,11 @@ export function WorkflowBoardPage() {
             aria-labelledby={`workflow-board-tab-${activeTab}`}
             className="flex min-h-0 flex-1 flex-col"
           >
-            {activeTab === "decisions" ? (
-              <WorkflowBoardDecisionsWorkspace
-                key={JSON.stringify([activeEnvironmentId, activeProjectId])}
-                environmentId={activeEnvironmentId}
-                projectId={activeProjectId}
-                onOpenCard={(cardId, decisionId) =>
-                  updateSearch({
-                    env: activeEnvironmentId,
-                    projectId: activeProjectId,
-                    card: cardId,
-                    stage: "spec",
-                    decision: decisionId,
-                  })
-                }
-              />
-            ) : activeTab === "design" ? (
-              designQuery.error !== null ? (
-                <BoardNotice title={gt("Could not load design")} description={designQuery.error} />
-              ) : designQuery.data === null ? (
-                <p className="p-6 text-sm text-muted-foreground" role="status">
-                  <T>Loading design…</T>
-                </p>
-              ) : (
-                <WorkflowBoardDesignWorkspace
-                  artifactDependenciesAvailable={
-                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 58
-                  }
-                  sourceInspectionAvailable={
-                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 16
-                  }
-                  key={JSON.stringify([activeEnvironmentId, activeProjectId])}
-                  environmentId={activeEnvironmentId}
-                  snapshot={designQuery.data}
-                  requirements={
-                    productTargetQuery.data?.accepted != null &&
-                    productTargetQuery.data.accepted.baselineId ===
-                      designQuery.data.currentBaselineId
-                      ? productTargetQuery.data.accepted.target.requirements
-                      : []
-                  }
-                  onRefresh={designQuery.refresh}
-                />
-              )
-            ) : activeTab === "release" ? (
-              releaseQuery.error !== null ? (
-                <BoardNotice
-                  title={gt("Could not load release candidates")}
-                  description={releaseQuery.error}
-                />
-              ) : releaseQuery.data === null ? (
-                <p className="p-6 text-sm text-muted-foreground" role="status">
-                  <T>Loading release candidates…</T>
-                </p>
-              ) : (
-                <WorkflowBoardReleaseWorkspace
-                  key={JSON.stringify([activeEnvironmentId, activeProjectId])}
-                  environmentId={activeEnvironmentId}
-                  snapshot={releaseQuery.data}
-                  classifiedObservationsAvailable={
-                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 27
-                  }
-                  ongoingObservationsAvailable={
-                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 24
-                  }
-                  gitIntegrationAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 28}
-                  nativeCheckAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 39}
-                  localDeliveryAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 60}
-                  integrationRefAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 52}
-                  integrationRefRecoveryAvailable={
-                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 53
-                  }
-                  managedDelivery={isManagedReleaseDeliverySupported(capabilities)}
-                  accessSetupSupported={(capabilities?.projectProductWorkflowVersion ?? 0) >= 9}
-                  releaseExceptionsAvailable={
-                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 12
-                  }
-                  target={
-                    productTargetQuery.data?.accepted != null &&
-                    productTargetQuery.data.accepted.baselineId ===
-                      releaseQuery.data.currentBaselineId
-                      ? productTargetQuery.data.accepted.target
-                      : null
-                  }
-                  onRefresh={releaseQuery.refresh}
-                  onOpenDecision={(cardId, decisionId) =>
-                    updateSearch({
-                      env: activeEnvironmentId,
-                      projectId: activeProjectId,
-                      card: cardId,
-                      stage: "spec",
-                      decision: decisionId,
-                    })
-                  }
-                />
-              )
-            ) : activeTab === "product" ? (
-              productTargetQuery.error !== null ? (
-                <BoardNotice
-                  title={gt("Could not load product target")}
-                  description={productTargetQuery.error}
-                />
-              ) : productTargetQuery.data === null || snapshotQuery.data === null ? (
-                <p className="p-6 text-sm text-muted-foreground" role="status">
-                  <T>Loading product target…</T>
-                </p>
-              ) : (
-                <WorkflowBoardProductWorkspace
-                  key={JSON.stringify([activeEnvironmentId, activeProjectId])}
-                  decisionLinksAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 15}
-                  archivedCliTitlesAvailable={
-                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 60
-                  }
-                  releaseExceptionsAvailable={
-                    (capabilities?.projectProductWorkflowVersion ?? 0) >= 12
-                  }
-                  environmentId={activeEnvironmentId}
-                  projectId={activeProjectId}
-                  snapshot={productTargetQuery.data}
-                  cards={allCards}
-                  onOpenCard={(card) => selectCard(card.cardId, card.stage)}
-                  onRefresh={productTargetQuery.refresh}
-                />
-              )
+            {activeTab === "product" ||
+            activeTab === "design" ||
+            activeTab === "decisions" ||
+            activeTab === "release" ? (
+              renderProjectTool(activeTab)
             ) : snapshotQuery.error !== null ? (
               <BoardNotice
                 title={gt("Could not load workflow board")}
@@ -824,36 +1028,7 @@ export function WorkflowBoardPage() {
               </p>
             ) : activeTab === "overview" ? (
               <WorkflowBoardOverview
-                objectivePanel={
-                  isExecutionObjectiveSupported(capabilities) ? (
-                    <WorkflowBoardExecutionObjective
-                      verificationAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 14
-                      }
-                      automaticVerificationAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 17
-                      }
-                      reviewAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 18}
-                      orderedReviewAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 31
-                      }
-                      shipAcceptanceAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 36
-                      }
-                      releaseIntegrationAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 38
-                      }
-                      releaseChecksAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 45
-                      }
-                      onOpenExecutionCard={(cardId) => selectCard(cardId, "execute")}
-                      key={JSON.stringify([activeEnvironmentId, activeProjectId])}
-                      environmentId={activeEnvironmentId}
-                      projectId={activeProjectId}
-                      cards={allCards}
-                    />
-                  ) : null
-                }
+                objectivePanel={renderObjective()}
                 columns={columns}
                 allCards={allCards}
                 selectedCardId={selectedCardId}
@@ -932,7 +1107,7 @@ export function WorkflowBoardPage() {
                             onClick={() => setCreateOpen(true)}
                           >
                             <PlusIcon />
-                            <T>New card</T>
+                            {spatial ? gt("New feature") : gt("New card")}
                           </Button>
                           <Button
                             size="xs"
@@ -958,165 +1133,7 @@ export function WorkflowBoardPage() {
                   )}
                 </div>
 
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  {selectedCardId === null ? (
-                    <BoardNotice
-                      title={gt("Select a card")}
-                      description={gt("Pick a card from this stage or create a new card.")}
-                    />
-                  ) : cardDetailQuery.error !== null ? (
-                    <BoardNotice
-                      title={gt("Could not load card")}
-                      description={cardDetailQuery.error}
-                    />
-                  ) : cardDetailQuery.data === null ? (
-                    <p className="p-6 text-sm text-muted-foreground" role="status">
-                      <T>Loading card…</T>
-                    </p>
-                  ) : (
-                    <WorkflowBoardCardWorkspace
-                      key={`${activeEnvironmentId}:${activeProjectId}:${cardDetailQuery.data.cardId}`}
-                      environmentId={activeEnvironmentId}
-                      workflowContextAvailable={workflowContextAvailable}
-                      nativeAdoptionAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 40
-                      }
-                      nativeMethodCompletionAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 41
-                      }
-                      nativeIntegrationMethodsAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 44
-                      }
-                      nativeReviewRemediationAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 54
-                      }
-                      nativeStageDraftAuthorizationAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 55
-                      }
-                      nativePlanDraftAuthorizationAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 57
-                      }
-                      nativeComponentAssuranceAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 50
-                      }
-                      nativeComponentAssuranceSetAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 56
-                      }
-                      nativeVerificationOutputAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 58
-                      }
-                      nativeTitleReconciliationAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 59
-                      }
-                      nativeTitleSourceReviewAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 61
-                      }
-                      nativeCliSourceReturnAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 63
-                      }
-                      nativeCliOriginalSourceRestorationAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 65
-                      }
-                      intakeSourceAssessmentAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 66
-                      }
-                      nativeMixedMethodsAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 49
-                      }
-                      nativeCliDecisionAdoptionAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 42
-                      }
-                      planOutcomesAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 26
-                      }
-                      explicitOutcomeClearAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 35
-                      }
-                      exclusiveResourcesAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 51
-                      }
-                      immutableCheckCandidatesAvailable={
-                        environment?.platform?.os === "linux" &&
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 37
-                      }
-                      preventiveControlsAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 59
-                      }
-                      taskHierarchyAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 64
-                      }
-                      testingIntentAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 23
-                      }
-                      testingOrderEvidenceAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 29
-                      }
-                      preparationAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 30
-                      }
-                      riskProbeAvailable={(capabilities?.projectProductWorkflowVersion ?? 0) >= 32}
-                      retirementGateAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 33
-                      }
-                      decisionGraphAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 34
-                      }
-                      stdoutEqualsSupported={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 22
-                      }
-                      checkObservationSupported={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 25
-                      }
-                      acceptanceMethodCatalogAvailable={isAcceptanceMethodCatalogSupported(
-                        capabilities,
-                      )}
-                      criterionApplicabilityAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 20
-                      }
-                      changedTaskOutputsAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 19
-                      }
-                      decisionFollowupAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 11
-                      }
-                      decisionInvestigationProbeAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 67
-                      }
-                      decisionRevisionAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 68
-                      }
-                      decisionDelegationAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 10
-                      }
-                      acceptanceProceduresAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 8
-                      }
-                      changeDispositionAvailable={
-                        (capabilities?.projectProductWorkflowVersion ?? 0) >= 13
-                      }
-                      projectId={activeProjectId}
-                      workspaceRoot={activeMember.workspaceRoot}
-                      card={cardDetailQuery.data}
-                      requestedStage={search.stage}
-                      selectedDecisionId={
-                        cardDetailQuery.data.cardId === selectedCardId ? search.decision : undefined
-                      }
-                      inspectShipNonce={inspectShipNonce}
-                      providers={providers}
-                      settings={serverSettings}
-                      existingWorktreePaths={existingWorktreePaths}
-                      onStageStarted={(_threadId: ThreadId) => {
-                        cardDetailQuery.refresh();
-                      }}
-                      onCardRefresh={() => {
-                        cardDetailQuery.refresh();
-                      }}
-                      onRequestTransition={(card, transition) =>
-                        setPendingTransition({ card, transition })
-                      }
-                    />
-                  )}
-                </div>
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">{renderFeature()}</div>
               </div>
             )}
           </div>
@@ -1195,7 +1212,7 @@ export function WorkflowBoardPage() {
         header={headerNode}
         activeLayer={boardEnabled && canReadBoard ? activeLayer : "overview"}
         onSelectLayer={selectLayer}
-        showLayerNav={boardEnabled && canReadBoard}
+        showLayerNav={boardEnabled && canReadBoard && (!spatial || activeLayer !== "overview")}
         environmentId={activeEnvironmentId}
         projectId={activeProjectId}
         cardId={selectedCardId}

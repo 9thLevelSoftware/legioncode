@@ -2,6 +2,7 @@
 //! `WS_METHODS` and `ORCHESTRATION_V2_WS_METHODS` (`@legioncode/contracts`).
 
 mod agent_sessions;
+mod architecture;
 mod assets_attachments;
 mod assets_paths;
 mod fs_browse;
@@ -183,6 +184,7 @@ pub(crate) async fn dispatch_with_caller(
         _ if tag.starts_with("workflowBoard.") => {
             workflow_board::dispatch(state, tag, payload).await
         }
+        _ if tag.starts_with("architecture.") => architecture::dispatch(state, tag, payload).await,
         _ if tag.starts_with("workbench.") => {
             workbench::dispatch(state, caller_kind, tag, payload).await
         }

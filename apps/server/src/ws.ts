@@ -1,4 +1,4 @@
-import { OrchestrationDispatchCommandError } from "@legioncode/contracts";
+import { ArchitectureRequestError, OrchestrationDispatchCommandError } from "@legioncode/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@legioncode/shared/HostProcess";
@@ -3860,6 +3860,34 @@ export const layerWsRpc = (
             new WorkflowBoardRequestError({
               code: "internal_error",
               message: "Workflow board is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.architectureSnapshot]: () =>
+          Effect.fail(
+            new ArchitectureRequestError({
+              code: "analysis_failed",
+              message: "Native architecture inspection requires the native LegionCode server.",
+            }),
+          ),
+        [WS_METHODS.architectureRefresh]: () =>
+          Effect.fail(
+            new ArchitectureRequestError({
+              code: "analysis_failed",
+              message: "Native architecture inspection requires the native LegionCode server.",
+            }),
+          ),
+        [WS_METHODS.architectureImpact]: () =>
+          Effect.fail(
+            new ArchitectureRequestError({
+              code: "analysis_failed",
+              message: "Native architecture inspection requires the native LegionCode server.",
+            }),
+          ),
+        [WS_METHODS.architectureSource]: () =>
+          Effect.fail(
+            new ArchitectureRequestError({
+              code: "analysis_failed",
+              message: "Native architecture inspection requires the native LegionCode server.",
             }),
           ),
         [WS_METHODS.workbenchGetContextPack]: (input) => workbench.getContextPack(input),

@@ -5,6 +5,7 @@
  * harness capture supplies the prompt and native tools; a cheap model plays the shell. See
  * README.md for how to run it and add cases.
  */
+import * as NodeFS from "node:fs";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
@@ -486,11 +487,32 @@ const legionInputDecoders = new Map(
     ),
   ]),
 );
-const legionTools: ReadonlyArray<ApiTool> = legionSourceTools.map((tool) => ({
-  name: `${LEGION_PREFIX}${tool.name}`,
-  description: Tool.getDescription(tool) ?? "",
-  input_schema: advertisedJsonSchema(tool),
-}));
+const nativeArchitectureTool = Schema.decodeUnknownSync(
+  Schema.Struct({
+    name: Schema.String,
+    description: Schema.String,
+    inputSchema: Schema.Record(Schema.String, Schema.Unknown),
+  }),
+)(
+  JSON.parse(
+    NodeFS.readFileSync(
+      new URL("../../rust/crates/legion-cli/src/serve/architecture_tool.json", import.meta.url),
+      "utf8",
+    ),
+  ),
+);
+const legionTools: ReadonlyArray<ApiTool> = [
+  ...legionSourceTools.map((tool) => ({
+    name: `${LEGION_PREFIX}${tool.name}`,
+    description: Tool.getDescription(tool) ?? "",
+    input_schema: advertisedJsonSchema(tool),
+  })),
+  {
+    name: `${LEGION_PREFIX}${nativeArchitectureTool.name}`,
+    description: nativeArchitectureTool.description,
+    input_schema: nativeArchitectureTool.inputSchema,
+  },
+];
 // LegionCode gates these on the `preview` capability, which agent browser access decides.
 const PREVIEW_TOOLS = new Set(
   [PreviewToolkit, PreviewControlsToolkit].flatMap((toolkit) =>

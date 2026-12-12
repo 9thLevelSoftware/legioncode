@@ -276,3 +276,7 @@ mod workflow_board_local_delivery;
 pub use workflow_board_local_delivery::{LocalDeliveryAttempt, LocalDeliveryTarget};
 
 mod workflow_board_cli_reconciliation;
+
+pub mod architecture_service;
+
+mod architecture_projection;

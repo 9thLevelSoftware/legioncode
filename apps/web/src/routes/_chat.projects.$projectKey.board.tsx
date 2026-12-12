@@ -9,5 +9,5 @@ import { WorkflowBoardPage } from "../components/workflow-board/WorkflowBoardPag
 export const Route = createFileRoute("/_chat/projects/$projectKey/board")({
   validateSearch: (raw: Record<string, unknown>): WorkflowBoardSearch =>
     parseWorkflowBoardSearch(raw),
-  component: WorkflowBoardPage,
+  component: () => <WorkflowBoardPage spatialDefault />,
 });

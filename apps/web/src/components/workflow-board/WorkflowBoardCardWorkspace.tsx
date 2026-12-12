@@ -159,6 +159,8 @@ function toCardSummary(card: WorkflowCardDetail): WorkflowBoardCardSummary {
 }
 
 export function WorkflowBoardCardWorkspace(props: {
+  readonly spatial?: boolean;
+  readonly onOpenAgent?: ((thread: ThreadId) => void) | undefined;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly workspaceRoot: string;
@@ -279,13 +281,15 @@ export function WorkflowBoardCardWorkspace(props: {
   }
 
   const defaultSubTab: WorkspaceSubTab =
-    card.stage === "ship" || card.status === "completed" || props.requestedStage === "ship"
-      ? "ship"
-      : card.stage === "execute" || props.requestedStage === "execute"
-        ? "execute"
-        : card.stage === "plan" || props.requestedStage === "plan"
-          ? "plan"
-          : "spec";
+    props.spatial && props.requestedStage
+      ? props.requestedStage
+      : card.stage === "ship" || card.status === "completed" || props.requestedStage === "ship"
+        ? "ship"
+        : card.stage === "execute" || props.requestedStage === "execute"
+          ? "execute"
+          : card.stage === "plan" || props.requestedStage === "plan"
+            ? "plan"
+            : "spec";
   const activeSubTab: WorkspaceSubTab =
     selectedSubTab !== null && selectedSubTab.stage === card.stage
       ? selectedSubTab.tab
@@ -594,80 +598,101 @@ export function WorkflowBoardCardWorkspace(props: {
             ) : null}
           </div>
 
-          <div
-            role="tablist"
-            aria-label={gt("Card stage workspace tabs")}
-            onKeyDown={handleSubTabListKeyDown}
-            className="flex flex-wrap items-center gap-1 border-b pb-2"
-          >
-            <Button
-              id="card-workspace-tab-spec"
-              role="tab"
-              type="button"
-              size="xs"
-              variant={activeSubTab === "spec" ? "secondary" : "ghost"}
-              aria-selected={activeSubTab === "spec"}
-              aria-controls="card-workspace-tabpanel-spec"
-              tabIndex={activeSubTab === "spec" ? 0 : -1}
-              onClick={() => setSelectedSubTab({ stage: card.stage, tab: "spec" })}
+          {props.spatial ? (
+            <div className="flex items-center gap-2">
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() =>
+                  setSelectedSubTab(
+                    activeSubTab === "history" ? null : { stage: card.stage, tab: "history" },
+                  )
+                }
+              >
+                {activeSubTab === "history" ? gt("Back") : gt("History")}
+              </Button>
+              {activeSubTab !== "history" && activeSubTab !== defaultSubTab ? (
+                <Button size="xs" variant="outline" onClick={() => setSelectedSubTab(null)}>
+                  {gt("Back")}
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <div
+              role="tablist"
+              aria-label={gt("Card stage workspace tabs")}
+              onKeyDown={handleSubTabListKeyDown}
+              className="flex flex-wrap items-center gap-1 border-b pb-2"
             >
-              <T>Spec</T>
-            </Button>
-            <Button
-              id="card-workspace-tab-plan"
-              role="tab"
-              type="button"
-              size="xs"
-              variant={activeSubTab === "plan" ? "secondary" : "ghost"}
-              aria-selected={activeSubTab === "plan"}
-              aria-controls="card-workspace-tabpanel-plan"
-              tabIndex={activeSubTab === "plan" ? 0 : -1}
-              onClick={() => setSelectedSubTab({ stage: card.stage, tab: "plan" })}
-            >
-              <T>Plan</T>
-            </Button>
-            <Button
-              id="card-workspace-tab-execute"
-              role="tab"
-              type="button"
-              size="xs"
-              variant={activeSubTab === "execute" ? "secondary" : "ghost"}
-              aria-selected={activeSubTab === "execute"}
-              aria-controls="card-workspace-tabpanel-execute"
-              tabIndex={activeSubTab === "execute" ? 0 : -1}
-              onClick={() => setSelectedSubTab({ stage: card.stage, tab: "execute" })}
-            >
-              <T>Execute</T>
-            </Button>
-            <Button
-              id="card-workspace-tab-ship"
-              role="tab"
-              type="button"
-              size="xs"
-              variant={activeSubTab === "ship" ? "secondary" : "ghost"}
-              aria-selected={activeSubTab === "ship"}
-              aria-controls="card-workspace-tabpanel-ship"
-              tabIndex={activeSubTab === "ship" ? 0 : -1}
-              onClick={() => setSelectedSubTab({ stage: card.stage, tab: "ship" })}
-            >
-              <T>Ship</T>
-            </Button>
-            <Button
-              id="card-workspace-tab-history"
-              role="tab"
-              type="button"
-              size="xs"
-              variant={activeSubTab === "history" ? "secondary" : "ghost"}
-              aria-selected={activeSubTab === "history"}
-              aria-controls="card-workspace-tabpanel-history"
-              tabIndex={activeSubTab === "history" ? 0 : -1}
-              onClick={() => setSelectedSubTab({ stage: card.stage, tab: "history" })}
-            >
-              <T>
-                History (<Var>{revisions.length}</Var>)
-              </T>
-            </Button>
-          </div>
+              <Button
+                id="card-workspace-tab-spec"
+                role="tab"
+                type="button"
+                size="xs"
+                variant={activeSubTab === "spec" ? "secondary" : "ghost"}
+                aria-selected={activeSubTab === "spec"}
+                aria-controls="card-workspace-tabpanel-spec"
+                tabIndex={activeSubTab === "spec" ? 0 : -1}
+                onClick={() => setSelectedSubTab({ stage: card.stage, tab: "spec" })}
+              >
+                <T>Spec</T>
+              </Button>
+              <Button
+                id="card-workspace-tab-plan"
+                role="tab"
+                type="button"
+                size="xs"
+                variant={activeSubTab === "plan" ? "secondary" : "ghost"}
+                aria-selected={activeSubTab === "plan"}
+                aria-controls="card-workspace-tabpanel-plan"
+                tabIndex={activeSubTab === "plan" ? 0 : -1}
+                onClick={() => setSelectedSubTab({ stage: card.stage, tab: "plan" })}
+              >
+                <T>Plan</T>
+              </Button>
+              <Button
+                id="card-workspace-tab-execute"
+                role="tab"
+                type="button"
+                size="xs"
+                variant={activeSubTab === "execute" ? "secondary" : "ghost"}
+                aria-selected={activeSubTab === "execute"}
+                aria-controls="card-workspace-tabpanel-execute"
+                tabIndex={activeSubTab === "execute" ? 0 : -1}
+                onClick={() => setSelectedSubTab({ stage: card.stage, tab: "execute" })}
+              >
+                <T>Execute</T>
+              </Button>
+              <Button
+                id="card-workspace-tab-ship"
+                role="tab"
+                type="button"
+                size="xs"
+                variant={activeSubTab === "ship" ? "secondary" : "ghost"}
+                aria-selected={activeSubTab === "ship"}
+                aria-controls="card-workspace-tabpanel-ship"
+                tabIndex={activeSubTab === "ship" ? 0 : -1}
+                onClick={() => setSelectedSubTab({ stage: card.stage, tab: "ship" })}
+              >
+                <T>Ship</T>
+              </Button>
+              <Button
+                id="card-workspace-tab-history"
+                role="tab"
+                type="button"
+                size="xs"
+                variant={activeSubTab === "history" ? "secondary" : "ghost"}
+                aria-selected={activeSubTab === "history"}
+                aria-controls="card-workspace-tabpanel-history"
+                tabIndex={activeSubTab === "history" ? 0 : -1}
+                onClick={() => setSelectedSubTab({ stage: card.stage, tab: "history" })}
+              >
+                <T>
+                  History (<Var>{revisions.length}</Var>)
+                </T>
+              </Button>
+            </div>
+          )}
 
           {actionError !== null ? (
             <Alert variant="error">
@@ -878,7 +903,7 @@ export function WorkflowBoardCardWorkspace(props: {
           <div
             role="tabpanel"
             id={`card-workspace-tabpanel-${activeSubTab}`}
-            aria-labelledby={`card-workspace-tab-${activeSubTab}`}
+            aria-labelledby={props.spatial ? undefined : `card-workspace-tab-${activeSubTab}`}
             className="flex flex-col gap-5"
           >
             {(card.plan?.acceptanceMethodCatalog?.length ?? 0) > 0 &&
@@ -1229,6 +1254,7 @@ export function WorkflowBoardCardWorkspace(props: {
                     setStartedReviewThreadId(threadId);
                   }
                   setSelectedThreadOverride({ stage, threadId });
+                  props.onOpenAgent?.(threadId);
                 }}
                 onStageStarted={(threadId) => props.onStageStarted?.(threadId)}
                 {...(props.onRequestTransition !== undefined
@@ -1312,7 +1338,7 @@ export function WorkflowBoardCardWorkspace(props: {
         </div>
       </div>
 
-      {displayedThreadId !== null ? (
+      {!props.spatial && displayedThreadId !== null ? (
         <aside
           {...workspaceAreaProps("board-thread-pane", 3, gt("Connected stage thread"))}
           className="flex min-h-0 w-full shrink-0 flex-col border-t bg-background lg:w-1/2 lg:max-w-2xl lg:border-t-0 lg:border-s"

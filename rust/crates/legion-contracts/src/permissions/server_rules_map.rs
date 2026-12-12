@@ -22,6 +22,10 @@ pub(super) fn static_server_scope(method: &WsMethod) -> Option<EnvironmentScope>
         | WsMethod::ReviewGetBranchCommits
         | WsMethod::ReviewGetDiffPreview
         | WsMethod::ReviewGetDiffFileContents
+        | WsMethod::ArchitectureSnapshot
+        | WsMethod::ArchitectureRefresh
+        | WsMethod::ArchitectureImpact
+        | WsMethod::ArchitectureSource
         | WsMethod::WorkflowBoardInspectDesignSources => Some(EnvironmentScope::FilesystemRead),
 
         WsMethod::ProjectsWriteFile => Some(EnvironmentScope::FilesystemWrite),

@@ -1,3 +1,4 @@
+import { useFeatureDraft } from "./WorkflowBoardAuthoringDrafts";
 import { useAtomValue } from "@effect/atom-react";
 import { workflowBoardErrorMessage } from "@legioncode/client-runtime/workflow-board";
 import {
@@ -57,7 +58,7 @@ import {
 
 import { WorkflowBoardIntakeSourceAssessment } from "./WorkflowBoardIntakeSourceAssessment";
 
-interface SpecDraftState {
+export interface SpecDraftState {
   readonly baseRevision: number;
   readonly title: string;
   readonly brief: string;
@@ -76,7 +77,7 @@ const decodeBrownfieldContext = Schema.decodeUnknownOption(WorkflowBoardBrownfie
 });
 const isAcceptanceCriterion = Schema.is(WorkflowBoardAcceptanceCriterion);
 
-function buildSpecDraft(card: WorkflowCardDetail): SpecDraftState {
+export function buildSpecDraft(card: WorkflowCardDetail): SpecDraftState {
   return {
     baseRevision: card.revision,
     title: card.spec.title,
@@ -132,7 +133,12 @@ export function WorkflowBoardSpecEditor(props: {
     reportFailure: false,
   });
 
-  const [draft, setDraft] = useState<SpecDraftState | null>(null);
+  const [draft, setDraft] = useFeatureDraft(
+    props.environmentId,
+    card.projectId,
+    card.cardId,
+    "spec",
+  );
   const [savingSpec, setSavingSpec] = useState(false);
   const [startingSpec, setStartingSpec] = useState(false);
   const [lastDiff, setLastDiff] = useState<WorkflowBoardSpecDiff | null>(null);

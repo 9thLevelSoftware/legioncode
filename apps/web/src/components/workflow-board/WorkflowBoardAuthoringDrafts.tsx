@@ -1,3 +1,5 @@
+import type { PlanDraftState } from "./WorkflowBoardPlanEditor";
+import type { SpecDraftState } from "./WorkflowBoardSpecEditor";
 import type {
   EnvironmentId,
   ProjectId,
@@ -27,11 +29,13 @@ export type DesignAuthoringDraft = {
   readonly content: ProductDesignContent;
   readonly version: Pick<ProductDesignSnapshot, "revision" | "currentBaselineId">;
 };
+type FeatureDraft = { spec: SpecDraftState | null; plan: PlanDraftState | null };
 type Session = {
+  readonly features: Readonly<Record<string, FeatureDraft>>;
   readonly product: ProductAuthoringDraft | null;
   readonly design: DesignAuthoringDraft | null;
 };
-const EMPTY: Session = { product: null, design: null };
+const EMPTY: Session = { features: {}, product: null, design: null };
 const Context = createContext<{
   readonly sessions: Readonly<Record<string, Session>>;
   readonly setSessions: Dispatch<SetStateAction<Readonly<Record<string, Session>>>>;
@@ -65,4 +69,33 @@ export function useWorkflowBoardAuthoringDrafts(
       };
     });
   return { ...session, setProduct, setDesign };
+}
+
+export function useFeatureDraft<K extends keyof FeatureDraft>(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  cardId: string,
+  kind: K,
+): readonly [FeatureDraft[K], Dispatch<SetStateAction<FeatureDraft[K]>>] {
+  const context = useContext(Context);
+  const local = useState<FeatureDraft[K]>(null);
+  if (!context) return local;
+  const key = JSON.stringify([environmentId, projectId]);
+  const current = context.sessions[key]?.features[cardId]?.[kind] ?? null;
+  return [
+    current,
+    (update) =>
+      context.setSessions((all) => {
+        const prior = all[key] ?? EMPTY;
+        const feature = prior.features[cardId] ?? { spec: null, plan: null };
+        const value = typeof update === "function" ? update(feature[kind]) : update;
+        return {
+          ...all,
+          [key]: {
+            ...prior,
+            features: { ...prior.features, [cardId]: { ...feature, [kind]: value } },
+          },
+        };
+      }),
+  ];
 }

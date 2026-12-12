@@ -2589,6 +2589,46 @@ vi.mock("../ChatView", () => ({
   ),
 }));
 
+function setupInvitationPlan(cardId: WorkflowCardId) {
+  const title = "Team invitations";
+  const detail = makeDetail({
+    cardId,
+    title,
+    stage: "plan",
+    currentTask: "Review the delivery plan",
+    activeThreadId: THREAD_ID,
+    spec: {
+      ...makeDetail().spec,
+      title,
+      acceptanceCriteria: [{ id: "AC-1", text: "Only invited members can join" }],
+    },
+    tasks: [
+      {
+        taskId: "T1",
+        title: "Issue invitation link",
+        filesAllowed: [WorkflowBoardNonGitArtifactKey.make("server/invites.ts")],
+        testingMethod: "test-first",
+      },
+      {
+        taskId: "T2",
+        title: "Accept invitation",
+        filesAllowed: [WorkflowBoardNonGitArtifactKey.make("web/Join.tsx")],
+        testingMethod: "test-first",
+        blockedBy: ["T1"],
+      },
+      {
+        taskId: "T3",
+        title: "Deliver email",
+        filesAllowed: [WorkflowBoardNonGitArtifactKey.make("server/mail.ts")],
+        testingMethod: "test-first",
+        blockedBy: ["T1"],
+      },
+    ],
+  });
+  setup({ cardDetail: detail, search: { card: cardId, stage: "plan" } });
+  state.snapshot = { ...state.snapshot!, cards: [detail] };
+}
+
 async function desktop() {
   const width = window.innerWidth;
   const height = window.innerHeight;
@@ -2771,6 +2811,173 @@ describe("WorkflowBoardPage", () => {
     await expect
       .element(screen.getByRole("heading", { name: "Acceptance readiness" }))
       .toBeVisible();
+  });
+
+  it("opens a feature from the spatial map and carries its draft across stage navigation", async () => {
+    setup({ cardDetail: makeDetail() });
+    state.snapshot = {
+      ...state.snapshot!,
+      cards: [makeSummary({ cardId: CARD_1, title: "Feature A" })],
+    };
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage spatialDefault />);
+    await expect
+      .element(screen.getByRole("tab", { name: /Spec/ }))
+      .toHaveAttribute("aria-selected", "true");
+    await screen.getByText("Feature A", { exact: true }).first().click();
+    expect(state.search.card).toBe(CARD_1);
+    await screen.rerender(<WorkflowBoardPage spatialDefault />);
+    await screen.getByRole("button", { name: "Acceptance criterion", exact: true }).click();
+    await screen
+      .getByRole("textbox", { name: "Acceptance criterion" })
+      .fill("Works on a remote checkout");
+    await screen.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect.element(screen.getByText("Works on a remote checkout")).toBeVisible();
+    await screen.getByRole("tab", { name: /Plan/ }).click();
+    expect(state.search).toMatchObject({ card: CARD_1, stage: "plan" });
+    await screen.rerender(<WorkflowBoardPage spatialDefault />);
+    await screen.getByRole("tab", { name: /Spec/ }).click();
+    await screen.rerender(<WorkflowBoardPage spatialDefault />);
+    await expect.element(screen.getByText("Works on a remote checkout")).toBeVisible();
+    expect(state.calls).toEqual([]);
+  });
+
+  it("opens a planning tool on the map and preserves its session draft when closed", async () => {
+    setup({
+      cardDetail: makeDetail({
+        stage: "plan",
+        tasks: [
+          {
+            taskId: "TSK-01",
+            title: "Create a recovery token",
+            filesAllowed: [WorkflowBoardNonGitArtifactKey.make("src/recovery.ts")],
+            testingMethod: "test-first",
+          },
+        ],
+      }),
+    });
+    state.search = { stage: "plan", card: CARD_1 };
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage spatialDefault />);
+    await expect.element(screen.getByText("Create a recovery token")).toBeVisible();
+    await screen.getByRole("button", { name: "Task", exact: true }).click();
+    await screen.getByRole("textbox", { name: "Task", exact: true }).fill("Send verification link");
+    await screen.getByRole("textbox", { name: "File path" }).fill("src/mail.ts");
+    await screen.getByRole("button", { name: "Apply", exact: true }).click();
+    await screen.getByRole("button", { name: "Review draft" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Save plan", exact: true }).first())
+      .toBeInTheDocument();
+    await screen.getByRole("button", { name: "Close", exact: true }).first().click();
+    await expect
+      .element(screen.getByText("Send verification link", { exact: true }))
+      .toBeInTheDocument();
+    expect(state.calls).toEqual([]);
+  });
+
+  it("remembers pinned work per stage and previews task impact before saving", async () => {
+    setupInvitationPlan(CARD_2);
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage spatialDefault />);
+    await expect.element(screen.getByText("Issue invitation link")).toBeVisible();
+    await screen.getByRole("button", { name: "Pin", exact: true }).first().click();
+    await screen.getByRole("tab", { name: /Execute/ }).click();
+    await screen.rerender(<WorkflowBoardPage spatialDefault />);
+    await expect
+      .element(screen.getByRole("button", { name: "Unpin", exact: true }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("tab", { name: /Plan/ }).click();
+    await screen.rerender(<WorkflowBoardPage spatialDefault />);
+    await screen.getByRole("button", { name: "Unpin", exact: true }).click();
+    await screen.getByRole("button", { name: "Task", exact: true }).click();
+    await screen
+      .getByRole("textbox", { name: "Task", exact: true })
+      .fill("Expire unused invitations");
+    await screen.getByRole("textbox", { name: "File path" }).fill("server/cleanup.ts");
+    await screen.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect.element(screen.getByText("Affected work · 2")).toBeVisible();
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll(".react-flow__edge").length).toBeGreaterThanOrEqual(9),
+    );
+    await screen.getByText("Affected work · 2").click();
+    await expect.element(screen.getByText("File · cleanup.ts")).toBeVisible();
+    expect(state.calls).toEqual([]);
+  });
+
+  it("lays out the plan in a worker with prerequisites to the left of dependent tasks", async () => {
+    setupInvitationPlan(CARD_1);
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage spatialDefault />);
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector("[data-stage-arrangement]")?.getAttribute("data-stage-arrangement"),
+      ).toBe("layered"),
+    );
+    await screen.getByRole("button", { name: "Fit view", exact: true }).click();
+    const first = screen.getByText("Issue invitation link").element().getBoundingClientRect();
+    const second = screen.getByText("Accept invitation").element().getBoundingClientRect();
+    expect(first.right).toBeLessThan(second.left);
+    await vi.waitFor(() =>
+      expect(screen.container.querySelectorAll(".react-flow__edge-path").length).toBe(7),
+    );
+  });
+
+  it("connects a release to its acceptance checks and folds them without changing the release", async () => {
+    setup({
+      search: { stage: "ship" },
+      projectProductWorkflowVersion: 5,
+      releaseSnapshot: {
+        projectId: PROJECT_ID,
+        revision: NonNegativeInt.make(1),
+        currentBaselineId: "baseline-1",
+        eligibleAcceptedChanges: [],
+        currentCandidate: {
+          candidateId: "candidate",
+          digest: "v1",
+          baselineId: "baseline-1",
+          baselineDigest: "v1",
+          baselineCurrent: true,
+          content: {
+            title: "Membership staging",
+            artifactIdentity: "artifact",
+            sourceIdentity: "commit:A",
+            destination: "staging",
+            acceptedChangeReceiptIds: [],
+            capabilityIds: [],
+            criteria: [
+              {
+                id: "login",
+                subjectKind: "journey",
+                subjectId: "login",
+                phase: "preDelivery",
+                procedure: "Sign in",
+                expectedObservation: "Members reach their dashboard",
+                accessReady: true,
+              },
+            ],
+          },
+          approvedBy: "Owner",
+          approvedAt: "2026-11-24T00:00:00.000Z",
+          observations: [],
+          integrationVerified: true,
+          preDeliveryReady: false,
+          deliveryObserved: false,
+          scopeVerified: false,
+          remainingCapabilityIds: [],
+          blockers: ["Verify login"],
+        },
+      },
+    });
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage spatialDefault />);
+    const check = screen.getByText("Members reach their dashboard");
+    await expect.element(check).toBeVisible();
+    await vi.waitFor(() => expect(document.querySelectorAll(".react-flow__edge").length).toBe(2));
+    await screen.getByRole("button", { name: "Collapse", exact: true }).click();
+    await expect.element(check).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Expand", exact: true }).click();
+    await expect.element(check).toBeVisible();
+    expect(state.calls).toEqual([]);
   });
 
   it("renders four columns, blocked cards, completed shelf, and navigates to stage tabs", async () => {

@@ -73,7 +73,7 @@ import {
   ChevronDownIcon,
   FolderIcon,
   FolderPlusIcon,
-  KanbanIcon,
+  NetworkIcon,
   PlusIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -1238,9 +1238,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         setOpenMobile(false);
       }
       void router.navigate({
-        to: "/projects/$projectKey",
-        params: {
-          projectKey: getSidebarProjectSettingsKey(
+        to: "/settings/projects",
+        search: {
+          machine: undefined,
+          project: getSidebarProjectSettingsKey(
             projectGroup,
             projectGroupingSettings,
             projects,
@@ -3306,7 +3307,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       variant="ghost-muted"
                                       tabIndex={-1}
                                       aria-hidden="true"
-                                      title={gt("Workflow board for {project}", {
+                                      title={gt("Workspace for {project}", {
                                         project: project.displayName,
                                       })}
                                       onPointerDown={(event) => event.stopPropagation()}
@@ -3314,7 +3315,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                         void handleProjectWorkflowBoard(event, project);
                                       }}
                                     >
-                                      <KanbanIcon className="size-3.5" />
+                                      <NetworkIcon className="size-3.5" />
                                     </Button>
                                   ) : null
                                 }

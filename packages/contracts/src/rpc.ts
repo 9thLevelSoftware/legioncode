@@ -1,4 +1,13 @@
 import {
+  ArchitectureSnapshotInput,
+  ArchitectureImpactInput,
+  ArchitectureSourceInput,
+  ArchitectureSnapshot,
+  ArchitectureImpact,
+  ArchitectureNode,
+  ArchitectureRequestError,
+} from "./architecture.ts";
+import {
   WorkflowBoardPreviewComponentAssuranceInput,
   WorkflowBoardBindComponentAssuranceInput,
   WorkflowBoardRunComponentAssuranceInput,
@@ -977,6 +986,10 @@ export const WS_METHODS = {
   workflowBoardPreviewCliImport: "workflowBoard.previewCliImport",
   workflowBoardApplyCliImport: "workflowBoard.applyCliImport",
 
+  architectureSnapshot: "architecture.snapshot",
+  architectureRefresh: "architecture.refresh",
+  architectureImpact: "architecture.impact",
+  architectureSource: "architecture.source",
   workbenchGetContextPack: "workbench.getContextPack",
   workbenchRefreshContextPack: "workbench.refreshContextPack",
   workbenchGetHarnessHealth: "workbench.getHarnessHealth",
@@ -2959,6 +2972,27 @@ const WsWorkflowBoardApplyCliImportRpc = Rpc.make(WS_METHODS.workflowBoardApplyC
   error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsArchitectureSnapshotRpc = Rpc.make(WS_METHODS.architectureSnapshot, {
+  payload: ArchitectureSnapshotInput,
+  success: ArchitectureSnapshot,
+  error: Schema.Union([ArchitectureRequestError, EnvironmentAuthorizationError]),
+});
+const WsArchitectureRefreshRpc = Rpc.make(WS_METHODS.architectureRefresh, {
+  payload: ArchitectureSnapshotInput,
+  success: ArchitectureSnapshot,
+  error: Schema.Union([ArchitectureRequestError, EnvironmentAuthorizationError]),
+});
+const WsArchitectureImpactRpc = Rpc.make(WS_METHODS.architectureImpact, {
+  payload: ArchitectureImpactInput,
+  success: ArchitectureImpact,
+  error: Schema.Union([ArchitectureRequestError, EnvironmentAuthorizationError]),
+});
+const WsArchitectureSourceRpc = Rpc.make(WS_METHODS.architectureSource, {
+  payload: ArchitectureSourceInput,
+  success: Schema.NullOr(ArchitectureNode),
+  error: Schema.Union([ArchitectureRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkbenchGetContextPackRpc = Rpc.make(WS_METHODS.workbenchGetContextPack, {
   payload: WorkbenchGetContextPackInput,
   success: ContextPackReport,
@@ -3803,6 +3837,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowBoardGetCardDiffRpc,
   WsWorkflowBoardPreviewCliImportRpc,
   WsWorkflowBoardApplyCliImportRpc,
+  WsArchitectureSnapshotRpc,
+  WsArchitectureRefreshRpc,
+  WsArchitectureImpactRpc,
+  WsArchitectureSourceRpc,
   WsWorkbenchGetContextPackRpc,
   WsWorkbenchRefreshContextPackRpc,
   WsWorkbenchGetHarnessHealthRpc,

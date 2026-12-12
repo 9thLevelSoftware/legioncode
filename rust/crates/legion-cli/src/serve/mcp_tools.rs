@@ -62,6 +62,7 @@ pub(super) fn list_tools_json(state: &AppState, caller: &McpCallerContext) -> Va
             ro_tools.push(brief_tool);
         }
         ro_tools.extend(super::mcp_workbench::list_workbench_tools(&name, true));
+        ro_tools.push(super::mcp_architecture::tool(&name));
         return json!({ "tools": ro_tools });
     }
 
@@ -93,6 +94,7 @@ pub(super) fn list_tools_json(state: &AppState, caller: &McpCallerContext) -> Va
         tools.extend(super::mcp_workflow_board::list_board_tools(&name));
     }
     tools.extend(super::mcp_workbench::list_workbench_tools(&name, false));
+    tools.push(super::mcp_architecture::tool(&name));
     if fb_on {
         tools.push(json!({
             "name": name("feedback"),
@@ -140,6 +142,7 @@ pub(super) async fn call_tool(
         Err("Managed Spec authorization is limited to reading this brief and applying an exact delegated decision.".to_owned())
     } else {
         match canonical {
+            "architecture_read" => super::mcp_architecture::read(state, caller, args).await,
             "project_list" => with_db(state, |conn| project_list(conn, args)),
             "thread_list" => with_db(state, |conn| thread_list(conn, args)),
             "thread_read" => match required_str(args, "threadId") {

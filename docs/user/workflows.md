@@ -44,16 +44,23 @@ On a supported server, open **Decisions** on web or desktop. Filter for **Open**
 
 For an accepted decision that governs Product work, open **Decision revisions** on its card. Preview the proposed answer and affected work, then record the proposal. Choose **Accept decision revision** after reviewing it, or withdraw the proposal. Review the Product baseline against the new answer before resuming affected work.
 
-## Columns, stages, and moving cards
+## Explore a project by stage
 
-- **Overview**: Displays four columns (**Spec**, **Plan**, **Execute**, **Ship**) with a **Completed** view underneath (filterable with **Accepted only**). Multiple cards can occupy any stage, and blocked or paused cards remain visible in their current column.
-- **Stage tabs and card workspace**: Select a column header or stage tab (**Spec**, **Plan**, **Execute**, **Ship**) to focus on cards in that stage. In **Ship**, filter between **All**, **In Ship**, and **Accepted**. Selecting a card opens its workspace (**Spec**, **Plan**, **Execute**, **Ship**, **History**) beside its active stage, task, or review thread.
-- **Move cards**: Advance or return cards by dragging between columns, using card and workspace actions (**Approve spec**, **Approve plan**, **Accept change**, **Return**, **Return for revision**), or by keyboard (`Alt+ArrowRight` to advance, `Alt+ArrowLeft` to return for revision, `ArrowUp`/`ArrowDown` between cards in a column, and `ArrowLeft`/`ArrowRight`/`Home`/`End` across tabs).
-- **Revision returns**: Returning a card to an earlier stage preserves its **History** and marks affected downstream approvals and evidence stale until reviewed again.
+On web and desktop, open a project to see its map. Choose **Spec** for Product, decisions and acceptance criteria, **Plan** for Design, tasks and dependencies, **Execute** for active agents and their work, or **Ship** for checks, review findings and **Verification & Release**.
+
+Select a feature to focus on it across tabs. Select the project name to zoom back out. Changing tabs or moving an item leaves approvals and work status alone. Use the feature’s stage tool to approve work, return it for revision or accept a change. Returning for revision preserves history and can make downstream approvals and evidence stale.
+
+Drag a title bar to move a tool. Pin it to keep its position, resize it from the edges when selected, or collapse it to make room. Use **Outline** to find a tool offscreen. This device remembers your layout for each stage and feature. Open a linked agent, terminal, preview or worktree diff alongside your work where available. Existing thread links still open standalone conversations.
+
+Use **New feature** to start work. In Spec or Plan, select an item’s header to edit it. To add a dependency, drag from the prerequisite task to the dependent task, or connect two design artifacts on a supported server. Double-click a dependency to propose removing it. Review the proposed connection, then choose **Review draft** to inspect your changes in the editor before saving. Save before leaving the project.
+
+On a supported native server, choose **Architecture** to explore folders, files and symbols. Analysis runs on the connected machine. Source links and inferred dependencies help you inspect a change, but unresolved imports and partial results can leave gaps. In a feature with a worktree, compare against its Git base, then choose **Refresh** after external edits. You can start a task from a file in Plan. To ask your linked agent to explain source, review the message draft and send it yourself.
+
+Choose **Board view** to use the four columns, completed shelf and card history. Drag between columns or use **Alt+ArrowRight** to advance and **Alt+ArrowLeft** to return work for revision. Choose **Map view** to go back.
 
 ## Spec
 
-Click **New card** to start from **Start from idea**, **Import brief file**, or **Investigate codebase**. Choose an **Intake goal**, **Assistance mode**, optional HTML wireframes, and default launch settings. For a bounded fix, choose **Maintenance** and describe the reproduction, expected behavior, and acceptance check. The intake focuses on verification you still need to define.
+Click **New feature** (**New card** in Board view) to start from **Start from idea**, **Import brief file**, or **Investigate codebase**. Choose an **Intake goal**, **Assistance mode**, optional HTML wireframes, and default launch settings. For a bounded fix, choose **Maintenance** and describe the reproduction, expected behavior, and acceptance check. The intake focuses on verification you still need to define.
 
 - **Authoring and edits**: Use **Start Spec thread** / **Resume Spec thread** to work with an agent, or edit spec fields directly and click **Save spec**. Editing the spec after approval marks Spec approval and any downstream Plan approval stale.
 - On a supported host, open **Spec draft authorization** for the linked Codex thread. Choose **Authorize draft proposals**, then send a fresh turn in the thread. The authorization covers Spec drafts and challenge concerns for that turn. Review and approve proposed changes in the board.
@@ -254,6 +261,8 @@ Open **Codify & Archive** to turn repeated failures into durable guardrails and 
 ## On mobile
 
 Enable **Settings → Labs → Workflows** for the machine, then open **Workflow board** from the thread list filter bar or menu, a project's overview in **Settings → Projects**, or the command palette (`Cmd+K` on iPad).
+
+Drag the touch map to explore a stage. Tap a feature and choose **Open focused tools** to inspect it. Your selection carries across stages on this device. Choose **Project map** to clear it. **Explore architecture** opens the project’s source map on supported machines.
 
 On mobile you can switch between **Spec**, **Plan**, **Execute**, **Ship**, and **Completed**, inspect artifacts, **Worktree diff**, and **History**, open **Linked threads**, confirm a saved CLI Spec or Plan mapping, run **Approve spec**, **Approve plan**, **Resolve finding**, **Save observation**, and **Accept change**, **Pause** / **Resume** / **Reconcile & resume**, retry failed or stale steps, and **Return for revision**. On a supported environment, you can bind and run a trusted component validator on an adopted card. Card creation, Spec and Plan authoring, HTML wireframe previews, CLI project import, and acknowledging blocking imported CLI policies remain on desktop and web.
 

@@ -181,6 +181,7 @@ pub(super) fn enforce_autonomy_tool_access(
                     | "thread_read"
                     | "workflow_board_read_brief"
                     | "workbench_read_context_pack"
+                    | "architecture_read"
             );
             if is_read_only {
                 Ok(())
@@ -333,7 +334,7 @@ fn guard_forbidden_keys(obj: &Map<String, Value>, tool_label: &str) -> Result<()
     Ok(())
 }
 
-fn resolve_target_project_and_card(
+pub(super) fn resolve_target_project_and_card(
     state: &AppState,
     caller: &McpCallerContext,
     args: &Value,

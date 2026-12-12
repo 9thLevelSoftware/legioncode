@@ -340,6 +340,8 @@ pub struct EnvironmentCapabilities {
     /// Serves `workflowBoard.*` Project Workflow Board RPCs and subscriptions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_workflow_board: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_architecture: Option<bool>,
     /// Product target API version, with the project decision queue available from version 2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_product_workflow_version: Option<u32>,

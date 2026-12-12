@@ -116,3 +116,5 @@ export * from "./workflowBoardDecisionRevision.ts";
 
 export * from "./workflowBoardComponentAssurance.ts";
 export * from "./workflowBoardComponentAssuranceRpc.ts";
+
+export * from "./architecture.ts";

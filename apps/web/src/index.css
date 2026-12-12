@@ -2683,3 +2683,13 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+@utility nodrag {
+  touch-action: auto;
+}
+@utility nopan {
+  touch-action: auto;
+}
+@utility nowheel {
+  overscroll-behavior: contain;
+}

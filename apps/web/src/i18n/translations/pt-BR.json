@@ -16323,5 +16323,52 @@
   "54021f0caf97584b": "Ajustar visualização",
   "8b0bf3abf72064d8": "Analisando a arquitetura do projeto…",
   "83eadbfe4a8c9863": "Resultados parciais",
-  "662b8c9ad82a7012": "Nenhum resultado"
+  "662b8c9ad82a7012": "Nenhum resultado",
+  "e46d2f07ab50f3f9": "Perguntar à IA",
+  "dc0dd92f67a3c0b0": "Descartar rascunho da funcionalidade",
+  "f5f78a105faecfba": "Desfazer alterações da IA",
+  "0df2fa10ab5367a3": "Revisar nova funcionalidade",
+  "a09545c3e39b9891": "Novo",
+  "afc51250e6693797": "Os rascunhos mudaram. Refine a proposta antes de aplicá-la.",
+  "43061785527d222d": "Estas alterações entram em conflito com o rascunho ou o fluxo de trabalho atual. Refine a proposta.",
+  "c291bdeadbb22b96": "Desconectar",
+  "bf5602410d695db3": "Descartar",
+  "7c21f9235b5ce0e0": "Selecionar provedor",
+  "a47be87fbe9db3b2": "Refinar esta proposta…",
+  "b0b89b54e74bdeb4": "Descreva este bloco…",
+  "d34d1aca68847c45": "Refinar",
+  "426a157543260450": "Gerar proposta",
+  "d8129695cfaf800b": "Aplicar ao rascunho",
+  "7e0d563acd9b57d6": "Perguntar à IA",
+  "97fdbf397749ec6c": "Solicitações anteriores",
+  "af54881058b20812": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " nós · ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " conexões · ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " desconectados"
+  ],
+  "c5eec0dd84c3b47d": "Aplicar apenas atualiza os rascunhos. Salve Spec antes de Plan e depois revise os rascunhos desatualizados. Salvar alterações no escopo pode invalidar aprovações e evidências.",
+  "4d608ff0381a36d4": "Descreva este bloco e a que ele deve se conectar. O provedor selecionado pode ver todas as etapas, os rascunhos do projeto e os trechos relevantes do código-fonte.",
+  "a118e920e467f82a": "Escolha um modelo de geração de texto disponível em Configurações → Provedores.",
+  "4ded69266072369e": "Processando…",
+  "d8baf368df25badb": "Preparando rascunho…",
+  "9a23f32ac0f76249": "Aplicar o restante do rascunho",
+  "aeace0319030f69b": "Concluir rascunho da funcionalidade",
+  "34331df5b367c62b": "A funcionalidade foi criada. Aplique os requisitos e as tarefas propostos restantes ao rascunho.",
+  "37cc7bf53b68090c": "Não foi possível aplicar o restante do rascunho da funcionalidade. Revise a funcionalidade e tente novamente.",
+  "b5fb3b15f8a81866": "Descartar o restante do rascunho"
 }

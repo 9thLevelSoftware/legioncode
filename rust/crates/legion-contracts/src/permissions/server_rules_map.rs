@@ -323,6 +323,9 @@ pub(super) fn static_server_scope(method: &WsMethod) -> Option<EnvironmentScope>
         | WsMethod::WorkflowsAnswer
         | WsMethod::WorkflowsResume
         | WsMethod::WorkflowsCancel
+        | WsMethod::WorkflowBoardTilePropose
+        | WsMethod::WorkflowBoardTileValidate
+        | WsMethod::WorkflowBoardTileCancel
         | WsMethod::WorkflowBoardCreateCard
         | WsMethod::WorkflowBoardUpdateSpec
         | WsMethod::WorkflowBoardApproveSpec

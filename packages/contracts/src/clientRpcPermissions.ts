@@ -21,6 +21,9 @@ import { requiredScopesForServerSettingsPatch, ServerSettingsPatch } from "./set
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.workflowBoardTilePropose]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workflowBoardTileValidate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workflowBoardTileCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.architectureSnapshot]: AuthFilesystemReadScope,
   [WS_METHODS.architectureRefresh]: AuthFilesystemReadScope,
   [WS_METHODS.architectureImpact]: AuthFilesystemReadScope,
@@ -233,7 +236,12 @@ export function clientRpcRequiredScopes(
   ) {
     return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
   }
-  if (method === WS_METHODS.workflowBoardRunDecisionInvestigationProbe) {
+  if (
+    method === WS_METHODS.workflowBoardRunDecisionInvestigationProbe ||
+    method === WS_METHODS.workflowBoardTilePropose ||
+    method === WS_METHODS.workflowBoardTileValidate ||
+    method === WS_METHODS.workflowBoardTileCancel
+  ) {
     return [AuthOrchestrationOperateScope, AuthFilesystemReadScope];
   }
   if (method === WS_METHODS.serverUpdateSettings && input !== undefined) {

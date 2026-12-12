@@ -16318,5 +16318,52 @@
   "54021f0caf97584b": "Ajustar vista",
   "8b0bf3abf72064d8": "Analizando la arquitectura del proyecto…",
   "83eadbfe4a8c9863": "Resultados parciales",
-  "662b8c9ad82a7012": "Sin resultados"
+  "662b8c9ad82a7012": "Sin resultados",
+  "e46d2f07ab50f3f9": "Preguntar a la IA",
+  "dc0dd92f67a3c0b0": "Descartar borrador de funcionalidad",
+  "f5f78a105faecfba": "Deshacer cambios de la IA",
+  "0df2fa10ab5367a3": "Revisar nueva funcionalidad",
+  "a09545c3e39b9891": "Nuevo",
+  "afc51250e6693797": "Los borradores han cambiado. Revisa la propuesta antes de aplicarla.",
+  "43061785527d222d": "Estos cambios entran en conflicto con el borrador o el flujo de trabajo actual. Revisa la propuesta.",
+  "c291bdeadbb22b96": "Desconectar",
+  "bf5602410d695db3": "Descartar",
+  "7c21f9235b5ce0e0": "Seleccionar proveedor",
+  "a47be87fbe9db3b2": "Refinar esta propuesta…",
+  "b0b89b54e74bdeb4": "Describe este elemento…",
+  "d34d1aca68847c45": "Refinar",
+  "426a157543260450": "Generar propuesta",
+  "d8129695cfaf800b": "Aplicar al borrador",
+  "7e0d563acd9b57d6": "Preguntar a la IA",
+  "97fdbf397749ec6c": "Solicitudes anteriores",
+  "af54881058b20812": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " nodos · ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " conexiones · ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " sin conectar"
+  ],
+  "c5eec0dd84c3b47d": "Aplicar solo actualiza los borradores. Guarda Spec antes de Plan y después revisa los borradores desactualizados. Guardar cambios en el alcance puede invalidar aprobaciones y evidencias.",
+  "4d608ff0381a36d4": "Describe este elemento y con qué debería conectarse. El proveedor seleccionado puede ver todas las etapas, los borradores del proyecto y los fragmentos de código fuente relevantes.",
+  "a118e920e467f82a": "Elige un modelo de generación de texto disponible en Configuración → Proveedores.",
+  "4ded69266072369e": "Procesando…",
+  "d8baf368df25badb": "Preparando borrador…",
+  "9a23f32ac0f76249": "Aplicar el resto del borrador",
+  "aeace0319030f69b": "Completar borrador de funcionalidad",
+  "34331df5b367c62b": "La funcionalidad se ha creado. Aplica los requisitos y las tareas propuestos restantes al borrador.",
+  "37cc7bf53b68090c": "No se pudo aplicar el resto del borrador de funcionalidad. Revisa la funcionalidad y vuelve a intentarlo.",
+  "b5fb3b15f8a81866": "Descartar el resto del borrador"
 }

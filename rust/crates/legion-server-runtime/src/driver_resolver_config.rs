@@ -6,17 +6,17 @@ use std::path::Path;
 use legion_providers::drivers::{normalize_driver_slug, tokenize_cli_args};
 use serde_json::Value;
 
-pub(super) struct InstanceConfig {
-    pub(super) driver: String,
-    pub(super) binary_path: Option<String>,
-    pub(super) home_path: Option<String>,
-    pub(super) base_url: Option<String>,
-    pub(super) api_key: Option<String>,
-    pub(super) extra_args: Vec<String>,
-    pub(super) env: BTreeMap<String, String>,
+pub(crate) struct InstanceConfig {
+    pub(crate) driver: String,
+    pub(crate) binary_path: Option<String>,
+    pub(crate) home_path: Option<String>,
+    pub(crate) base_url: Option<String>,
+    pub(crate) api_key: Option<String>,
+    pub(crate) extra_args: Vec<String>,
+    pub(crate) env: BTreeMap<String, String>,
 }
 
-pub(super) fn read_instance_config(
+pub(crate) fn read_instance_config(
     settings_path: Option<&Path>,
     instance_id: &str,
 ) -> InstanceConfig {

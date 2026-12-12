@@ -879,6 +879,11 @@ export function WorkflowBoardPage({
             design={designQuery.data}
             release={releaseQuery.error ? null : releaseQuery.data}
             architectureEnabled={capabilities?.nativeArchitecture === true}
+            assistantEnabled={capabilities?.nativeTileAssistant === true}
+            providers={providers}
+            settings={serverSettings}
+            maintenanceAvailable={productTargetSupported}
+            existingWorktreePaths={existingWorktreePaths}
             canCreate={canCreateCard}
             onCreate={() => setCreateOpen(true)}
             onFocus={(nextStage, card) =>

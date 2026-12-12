@@ -183,6 +183,7 @@ const state = vi.hoisted(() => ({
   multiCheckout: false,
   workflowsEnabled: true,
   projectWorkflowBoard: true as boolean | undefined,
+  tileAssistant: false,
   projectProductWorkflowVersion: undefined as number | undefined,
   remoteProductWorkflowVersion: undefined as number | undefined,
   platformOs: "windows" as "windows" | "linux",
@@ -1355,6 +1356,7 @@ function setup(overrides: Partial<typeof state> = {}) {
   state.multiCheckout = false;
   state.workflowsEnabled = true;
   state.projectWorkflowBoard = true;
+  state.tileAssistant = false;
   state.projectProductWorkflowVersion = undefined;
   state.remoteProductWorkflowVersion = undefined;
   state.platformOs = "windows";
@@ -1452,6 +1454,16 @@ vi.mock("@tanstack/react-router", async (original) => {
   };
 });
 
+vi.mock("@legioncode/client-runtime/state/tileAssistant", () => ({
+  createTileAssistantEnvironmentAtoms: () => ({
+    propose: {
+      label: "tile-propose",
+      permissionAtom: () => (state.canOperate ? canOperateAtom : cannotOperateAtom),
+    },
+    validate: { label: "tile-validate" },
+    cancel: { label: "tile-cancel" },
+  }),
+}));
 vi.mock("../../state/workflowBoard", () => {
   const readPerm = () => (state.canRead ? canReadAtom : cannotReadAtom);
   const operatePerm = () => (state.canOperate ? canOperateAtom : cannotOperateAtom);
@@ -1756,6 +1768,43 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
           ? _command.label
           : undefined);
       state.calls.push([label, payload.input]);
+      if (label === "tile-propose") {
+        const { messages } = payload.input as { messages: string[] };
+        return Promise.resolve({
+          _tag: "Success",
+          value: {
+            summary: "Connect remote behavior",
+            revision: "base",
+            limitations: [],
+            nodeCount: 4,
+            edgeCount: 2,
+            isolatedCount: 1,
+            operations:
+              messages[0] === "Add feature"
+                ? [
+                    {
+                      op: "create",
+                      target: { kind: "feature", id: "counter" },
+                      fields: { title: "Daily counter", brief: "Count daily views" },
+                      reason: "Track usage.",
+                    },
+                  ]
+                : [
+                    {
+                      op: "edit",
+                      target: { kind: "criterion", cardId: CARD_1, id: "AC-1" },
+                      fields: {
+                        text:
+                          messages.length > 1 ? "Board renders remotely" : "Board renders locally",
+                      },
+                      reason: "Cover the selected environment.",
+                    },
+                  ],
+          },
+        });
+      }
+      if (label === "tile-validate")
+        return Promise.resolve({ _tag: "Success", value: { cards: [state.cardDetail] } });
       if (label === "workflow board accept CLI title reconciliation") {
         const input = payload.input as {
           commandId: string;
@@ -2383,11 +2432,20 @@ vi.mock(import("../../state/entities"), async (original) => ({
         {
           settings: {
             ...DEFAULT_SERVER_SETTINGS,
+            ...(state.tileAssistant
+              ? {
+                  providerInstances: {
+                    devReplay: { driver: "devReplay", enabled: true, config: {} },
+                  },
+                  textGenerationModelSelection: { instanceId: "devReplay", model: "dev-replay" },
+                }
+              : {}),
             workflowsEnabled: state.workflowsEnabled,
           },
           environment: {
             platform: { os: state.platformOs, arch: "x64" },
             capabilities: {
+              nativeTileAssistant: state.tileAssistant,
               repositoryIdentity: true,
               ...(state.projectWorkflowBoard === undefined
                 ? {}
@@ -2840,6 +2898,113 @@ describe("WorkflowBoardPage", () => {
     await screen.rerender(<WorkflowBoardPage spatialDefault />);
     await expect.element(screen.getByText("Works on a remote checkout")).toBeVisible();
     expect(state.calls).toEqual([]);
+  });
+
+  it("refines a tile across stages, applies the preview to a draft and undoes without saving", async () => {
+    setup({
+      tileAssistant: true,
+      cardDetail: makeDetail(),
+      search: { card: CARD_1, stage: "spec" },
+    });
+    state.snapshot = {
+      ...state.snapshot!,
+      cards: [makeSummary({ cardId: CARD_1, title: "Feature A" })],
+    };
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage spatialDefault />);
+    await screen.getByRole("button", { name: "Ask AI · Board renders" }).click();
+    const prompt = screen.getByRole("textbox", { name: "Ask AI" });
+    await prompt.fill("Specify the environment");
+    await screen.getByRole("button", { name: "Generate proposal" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Ask AI · Board renders locally" }))
+      .toBeVisible();
+    await screen.getByRole("tab", { name: /Plan/ }).click();
+    await screen.rerender(<WorkflowBoardPage spatialDefault />);
+    await prompt.fill("Use the remote one");
+    await screen.getByRole("button", { name: "Refine", exact: true }).click();
+    await screen.getByRole("tab", { name: /Spec/ }).click();
+    await screen.rerender(<WorkflowBoardPage spatialDefault />);
+    await expect
+      .element(screen.getByRole("button", { name: "Ask AI · Board renders remotely" }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Apply to draft" }).click();
+    await expect.element(screen.getByRole("button", { name: "Review draft" })).toBeVisible();
+    await screen.getByRole("button", { name: "Undo AI changes" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Ask AI · Board renders", exact: true }))
+      .toBeVisible();
+    expect(state.calls.map(([name]) => name)).toEqual([
+      "tile-propose",
+      "tile-propose",
+      "tile-validate",
+    ]);
+  });
+
+  it("uses a model override only until the tile conversation is dismissed", async () => {
+    setup({
+      tileAssistant: true,
+      cardDetail: makeDetail(),
+      search: { card: CARD_1, stage: "spec" },
+      providers: [
+        {
+          ...DEV_REPLAY_PROVIDER,
+          supportsTextGeneration: true,
+          models: [
+            ...DEV_REPLAY_PROVIDER.models,
+            { slug: "alternative", name: "Alternative", isCustom: true, capabilities: null },
+          ],
+        },
+      ],
+    });
+    state.snapshot = {
+      ...state.snapshot!,
+      cards: [makeSummary({ cardId: CARD_1, title: "Feature A" })],
+    };
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage spatialDefault />);
+    const open = screen.getByRole("button", { name: "Ask AI · Board renders", exact: true });
+    await open.click();
+    const picker = screen.getByRole("combobox", { name: "Model", exact: true });
+    await picker.selectOptions("alternative");
+    await screen.getByRole("textbox", { name: "Ask AI" }).fill("Specify the environment");
+    await screen.getByRole("button", { name: "Generate proposal" }).click();
+    await expect.element(screen.getByRole("button", { name: "Apply to draft" })).toBeVisible();
+    expect(state.calls[0]?.[1]).toMatchObject({
+      modelSelection: { instanceId: "devReplay", model: "alternative" },
+    });
+    await screen.getByRole("button", { name: "Discard", exact: true }).click();
+    await open.click();
+    await expect.element(picker).toHaveValue("dev-replay");
+    await expect
+      .element(screen.getByRole("button", { name: "Apply to draft" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("reviews and discards a proposed feature without creating a card", async () => {
+    setup({
+      tileAssistant: true,
+      cardDetail: makeDetail(),
+      search: { card: CARD_1, stage: "spec" },
+    });
+    state.snapshot = {
+      ...state.snapshot!,
+      cards: [makeSummary({ cardId: CARD_1, title: "Feature A" })],
+    };
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage spatialDefault />);
+    await screen.getByRole("button", { name: "Ask AI · Board renders" }).click();
+    await screen.getByRole("textbox", { name: "Ask AI" }).fill("Add feature");
+    await screen.getByRole("button", { name: "Generate proposal" }).click();
+    await screen.getByRole("button", { name: "Apply to draft" }).click();
+    await expect
+      .element(screen.getByPlaceholder("Feature or spec title"))
+      .toHaveValue("Daily counter");
+    await screen.getByRole("button", { name: "Discard feature draft" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Review new feature" }))
+      .not.toBeInTheDocument();
+    expect(state.calls.map(([name]) => name)).toEqual(["tile-propose", "tile-validate"]);
   });
 
   it("opens a planning tool on the map and preserves its session draft when closed", async () => {

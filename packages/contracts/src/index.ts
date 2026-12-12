@@ -118,3 +118,4 @@ export * from "./workflowBoardComponentAssurance.ts";
 export * from "./workflowBoardComponentAssuranceRpc.ts";
 
 export * from "./architecture.ts";
+export * from "./tileAssistant.ts";

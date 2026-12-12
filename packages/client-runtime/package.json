@@ -694,6 +694,10 @@
     "./state/architecture": {
       "types": "./src/state/architecture.ts",
       "default": "./src/state/architecture.ts"
+    },
+    "./state/tileAssistant": {
+      "types": "./src/state/tileAssistant.ts",
+      "default": "./src/state/tileAssistant.ts"
     }
   },
   "scripts": {

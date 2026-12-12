@@ -10,7 +10,6 @@ use legion_persistence::triage_session::{
     TriageEntry, WriteTriageSessionInput, describe_server_process, write_triage_session,
 };
 use legion_protocol::rpc_codec::RpcExit;
-use legion_providers::drivers::BUILTIN_DRIVER_SPECS;
 use legion_remote::secrets::{FileSecretStore, SecretRef};
 use legion_server_runtime::storage_cleanup::{
     OsCleanupGitStatusRunner, evaluate_and_clean_worktrees,
@@ -34,7 +33,7 @@ pub(crate) async fn dispatch(state: &Arc<AppState>, tag: &str, payload: Value) -
         "server.discoverSourceControl" => discover_source_control(payload).await,
         "server.checkSecretSource" => check_secret_source(state, payload),
         "server.prepareTriage" => prepare_triage(state),
-        "server.listTextGeneratorModels" => list_text_generator_models(),
+        "server.listTextGeneratorModels" => list_text_generator_models(state, payload).await,
         "server.checkOtlpEndpoint"
         | "server.signalProcess"
         | "server.reportClientActivity"
@@ -239,18 +238,15 @@ fn prepare_triage(state: &AppState) -> RpcExit {
     }
 }
 
-fn list_text_generator_models() -> RpcExit {
-    let models: Vec<Value> = BUILTIN_DRIVER_SPECS
-        .iter()
-        .filter(|spec| spec.supports_text_generation)
-        .map(|spec| {
-            json!({
-                "id": spec.slug,
-                "name": spec.display_name,
-            })
-        })
-        .collect();
-    RpcExit::Success {
-        value: json!({ "models": models }),
+async fn list_text_generator_models(state: &AppState, payload: Value) -> RpcExit {
+    match legion_server_runtime::tile_generator_models::list_models(
+        &state.paths.settings_path,
+        &payload,
+        state.runtime_http.managed_policy.as_ref(),
+    )
+    .await
+    {
+        Ok(value) => RpcExit::Success { value },
+        Err(detail) => rpc_fail_obj(json!({"_tag": "TextGeneratorError", "detail": detail})),
     }
 }

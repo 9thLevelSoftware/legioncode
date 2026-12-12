@@ -30,6 +30,7 @@ export interface ExtractedStageSpec {
 
 export interface WorkflowBoardSources {
   readonly repoRoot: string;
+  readonly tileAssistantPrompt: string;
   readonly mcpToolPrefix: string;
   readonly tools: ReadonlyArray<ExtractedMcpTool>;
   readonly workbenchTools: ReadonlyArray<ExtractedMcpTool>;
@@ -479,6 +480,10 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
 
   return {
     repoRoot,
+    tileAssistantPrompt: readSourceFile(
+      repoRoot,
+      "rust/crates/legion-server-runtime/src/tile_assistant/prompt.txt",
+    ),
     mcpToolPrefix,
     tools,
     workbenchTools,

@@ -32,7 +32,7 @@ import { WorkflowBoardProductDecisionLinks } from "./WorkflowBoardProductDecisio
 import { WorkflowBoardProductScopeChanges } from "./WorkflowBoardProductScopeChanges";
 import { WorkflowBoardDecisionProvenance } from "./WorkflowBoardDecisionProvenance";
 
-const EMPTY_TARGET: ProductTargetContent = {
+export const EMPTY_TARGET: ProductTargetContent = {
   title: "",
   purpose: "",
   users: [],

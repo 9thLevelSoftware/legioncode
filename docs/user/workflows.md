@@ -56,6 +56,18 @@ Use **New feature** to start work. In Spec or Plan, select an item’s header to
 
 On a supported native server, choose **Architecture** to explore folders, files and symbols. Analysis runs on the connected machine. Source links and inferred dependencies help you inspect a change, but unresolved imports and partial results can leave gaps. In a feature with a worktree, compare against its Git base, then choose **Refresh** after external edits. You can start a task from a file in Plan. To ask your linked agent to explain source, review the message draft and send it yourself.
 
+### Ask AI about a tile
+
+On web and desktop, choose **Ask AI** in a tile’s header or right-click the header. Describe what the tile should do and what it should connect to. You can also select a tile and choose **Ask AI** in the command palette.
+
+The connected environment runs the provider. The picker starts with the project’s [text generation model](./text-generation.md). Choosing another model here affects this conversation only. The selected provider receives project context across all four stages, including disconnected items, unsaved board drafts on this device and architecture information. It can request relevant source excerpts. Only use a provider you trust with that information.
+
+Choose **Generate proposal**. Select a proposed change to visit its stage. Green outlines mark additions, amber marks edits, and dashed green or red connections show proposed links or removals. Refine the proposal in place, discard it, or choose **Apply to draft**. For a new feature, review the prefilled form and confirm creation separately. Use **Undo AI changes** before making another edit to undo a draft update.
+
+Review and save the affected drafts in their editors. Save Spec before Plan and reconcile any draft marked stale. Asking about a running agent, source file or release can suggest related work. It cannot run commands, edit files, approve work or change evidence. This feature requires a supported native server with workflow operation and file read access.
+
+### Board view
+
 Choose **Board view** to use the four columns, completed shelf and card history. Drag between columns or use **Alt+ArrowRight** to advance and **Alt+ArrowLeft** to return work for revision. Choose **Map view** to go back.
 
 ## Spec

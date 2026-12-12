@@ -53,6 +53,9 @@ export function WorkflowBoardCreateCardDialog(props: {
   readonly maintenanceAvailable: boolean;
   readonly existingWorktreePaths: ReadonlyArray<string>;
   readonly onCreated: (cardId: WorkflowCardId) => void;
+  readonly initialDraft?: { readonly title: string; readonly brief: string };
+  readonly keepOpenAfterCreate?: boolean;
+  readonly onDiscardDraft?: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -71,12 +74,12 @@ export function WorkflowBoardCreateCardDialog(props: {
     projectId: props.projectId,
   });
 
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(props.initialDraft?.title ?? "");
   const [sourceType, setSourceType] = useState<WorkflowBoardSpecSourceType>("idea");
   const [intakeGoal, setIntakeGoal] = useState<WorkflowBoardIntakeGoal>("change");
   const effectiveIntakeGoal =
     intakeGoal === "maintenance" && !props.maintenanceAvailable ? "change" : intakeGoal;
-  const [brief, setBrief] = useState("");
+  const [brief, setBrief] = useState(props.initialDraft?.brief ?? "");
   const [briefPath, setBriefPath] = useState("");
   const [inputPathsText, setInputPathsText] = useState("");
   const [assistanceMode, setAssistanceMode] = useState<WorkflowBoardAssistanceMode>("balanced");
@@ -163,7 +166,7 @@ export function WorkflowBoardCreateCardDialog(props: {
     }
 
     resetForm();
-    props.onOpenChange(false);
+    if (!props.keepOpenAfterCreate) props.onOpenChange(false);
     props.onCreated(result.value.cardId);
   };
 
@@ -444,6 +447,16 @@ export function WorkflowBoardCreateCardDialog(props: {
             />
           </DialogPanel>
           <DialogFooter>
+            {props.onDiscardDraft ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={submitting}
+                onClick={props.onDiscardDraft}
+              >
+                <T>Discard feature draft</T>
+              </Button>
+            ) : null}
             <DialogClose render={<Button type="button" variant="outline" />}>
               <T>Cancel</T>
             </DialogClose>

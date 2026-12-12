@@ -318,7 +318,7 @@ mod tests {
         let v = serde_json::to_value(super::build_descriptor(env_id, Path::new("."), None))?;
         assert_eq!(v["orchestrationProtocolVersion"], 2);
         assert_eq!(v["databaseMigration"], super::BUILD_MIGRATION_HEAD);
-        for key in "shellThreadFamilies shellOlderSettled connectionProbe attachmentUploads vcsBranchStatus inlineMessageContext threadSettlement projectOrganization ignoredFileListing ignoredFileSearch environmentThemes commandOutputStreaming projectWorkflowBoard harnessWorkbench nativeArchitecture".split(' ') {
+        for key in "shellThreadFamilies shellOlderSettled connectionProbe attachmentUploads vcsBranchStatus inlineMessageContext threadSettlement projectOrganization ignoredFileListing ignoredFileSearch environmentThemes commandOutputStreaming projectWorkflowBoard harnessWorkbench nativeArchitecture nativeTileAssistant".split(' ') {
             assert_eq!(v["capabilities"][key], true, "missing capability {key}");
         }
         assert!(v["capabilities"]["fileAttachments"]["maxUploadBytes"].is_number());

@@ -142,7 +142,7 @@ impl ArchitectureService {
         })
     }
 
-    fn full_snapshot(
+    pub(crate) fn full_snapshot(
         &self,
         input: &ArchitectureSnapshotInput,
     ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
@@ -156,6 +156,14 @@ impl ArchitectureService {
             cache_dir: Some(self.cache_root.join(key)),
             ..AnalysisOptions::default()
         }
+    }
+
+    pub(crate) fn current_full_snapshot(
+        &self,
+        input: &ArchitectureSnapshotInput,
+    ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
+        let root = self.project_root(&input.project_id, input.card_id.as_ref())?;
+        cached_snapshot(&root, &self.analysis_options(&root), true)
     }
 
     pub fn impact(
@@ -248,7 +256,7 @@ impl ArchitectureService {
         Ok(legion_architecture::lookup(&snapshot, &input.node_id))
     }
 
-    fn project_root(
+    pub(crate) fn project_root(
         &self,
         project_id: &ProjectId,
         card_id: Option<&WorkflowCardId>,

@@ -14,7 +14,16 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, ChevronRightIcon, ExpandIcon, PinIcon, XIcon } from "lucide-react";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../../ui/tooltip";
+import { readLocalApi } from "../../../localApi";
+import {
+  BotIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ExpandIcon,
+  PinIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { StageEdge } from "@legioncode/client-runtime/stage-graph";
 import type { Box, CanvasLayout } from "./stageCanvas.logic";
@@ -33,6 +42,8 @@ export interface VisualNode {
   editable?: boolean | undefined;
   connect?: boolean | undefined;
   canFold?: boolean | undefined;
+  ask?: (() => void) | undefined;
+  proposal?: "create" | "edit" | undefined;
   activate: () => void;
 }
 export type CanvasNode = Node<
@@ -56,6 +67,7 @@ function Entry({ data, selected }: NodeProps<CanvasNode>) {
     <div
       data-stage-entry=""
       data-tone={entry.tone}
+      data-proposal={entry.proposal}
       data-focus={selected || entry.accent}
       data-tool={tool}
       data-small={small && !tool}
@@ -64,10 +76,39 @@ function Entry({ data, selected }: NodeProps<CanvasNode>) {
       {tool && !folded ? (
         <NodeResizer isVisible={selected && !pinned} minWidth={340} minHeight={240} />
       ) : null}
-      <div data-stage-grip="">
+      <div
+        data-stage-grip=""
+        onContextMenu={(event) => {
+          const ask = entry.ask;
+          const api = readLocalApi();
+          if (!ask || !api) return;
+          event.preventDefault();
+          event.stopPropagation();
+          void api.contextMenu
+            .show([{ id: "ask", label: gt("Ask AI") }], { x: event.clientX, y: event.clientY })
+            .then((id) => {
+              if (id === "ask") ask();
+            });
+        }}
+      >
         {entry.icon}
         <span className="min-w-0 flex-1 truncate">{tool ? entry.label : entry.category}</span>
         {entry.state ? <span className="max-w-28 truncate">{entry.state}</span> : null}
+        {entry.ask ? (
+          <span className="nodrag flex">
+            <Tooltip>
+              <TooltipTrigger
+                type="button"
+                aria-label={gt("Ask AI") + " · " + entry.label}
+                data-ask-tile={selected ? "selected" : "available"}
+                onClick={entry.ask}
+              >
+                <BotIcon />
+              </TooltipTrigger>
+              <TooltipPopup>{gt("Ask AI")}</TooltipPopup>
+            </Tooltip>
+          </span>
+        ) : null}
         {entry.canFold || tool ? (
           <button
             type="button"
@@ -171,6 +212,8 @@ function initialPositions(topology: string): Record<string, Box> {
 export function StageCanvas(props: {
   entries: VisualNode[];
   proposed: ReadonlySet<string>;
+  edgePreview: ReadonlyMap<string, boolean>;
+  focusTarget: { id: string } | null;
   edges: readonly StageEdge[];
   layout: CanvasLayout;
   onChange: (patch: Partial<CanvasLayout>) => void;
@@ -247,6 +290,12 @@ export function StageCanvas(props: {
     if (!ready || !flow || (oldLayout.current && props.arrange === 0)) return;
     void flow.fitView({ padding: 0.18, maxZoom: 1, minZoom: 0.18 });
   }, [flow, ready, props.arrange]);
+  const focusTarget = props.focusTarget;
+  // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- fit the requested preview tile after the layout worker positions it
+  useEffect(() => {
+    if (ready && flow && focusTarget)
+      void flow.fitView({ nodes: [{ id: focusTarget.id }], maxZoom: 1, padding: 0.25 });
+  }, [ready, flow, focusTarget]);
   const toggle = (key: "pinned" | "collapsed", id: string) =>
     onChange({
       [key]: layout[key].includes(id) ? layout[key].filter((x) => x !== id) : [...layout[key], id],
@@ -297,6 +346,7 @@ export function StageCanvas(props: {
       nodeTypes={types}
       defaultViewport={layout.viewport ?? { x: 60, y: 100, zoom: 0.9 }}
       edges={edges.map((e) => {
+        const preview = props.edgePreview.get(JSON.stringify([e.source, e.target, e.kind]));
         const highlighted = e.source === props.selected || e.target === props.selected;
         return {
           id:
@@ -308,12 +358,20 @@ export function StageCanvas(props: {
           data: { kind: e.kind },
           markerEnd: { type: MarkerType.ArrowClosed },
           style: {
-            stroke: highlighted ? "var(--primary)" : "var(--muted-foreground)",
-            strokeWidth: highlighted ? 2.2 : 1.3,
-            opacity: highlighted ? 1 : 0.55,
-            strokeDasharray: props.proposed.has(JSON.stringify([e.source, e.target]))
-              ? "6 4"
-              : undefined,
+            stroke:
+              preview !== undefined
+                ? preview
+                  ? "var(--map-red)"
+                  : "var(--map-green)"
+                : highlighted
+                  ? "var(--primary)"
+                  : "var(--muted-foreground)",
+            strokeWidth: preview !== undefined || highlighted ? 2.2 : 1.3,
+            opacity: preview !== undefined || highlighted ? 1 : 0.55,
+            strokeDasharray:
+              preview !== undefined || props.proposed.has(JSON.stringify([e.source, e.target]))
+                ? "6 4"
+                : undefined,
           },
         };
       })}
@@ -353,7 +411,11 @@ export function StageCanvas(props: {
       onPaneClick={() => props.onSelect(null)}
       onConnect={(c) => props.onConnect(c.source, c.target, false)}
       onEdgeDoubleClick={(_, e) => {
-        if (e.data?.kind === "depends") props.onConnect(e.source, e.target, true);
+        if (
+          e.data?.kind === "depends" &&
+          !props.edgePreview.has(JSON.stringify([e.source, e.target, e.data.kind]))
+        )
+          props.onConnect(e.source, e.target, true);
       }}
       minZoom={0.08}
       maxZoom={2}

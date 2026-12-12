@@ -16339,5 +16339,53 @@
   "54021f0caf97584b": "Fit view",
   "8b0bf3abf72064d8": "Analyzing project architecture…",
   "83eadbfe4a8c9863": "Partial results",
-  "662b8c9ad82a7012": "No results"
+  "662b8c9ad82a7012": "No results",
+  "e46d2f07ab50f3f9": "Ask AI",
+  "dc0dd92f67a3c0b0": "Discard feature draft",
+  "f5f78a105faecfba": "Undo AI changes",
+  "0df2fa10ab5367a3": "Review new feature",
+  "a09545c3e39b9891": "New",
+  "afc51250e6693797": "Drafts changed. Refine the proposal before applying it.",
+  "43061785527d222d": "These changes conflict with the current draft or workflow. Refine the proposal.",
+  "c291bdeadbb22b96": "Disconnect",
+  "bf5602410d695db3": "Discard",
+  "7c21f9235b5ce0e0": "Select provider",
+  "a47be87fbe9db3b2": "Refine this proposal…",
+  "b0b89b54e74bdeb4": "Describe this tile…",
+  "d34d1aca68847c45": "Refine",
+  "426a157543260450": "Generate proposal",
+  "d8129695cfaf800b": "Apply to draft",
+  "7e0d563acd9b57d6": "Ask AI",
+  "97fdbf397749ec6c": "Previous requests",
+  "af54881058b20812": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " nodes · ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " links ·",
+    " ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " unconnected"
+  ],
+  "c5eec0dd84c3b47d": "Applying only updates drafts. Save Spec before Plan, then review stale drafts. Saving scope changes can invalidate approvals and evidence.",
+  "4d608ff0381a36d4": "Describe this tile and what it should connect to. The selected provider can see all stages, project drafts and relevant source excerpts.",
+  "a118e920e467f82a": "Choose an available text generation model in Settings → Providers.",
+  "4ded69266072369e": "Working…",
+  "d8baf368df25badb": "Preparing draft…",
+  "9a23f32ac0f76249": "Apply remaining draft",
+  "aeace0319030f69b": "Finish feature draft",
+  "34331df5b367c62b": "The feature has been created. Apply its remaining proposed requirements and tasks to the draft.",
+  "37cc7bf53b68090c": "Could not apply the remaining feature draft. Review the feature and retry.",
+  "b5fb3b15f8a81866": "Discard remaining draft"
 }

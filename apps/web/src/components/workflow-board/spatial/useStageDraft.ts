@@ -29,6 +29,7 @@ export function useStageDraft(props: StageWorkspaceProps) {
     design: editing,
     setDesign,
     product: local,
+    features,
     setProduct,
   } = useWorkflowBoardAuthoringDrafts(environmentId, projectId);
   const [plan, setPlan] = useFeatureDraft(environmentId, projectId, card?.cardId ?? "", "plan");
@@ -50,17 +51,23 @@ export function useStageDraft(props: StageWorkspaceProps) {
   const persisted = projectStageGraph(props);
   const graph = projectStageGraph({
     ...props,
+    cards: props.cards.map((item) => {
+      const title = features[item.cardId]?.spec?.title;
+      return title === undefined ? item : { ...item, title };
+    }),
     card: card
       ? {
           ...card,
-          ...(stage === "spec" && spec
+          ...(spec
             ? { title: spec.title, spec: { ...card.spec, acceptanceCriteria: criteria } }
             : {}),
-          ...(stage === "plan" ? { tasks } : {}),
+          ...(stage === "plan" && plan
+            ? { tasks, checks: plan.checks, acMappings: plan.acMappings }
+            : {}),
         }
       : null,
     designDraft: editing?.content,
-    targetDraft: stage === "spec" ? target : undefined,
+    targetDraft: stage === "spec" || local?.dirty ? target : undefined,
   });
   const allowed = (kind: Item["kind"]) => {
     switch (kind) {

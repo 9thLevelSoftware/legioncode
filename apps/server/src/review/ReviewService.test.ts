@@ -1,7 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { createDirectoryLink } from "@legioncode/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ProjectId } from "@legioncode/contracts";
@@ -148,9 +150,10 @@ describe("ReviewService", () => {
       );
       assert.strictEqual(result.cwd, previous);
 
+      const root = (yield* Path.Path).parse(outsideRoot).root;
       const rootLink = `${baseDir}/root-link`;
-      yield* fs.symlink("/", rootLink);
-      for (const worktreesDirectory of ["/", rootLink]) {
+      yield* Effect.promise(() => createDirectoryLink(root, rootLink));
+      for (const worktreesDirectory of [root, rootLink]) {
         const error = yield* Effect.gen(function* () {
           const review = yield* ReviewService.ReviewService;
           return yield* review.getDiffPreview({ cwd: outsideRoot }).pipe(Effect.flip);
@@ -253,7 +256,7 @@ describe("ReviewService", () => {
         yield* fs.makeTempDirectoryScoped({ prefix: "legion-review-worktrees-" }),
       );
       const checkout = yield* fs.makeTempDirectoryScoped({ prefix: "legion-review-checkout-" });
-      yield* fs.symlink(checkout, `${managed}/feature`);
+      yield* Effect.promise(() => createDirectoryLink(checkout, `${managed}/feature`));
 
       const result = yield* Effect.gen(function* () {
         const review = yield* ReviewService.ReviewService;

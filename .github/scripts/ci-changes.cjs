@@ -14,6 +14,8 @@ const INERT = [
 
 // Shared test setup and vendored mobile dependencies affect every package.
 const RUNS_EVERYTHING = [
+  /^packages\/contracts\//,
+  /^\.github\/(?:scripts\/ci-|actions\/ci-changes|workflows\/ci\.yml)/,
   /^packages\/shared\/src\/(HostProcess|testing\/(longTempDir|providerEnv|gitEnv|gitRepositoryEnv))\.ts$/,
   /^apps\/mobile\/deps\//,
 ];
@@ -193,7 +195,7 @@ function decide(files, packages, full) {
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
       test_web: has("@legioncode/web"),
-      test_server: has("legioncode"),
+      test_server: has("legioncode") || rust,
       rust: everything || rust,
       js_checks:
         everything ||

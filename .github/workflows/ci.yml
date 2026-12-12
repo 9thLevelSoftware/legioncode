@@ -187,9 +187,9 @@ jobs:
   rust_cutover:
     name: Rust Dist, Cutover & CLI Smoke
     needs: [changes]
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && (needs.changes.outputs.rust != 'false' || needs.changes.outputs.test_server == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 100
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -283,6 +283,42 @@ jobs:
           node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$RUST_VERSION" --output-dir release-assets
           node scripts/smoke-cli-archive.ts --archive "release-assets/legioncode-${RUST_VERSION}-linux-x64.tar.gz" --expect-version "$RUST_VERSION"
 
+      - name: Run server suite against the staged native build
+        if: needs.changes.outputs.test_server == 'true'
+        working-directory: apps/server
+        run: vp run --no-cache test
+
+  application_tests:
+    name: Application and package tests
+    needs: [changes]
+    if: ${{ !cancelled() && (needs.changes.outputs.test == 'true' || needs.changes.outputs.test_web == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/legion-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup workspace dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Install Chromium
+        if: needs.changes.outputs.test_web == 'true'
+        working-directory: apps/web
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Run selected workspace tests
+        env:
+          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
+          INCLUDE_PACKAGES: ${{ needs.changes.outputs.test }}
+          INCLUDE_WEB: ${{ needs.changes.outputs.test_web }}
+        run: node .github/scripts/ci-test-packages.cjs
+
   js_checks:
     name: Workspace & Bridge Checks
     needs: [changes]
@@ -326,7 +362,7 @@ jobs:
   check:
     name: Check
     if: ${{ always() }}
-    needs: [changes, rust_hygiene, rust_test, rust_cutover, js_checks]
+    needs: [changes, rust_hygiene, rust_test, rust_cutover, js_checks, application_tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -339,7 +375,8 @@ jobs:
             | {
                 rust_hygiene: ["rust"],
                 rust_test: ["rust"],
-                rust_cutover: ["rust"],
+                rust_cutover: ["rust", "test_server"],
+                application_tests: ["test", "test_web"],
                 js_checks: ["js_checks", "typecheck", "release_smoke"]
               } as $mapped
             | all(to_entries[];

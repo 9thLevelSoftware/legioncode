@@ -266,7 +266,9 @@ jobs:
         run: node rust/scripts/build-dist.mjs
 
       - name: Smoke test WASM and Worker surfaces
-        run: node rust/scripts/smoke-wasm-surfaces.mjs
+        run: |
+          node rust/scripts/smoke-wasm-surfaces.mjs
+          node --test rust/scripts/cloudflare-workers/worker_runtime.test.mjs rust/scripts/distribution_staging.test.mjs
 
       - name: Verify Rust cutover checks
         run: bash rust/cutover.sh verify

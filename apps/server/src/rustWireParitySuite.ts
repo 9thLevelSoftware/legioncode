@@ -408,32 +408,22 @@ export async function runFullRpcAndProviderParityChecks(
 
   // 1. Verify 100% WsRpcGroup.requests coverage across all methods.
   const fixtures = buildWsRpcFixtures(ctx);
-  assert.strictEqual(
-    Object.keys(fixtures).length,
-    rpcEntries.length,
-    "Fixture map must match WsRpcGroup.requests count",
-  );
-
-  const tested = new Set<string>();
-  for (const [tag] of rpcEntries) {
-    const spec = fixtures[tag];
-    assert.isDefined(spec, `Missing fixture for WsRpcGroup method "${tag}"`);
-    assertValidPayload(tag, spec.payload);
-    tested.add(tag);
-  }
-  assert.strictEqual(tested.size, rpcEntries.length);
-
-  // Execute in fixture order (CRUD dependencies line up: upsert before delete, open before close).
-  // Collect all mismatches in a single pass so every Rust schema drift is surfaced at once.
-  let seq = 0;
   const entryMap = new Map(rpcEntries);
   const sweepErrors: string[] = [];
+  for (const [tag] of rpcEntries) {
+    if (!Object.hasOwn(fixtures, tag)) sweepErrors.push("Missing fixture for " + tag);
+  }
+  let seq = 0;
   for (const [tag, spec] of Object.entries(fixtures)) {
     const rpcDef = entryMap.get(tag);
-    assert.isDefined(rpcDef);
+    if (!rpcDef) {
+      sweepErrors.push("Obsolete fixture for " + tag);
+      continue;
+    }
     const reqId = `sweep-${++seq}-${tag}`;
     try {
-      if (isStreamEntry(rpcDef!)) {
+      assertValidPayload(tag, spec.payload);
+      if (isStreamEntry(rpcDef)) {
         const probeId = `probe-${seq}-${tag}`;
         await runSingleStreamParity(rpc, reqId, probeId, tag, spec);
       } else {
@@ -527,7 +517,8 @@ export async function runFullRpcAndProviderParityChecks(
       action: "step",
       answers: unresolvedIds.map((decisionId) => ({
         decisionId,
-        action: "recommend",
+        action: "edit",
+        answer: "Use an isolated workspace with journaled writes and a single delivery task.",
       })),
     });
     const exploreAnswered = getCompiledCodecs("workflowBoard.exploreStep").decodeSuccess(

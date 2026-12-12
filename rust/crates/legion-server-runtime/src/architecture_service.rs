@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -100,12 +101,34 @@ impl ArchitectureRequestError {
 pub struct ArchitectureService {
     db: Arc<Mutex<Connection>>,
     cache_root: PathBuf,
+    cancellation: Option<Arc<AtomicBool>>,
 }
 
 impl ArchitectureService {
     #[must_use]
     pub fn new(db: Arc<Mutex<Connection>>, cache_root: PathBuf) -> Self {
-        Self { db, cache_root }
+        Self {
+            db,
+            cache_root,
+            cancellation: None,
+        }
+    }
+
+    pub(crate) fn with_cancellation(mut self, cancellation: Arc<AtomicBool>) -> Self {
+        self.cancellation = Some(cancellation);
+        self
+    }
+
+    pub(crate) fn current_root_snapshot(
+        &self,
+        root: &Path,
+    ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
+        cached_snapshot_cancellable(
+            root,
+            &self.analysis_options(root),
+            true,
+            self.cancellation.as_deref(),
+        )
     }
 
     pub fn refresh(
@@ -156,14 +179,6 @@ impl ArchitectureService {
             cache_dir: Some(self.cache_root.join(key)),
             ..AnalysisOptions::default()
         }
-    }
-
-    pub(crate) fn current_full_snapshot(
-        &self,
-        input: &ArchitectureSnapshotInput,
-    ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
-        let root = self.project_root(&input.project_id, input.card_id.as_ref())?;
-        cached_snapshot(&root, &self.analysis_options(&root), true)
     }
 
     pub fn impact(
@@ -330,43 +345,103 @@ struct CachedSnapshot {
     captured: Instant,
 }
 
+type SnapshotKey = (PathBuf, Option<PathBuf>);
+type RootSnapshot = Arc<Mutex<Option<CachedSnapshot>>>;
+
+fn root_snapshot(key: SnapshotKey) -> Result<RootSnapshot, ArchitectureRequestError> {
+    static SNAPSHOTS: OnceLock<Mutex<BTreeMap<SnapshotKey, RootSnapshot>>> = OnceLock::new();
+    let mut roots = SNAPSHOTS
+        .get_or_init(|| Mutex::new(BTreeMap::new()))
+        .lock()
+        .map_err(|error| ArchitectureRequestError::new("internal_error", error.to_string()))?;
+    if roots.len() >= 4 && !roots.contains_key(&key) {
+        let unused = roots
+            .iter()
+            .filter(|(_, value)| Arc::strong_count(value) == 1)
+            .filter_map(|(key, value)| {
+                value.try_lock().ok().map(|cached| {
+                    (
+                        key.clone(),
+                        cached.as_ref().map(|snapshot| snapshot.captured),
+                    )
+                })
+            })
+            .min_by_key(|(_, captured)| *captured)
+            .map(|(key, _)| key);
+        if let Some(unused) = unused {
+            roots.remove(&unused);
+        }
+    }
+    Ok(Arc::clone(
+        roots
+            .entry(key)
+            .or_insert_with(|| Arc::new(Mutex::new(None))),
+    ))
+}
+
 fn cached_snapshot(
     root: &Path,
     options: &AnalysisOptions,
     force: bool,
 ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
-    type SnapshotCache = BTreeMap<(PathBuf, Option<PathBuf>), CachedSnapshot>;
-    static SNAPSHOTS: OnceLock<Mutex<SnapshotCache>> = OnceLock::new();
-    let key = (root.to_path_buf(), options.cache_dir.clone());
-    let mut snapshots = SNAPSHOTS
-        .get_or_init(|| Mutex::new(BTreeMap::new()))
+    cached_snapshot_cancellable(root, options, force, None)
+}
+
+fn cached_snapshot_cancellable(
+    root: &Path,
+    options: &AnalysisOptions,
+    force: bool,
+    cancellation: Option<&AtomicBool>,
+) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
+    let requested = Instant::now();
+    let cancelled = || cancellation.is_some_and(|flag| flag.load(Ordering::Relaxed));
+    if cancelled() {
+        return Err(ArchitectureRequestError::new(
+            "cancelled",
+            "Architecture analysis was cancelled",
+        ));
+    }
+    let state = root_snapshot((root.to_path_buf(), options.cache_dir.clone()))?;
+    let mut cached = state
         .lock()
         .map_err(|error| ArchitectureRequestError::new("internal_error", error.to_string()))?;
-    if !force
-        && let Some(cached) = snapshots.get(&key)
-        && cached.captured.elapsed() < Duration::from_secs(30)
+    if cancelled() {
+        return Err(ArchitectureRequestError::new(
+            "cancelled",
+            "Architecture analysis was cancelled",
+        ));
+    }
+    if let Some(snapshot) = cached.as_ref()
+        && ((!force && snapshot.captured.elapsed() < Duration::from_secs(30))
+            || snapshot.captured >= requested)
     {
-        return Ok(Arc::clone(&cached.snapshot));
+        return Ok(Arc::clone(&snapshot.snapshot));
     }
     let snapshot = Arc::new(
-        legion_architecture::analyze(root, options)
+        legion_architecture::analyze_with_cancellation(root, options, &cancelled)
             .map_err(|error| ArchitectureRequestError::new("analysis_failed", error.to_string()))?,
     );
-    if snapshots.len() >= 4
-        && !snapshots.contains_key(&key)
-        && let Some(oldest) = snapshots
-            .iter()
-            .min_by_key(|(_, value)| value.captured)
-            .map(|(key, _)| key.clone())
-    {
-        snapshots.remove(&oldest);
-    }
-    snapshots.insert(
-        key,
-        CachedSnapshot {
-            snapshot: Arc::clone(&snapshot),
-            captured: Instant::now(),
-        },
-    );
+    *cached = Some(CachedSnapshot {
+        snapshot: Arc::clone(&snapshot),
+        captured: Instant::now(),
+    });
     Ok(snapshot)
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    #[test]
+    fn workspace_analysis_locks_are_independent() -> Result<(), Box<dyn std::error::Error>> {
+        let temporary = tempfile::tempdir()?;
+        let first = root_snapshot((temporary.path().join("first"), None)).map_err(|e| e.message)?;
+        let locked = first.lock().map_err(|_| "first lock")?;
+        let same = root_snapshot((temporary.path().join("first"), None)).map_err(|e| e.message)?;
+        assert!(Arc::ptr_eq(&first, &same));
+        let second =
+            root_snapshot((temporary.path().join("second"), None)).map_err(|e| e.message)?;
+        assert!(second.try_lock().is_ok());
+        drop(locked);
+        Ok(())
+    }
 }

@@ -521,8 +521,7 @@ fn typescript_aliases(
         };
         let base = base_pattern
             .captures(&content)
-            .map(|c| c[1].to_owned())
-            .unwrap_or_default();
+            .map_or_else(String::new, |c| c[1].to_owned());
         let Some(paths) = paths_pattern.captures(&content) else {
             continue;
         };

@@ -470,7 +470,7 @@ fn assert_observed_package_manifest(
 
 #[tokio::test]
 async fn m2_non_ui_wireframes_skip_manual_fallback_and_start_spec_stage() -> TestResult {
-    let (_tmp, _orch, board, _repo_str) = setup_m2_board()?;
+    let (_tmp, orch, board, _repo_str) = setup_m2_board()?;
     let created = board.create_card(&WorkflowBoardCreateCardInput {
         project_id: ProjectId::new("proj-board-1")?,
         title: "Non-UI Direct Card".to_owned(),
@@ -513,7 +513,7 @@ async fn m2_non_ui_wireframes_skip_manual_fallback_and_start_spec_stage() -> Tes
 
     let spec_started = board
         .start_stage(&WorkflowBoardStartStageInput {
-            card_id: cid,
+            card_id: cid.clone(),
             expected_revision: fallback.revision,
             stage: WorkflowBoardStageRunStage::Spec,
             task_id: None,
@@ -528,6 +528,60 @@ async fn m2_non_ui_wireframes_skip_manual_fallback_and_start_spec_stage() -> Tes
         .await?;
     assert_eq!(spec_started.stage, WorkflowBoardStageRunStage::Spec);
     assert!(!spec_started.resumed);
+    for (status, stage) in [
+        ("paused", "spec"),
+        ("completed", "ship"),
+        ("shipped", "ship"),
+    ] {
+        {
+            let conn = orch.sink().db().lock().map_err(|_| "db lock")?;
+            conn.execute(
+                "UPDATE workflow_board_cards SET status=?2,stage=?3 WHERE card_id=?1",
+                rusqlite::params![cid.as_str(), status, stage],
+            )?;
+        }
+        let request = serde_json::from_value(serde_json::json!({
+            "cardId":cid,"expectedRevision":spec_started.revision,"stage":"spec",
+            "stableLaunchKey":format!("lifecycle-{status}-{stage}"),"modelSelection":replay_model(),
+            "runtimeMode":"approval-required","interactionMode":"default","workspaceStrategy":{"type":"root"}
+        }))?;
+        let error = board
+            .start_stage(&request)
+            .await
+            .expect_err("authoring needs explicit resume or return");
+        assert_eq!(
+            error.code,
+            WorkflowBoardRequestErrorCode::InvalidStageTransition
+        );
+    }
+    {
+        let conn = orch.sink().db().lock().map_err(|_| "db lock")?;
+        conn.execute(
+            "UPDATE workflow_board_cards SET status='active',stage='spec' WHERE card_id=?1",
+            [cid.as_str()],
+        )?;
+        conn.execute("UPDATE workflow_board_stage_runs SET status='completed',ended_at='2026-12-12T00:00:00Z' WHERE id=?1", [spec_started.stage_run_id.as_str()])?;
+    }
+    let key: String = orch.sink().db().lock().map_err(|_| "db lock")?.query_row(
+        "SELECT stable_launch_key FROM workflow_board_stage_runs WHERE id=?1",
+        [spec_started.stage_run_id.as_str()],
+        |row| row.get(0),
+    )?;
+    let error = board.start_stage(&serde_json::from_value(serde_json::json!({
+        "cardId":cid,"expectedRevision":spec_started.revision,"stage":"spec",
+        "stableLaunchKey":key,"modelSelection":replay_model(),
+        "runtimeMode":"approval-required","interactionMode":"default","workspaceStrategy":{"type":"root"}
+    }))?).await.expect_err("ended keys must not reopen their stage attempt");
+    assert_eq!(
+        error.code,
+        WorkflowBoardRequestErrorCode::InvalidStageTransition
+    );
+    let status: String = orch.sink().db().lock().map_err(|_| "db lock")?.query_row(
+        "SELECT status FROM workflow_board_stage_runs WHERE id=?1",
+        [spec_started.stage_run_id.as_str()],
+        |row| row.get(0),
+    )?;
+    assert_eq!(status, "completed");
     Ok(())
 }
 

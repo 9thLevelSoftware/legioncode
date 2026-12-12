@@ -15,7 +15,7 @@ pub fn compare(
 ) -> Result<ArchitectureComparison, ArchitectureError> {
     let root = root.canonicalize()?;
     let source = GitSource::open(&root, baseline, options)?;
-    let current = analyze_data(&root, options, &mut |_| {})?;
+    let current = analyze_data(&root, options, &mut |_| {}, &|| false)?;
     compare_data(&root, source, &current, options)
 }
 

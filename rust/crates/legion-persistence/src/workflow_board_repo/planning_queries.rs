@@ -2,7 +2,6 @@
 
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
-use super::cards::load_card_detail_inner;
 use super::types_m2::{
     AcEvidenceRow, CardPlanningDetail, ChallengeRow, DecisionRow, ExplorationRoundRow,
     PlanDesignRow, PlannedCheckRow, TaskContractRow,
@@ -186,7 +185,15 @@ pub(crate) fn load_card_planning_detail_inner(
     conn: &Connection,
     card_id: &str,
 ) -> Result<CardPlanningDetail, WorkflowBoardRepoError> {
-    let card_detail = load_card_detail_inner(conn, card_id)?;
+    load_card_planning_detail_with_history(conn, card_id, true)
+}
+
+pub(crate) fn load_card_planning_detail_with_history(
+    conn: &Connection,
+    card_id: &str,
+    include_history: bool,
+) -> Result<CardPlanningDetail, WorkflowBoardRepoError> {
+    let card_detail = super::cards::load_card_detail_with_history(conn, card_id, include_history)?;
     let exploration_rounds = query_vec(
         conn,
         "SELECT id, card_id, round_index, status, decision_ids_json, pending_continue_prompt,

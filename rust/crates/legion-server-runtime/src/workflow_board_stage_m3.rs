@@ -484,13 +484,11 @@ fn finalize_execute_stage_claim(
         let newly_materialized = if let Some(ref wt) = wt_path
             && !wt.trim().is_empty()
         {
-            let created =
-                set_card_worktree_if_unset(&conn, card_id, wt, branch.as_deref(), &done_iso)
-                    .unwrap_or(false);
-            if created {
-                copy_card_dir_if_new_worktree(prep_card_dir, Path::new(wt), card_id);
+            if detail.card.worktree_path.is_none() {
+                copy_card_dir_if_new_worktree(prep_card_dir, Path::new(wt), card_id)?;
             }
-            created
+            set_card_worktree_if_unset(&conn, card_id, wt, branch.as_deref(), &done_iso)
+                .map_err(map_repo_err)?
         } else {
             false
         };

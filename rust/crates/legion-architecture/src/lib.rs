@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod comparison;
 mod discovery;
 mod git_source;
@@ -28,6 +30,8 @@ pub enum ArchitectureError {
     NotDirectory,
     #[error("Architecture baseline is unavailable: {0}")]
     Baseline(String),
+    #[error("Architecture analysis was cancelled")]
+    Cancelled,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -51,7 +55,16 @@ pub fn analyze_with_progress(
     options: &AnalysisOptions,
     mut progress: impl FnMut(AnalysisProgress),
 ) -> Result<ArchitectureSnapshot, ArchitectureError> {
-    let data = analyze_data(root, options, &mut progress)?;
+    let data = analyze_data(root, options, &mut progress, &|| false)?;
+    Ok(scope_snapshot(&data.snapshot, options.scope.as_deref()))
+}
+
+pub fn analyze_with_cancellation(
+    root: &Path,
+    options: &AnalysisOptions,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ArchitectureSnapshot, ArchitectureError> {
+    let data = analyze_data(root, options, &mut |_| {}, cancelled)?;
     Ok(scope_snapshot(&data.snapshot, options.scope.as_deref()))
 }
 
@@ -66,7 +79,11 @@ fn analyze_data(
     root: &Path,
     options: &AnalysisOptions,
     progress: &mut impl FnMut(AnalysisProgress),
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<AnalysisData, ArchitectureError> {
+    if cancelled() {
+        return Err(ArchitectureError::Cancelled);
+    }
     let root = root.canonicalize()?;
     if !root.is_dir() {
         return Err(ArchitectureError::NotDirectory);
@@ -86,7 +103,10 @@ fn analyze_data(
         files,
         all_files,
         git_hashes,
-    } = discovery::discover(&root, options, previous.as_ref(), progress);
+    } = discovery::discover(&root, options, previous.as_ref(), progress, cancelled);
+    if cancelled() {
+        return Err(ArchitectureError::Cancelled);
+    }
     let source_revision = hash(&serde_json::to_vec(&all_files).expect("file hashes serialize"));
     progress(AnalysisProgress {
         phase: "resolving".to_owned(),
@@ -95,6 +115,9 @@ fn analyze_data(
     });
     let mut snapshot = build_snapshot(&root, &all_files, &files, source_revision, coverage);
     resolver::connect(&root, &files, &mut snapshot);
+    if cancelled() {
+        return Err(ArchitectureError::Cancelled);
+    }
     if let Some(path) = cache_path {
         // Cache files are disposable; cache write failures must not hide a valid analysis.
         #[derive(Serialize)]
@@ -427,5 +450,32 @@ pub fn impact(snapshot: &ArchitectureSnapshot, changed_paths: &[String]) -> Arch
         changed_node_ids: changed.into_iter().collect(),
         affected_node_ids: affected.into_iter().collect(),
         unresolved_paths: unresolved.into_iter().collect(),
+    }
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    #[test]
+    fn cancelled_analysis_never_publishes_partial_results() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let temporary = tempfile::tempdir()?;
+        fs::write(temporary.path().join("input.ts"), "export const value = 1;")?;
+        let options = AnalysisOptions {
+            cache_dir: Some(temporary.path().join("cache")),
+            ..Default::default()
+        };
+        let checkpoints = std::cell::Cell::new(0usize);
+        let cancelled = analyze_with_cancellation(temporary.path(), &options, &|| {
+            checkpoints.set(checkpoints.get() + 1);
+            checkpoints.get() > 2
+        });
+        assert!(matches!(cancelled, Err(ArchitectureError::Cancelled)));
+        assert!(!options.cache_dir.as_ref().ok_or("cache")?.exists());
+        assert_eq!(
+            analyze(temporary.path(), &options)?.coverage.analyzed_files,
+            1
+        );
+        Ok(())
     }
 }

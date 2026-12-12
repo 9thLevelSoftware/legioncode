@@ -3,7 +3,6 @@
 use rusqlite::{Connection, Row, params};
 
 use super::cli_import::get_cli_import_by_card;
-use super::planning_queries::load_card_planning_detail_inner;
 use super::ship_blockers::compute_ship_blockers_from_detail;
 use super::types_m3::{
     AmendmentRow, CardExecutionDetail, CheckReceiptRow, ContractViolationRow, DeliveryReceiptRow,
@@ -226,7 +225,19 @@ pub(crate) fn load_card_execution_detail_inner(
     conn: &Connection,
     card_id: &str,
 ) -> Result<CardExecutionDetail, WorkflowBoardRepoError> {
-    let planning = load_card_planning_detail_inner(conn, card_id)?;
+    load_card_execution_detail_with_history(conn, card_id, true)
+}
+
+fn load_card_execution_detail_with_history(
+    conn: &Connection,
+    card_id: &str,
+    include_history: bool,
+) -> Result<CardExecutionDetail, WorkflowBoardRepoError> {
+    let planning = super::planning_queries::load_card_planning_detail_with_history(
+        conn,
+        card_id,
+        include_history,
+    )?;
     let contract_violations = query_vec(
         conn,
         "SELECT id, card_id, task_id, stage_run_id, thread_id, workflow_run_id, card_revision,
@@ -324,4 +335,12 @@ pub fn get_card_execution_detail(
 ) -> Result<CardExecutionDetail, WorkflowBoardRepoError> {
     let card_id = require_non_empty(card_id, "card_id")?;
     load_card_execution_detail_inner(conn, card_id)
+}
+
+/// Loads the current card aggregate without the revision ledger discarded by tile context.
+pub fn get_card_execution_context(
+    conn: &Connection,
+    card_id: &str,
+) -> Result<CardExecutionDetail, WorkflowBoardRepoError> {
+    load_card_execution_detail_with_history(conn, require_non_empty(card_id, "card_id")?, false)
 }

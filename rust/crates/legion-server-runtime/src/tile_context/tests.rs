@@ -123,6 +123,12 @@ fn tile_context_reads_without_reconciling_and_rejects_stale_or_cross_project_app
         .total_changes();
     let first = service.snapshot(&input)?;
     assert_eq!(first["cards"].as_array().map(Vec::len), Some(1));
+    assert_eq!(first["architecture"], first["featureArchitecture"]);
+    assert!(
+        first["cards"][0]["history"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
     assert!(
         first["cards"]
             .as_array()
@@ -148,7 +154,7 @@ fn tile_context_reads_without_reconciling_and_rejects_stale_or_cross_project_app
     input["proposal"] = json!({"revision":first["revision"]});
     let snapshot = service.validation_snapshot(&input)?;
     let base = TileContextService::draft_base(&snapshot, &["first".into()], true, true)?;
-    assert!(base["cards"][0]["revisions"].is_array());
+    assert_eq!(base["cards"][0]["revisions"], json!([]));
     assert!(
         TileContextService::draft_base(&snapshot, &["other-card".into()], false, false).is_err()
     );
@@ -175,6 +181,14 @@ fn tile_context_reads_without_reconciling_and_rejects_stale_or_cross_project_app
         [],
     )?;
     assert!(service.validation_snapshot(&input).is_err());
+    let cancelled = Arc::new(AtomicBool::new(true));
+    let cancelled = service.with_cancellation(cancelled);
+    assert!(
+        cancelled
+            .snapshot(&input)
+            .expect_err("cancelled capture")
+            .starts_with("cancelled:")
+    );
     Ok(())
 }
 

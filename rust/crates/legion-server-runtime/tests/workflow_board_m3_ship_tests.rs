@@ -226,6 +226,34 @@ async fn verify_ship_gates_and_approve_delivery(
     let resolved = qualify_native_risk(orch, board, cid).await?;
 
     assert_unknown_ac_rejected(board, cid, resolved).await?;
+    let card_file = repo_dir
+        .join(".legion/workflows")
+        .join(cid.as_str())
+        .join("card.json");
+    let saved_card = fs::read(&card_file)?;
+    fs::remove_file(&card_file)?;
+    fs::create_dir(&card_file)?;
+    let blocked = board.record_manual_acceptance(&serde_json::from_value(serde_json::json!({
+        "cardId":cid,"expectedRevision":resolved,"criterionId":"AC-01","verdict":"pass","note":"Check failed file staging"
+    }))?, "client").await;
+    assert!(
+        blocked.is_err(),
+        "file staging must fail before the observation commits"
+    );
+    let revision: i64 = orch.sink().db().lock().map_err(|_| "db lock")?.query_row(
+        "SELECT revision FROM workflow_board_cards WHERE card_id=?1",
+        [cid.as_str()],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        revision,
+        i64::try_from(resolved)?,
+        "failed staging must roll back the observation"
+    );
+    fs::remove_dir(&card_file)?;
+    fs::write(&card_file, saved_card)?;
+    #[cfg(windows)]
+    let resolved = verify_ship_publication_recovery(orch, board, cid, resolved, &card_file).await?;
 
     let accepted = board
         .record_manual_acceptance(
@@ -636,4 +664,42 @@ async fn blocked_approve_delivery_does_not_return_plan_not_approved() -> TestRes
         WorkflowBoardRequestErrorCode::InvalidStageTransition
     );
     Ok(())
+}
+
+#[cfg(windows)]
+async fn verify_ship_publication_recovery(
+    orchestrator: &legion_orchestrator::Orchestrator,
+    board: &legion_server_runtime::ProjectWorkflowBoardService,
+    card: &legion_contracts::ids::WorkflowCardId,
+    revision: u64,
+    path: &Path,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(3)
+        .open(path)?;
+    let error=board.record_manual_acceptance(&serde_json::from_value(serde_json::json!({
+        "cardId":card,"expectedRevision":revision,"criterionId":"AC-01","verdict":"pass","note":"Inspect durable publication recovery"
+    }))?,"client").await.expect_err("Windows sharing must block publication after staging");
+    assert!(error.message.contains("publish staged workflow artifact"));
+    drop(locked);
+    let conn = orchestrator.sink().db().lock().map_err(|_| "db lock")?;
+    let current: i64 = conn.query_row(
+        "SELECT revision FROM workflow_board_cards WHERE card_id=?1",
+        [card.as_str()],
+        |row| row.get(0),
+    )?;
+    assert_eq!(current, i64::try_from(revision)? + 1);
+    let report =
+        legion_server_runtime::reconcile_incomplete_write_journal(&conn, "2026-12-12T00:00:00Z")?;
+    assert_eq!(report.committed, 1);
+    let pending:i64=conn.query_row("SELECT COUNT(*) FROM workflow_board_write_journal WHERE card_id=?1 AND status NOT IN ('committed','rolled_back')",[card.as_str()],|row|row.get(0))?;
+    assert_eq!(pending, 0);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&fs::read(path)?)?["revision"],
+        current
+    );
+    Ok(u64::try_from(current)?)
 }

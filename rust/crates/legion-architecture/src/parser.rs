@@ -157,8 +157,7 @@ fn visit(node: Node<'_>, content: &str, owner: &str, file: &mut ParsedFile) {
     ) {
         let specifiers = if matches!(file.language.as_str(), "typescript" | "javascript") {
             node.child_by_field_name("source")
-                .map(|source| quoted(text(source, content)))
-                .unwrap_or_default()
+                .map_or_else(Vec::new, |source| quoted(text(source, content)))
         } else {
             import_specifiers(text(node, content), &file.language)
         };

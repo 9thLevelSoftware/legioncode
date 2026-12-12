@@ -1,15 +1,17 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use legion_contracts::ids::{ProjectId, WorkflowCardId};
 use legion_persistence::project_store::find_project_by_id_or_workspace;
-use legion_persistence::workflow_board_repo::{get_card_execution_detail, list_project_cards};
+use legion_persistence::workflow_board_repo::execution_queries::get_card_execution_context;
+use legion_persistence::workflow_board_repo::list_project_cards;
 use rusqlite::{Connection, OptionalExtension as _};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use crate::architecture_service::{ArchitectureService, ArchitectureSnapshotInput};
+use crate::architecture_service::ArchitectureService;
 use crate::workflow_board_hydration_m3::to_card_detail_from_execution;
 
 #[path = "tile_context/graph.rs"]
@@ -25,6 +27,7 @@ const MAX_SOURCE_BYTES: usize = 128 * 1024;
 pub struct TileContextService {
     db: Arc<Mutex<Connection>>,
     architecture: ArchitectureService,
+    cancellation: Option<Arc<AtomicBool>>,
 }
 
 impl TileContextService {
@@ -33,6 +36,27 @@ impl TileContextService {
         Self {
             architecture: ArchitectureService::new(Arc::clone(&db), cache_root),
             db,
+            cancellation: None,
+        }
+    }
+
+    pub(crate) fn with_cancellation(mut self, cancellation: Arc<AtomicBool>) -> Self {
+        self.architecture = self
+            .architecture
+            .with_cancellation(Arc::clone(&cancellation));
+        self.cancellation = Some(cancellation);
+        self
+    }
+
+    fn require_active(&self) -> Result<(), String> {
+        if self
+            .cancellation
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            Err("cancelled: Tile context capture was cancelled.".into())
+        } else {
+            Ok(())
         }
     }
 
@@ -41,6 +65,7 @@ impl TileContextService {
     }
 
     fn capture(&self, input: &Value, for_model: bool) -> Result<Value, String> {
+        self.require_active()?;
         let project_id = project_id(input)?;
         let selected_card = (if input["tile"]["kind"] == "feature" {
             input["tile"]["id"].as_str()
@@ -52,23 +77,27 @@ impl TileContextService {
         .map_err(|error| error.to_string())?;
         let mut result = self.workflow(&project_id, input)?;
         let mut limitations = Vec::new();
-        let architecture = match self.architecture.current_full_snapshot(
-            &ArchitectureSnapshotInput {
-                project_id: project_id.clone(),
-                card_id: None,
-                scope: None,
-            },
-        ) {
-            Ok(snapshot) => {
-                if snapshot.coverage.limited
-                    || snapshot.coverage.skipped_files > 0
-                    || snapshot.coverage.unsupported_files > 0
-                    || snapshot.coverage.unresolved_imports > 0
-                {
-                    limitations.push(json!("Architecture analysis has unsupported, skipped, or unresolved source inputs. See coverage for details."));
+        let root = self.architecture.project_root(&project_id, None);
+        let architecture = match &root {
+            Ok(root) => match self.architecture.current_root_snapshot(root) {
+                Ok(snapshot) => {
+                    if snapshot.coverage.limited
+                        || snapshot.coverage.skipped_files > 0
+                        || snapshot.coverage.unsupported_files > 0
+                        || snapshot.coverage.unresolved_imports > 0
+                    {
+                        limitations.push(json!("Architecture analysis has unsupported, skipped, or unresolved source inputs. See coverage for details."));
+                    }
+                    compact_architecture(snapshot.as_ref())
                 }
-                compact_architecture(snapshot.as_ref())
-            }
+                Err(error) => {
+                    limitations.push(json!(format!(
+                        "Architecture is unavailable: {}",
+                        error.message
+                    )));
+                    Value::Null
+                }
+            },
             Err(error) => {
                 limitations.push(json!(format!(
                     "Architecture is unavailable: {}",
@@ -77,15 +106,22 @@ impl TileContextService {
                 Value::Null
             }
         };
+        self.require_active()?;
         let feature_architecture = if let Some(card_id) = selected_card {
-            match self
-                .architecture
-                .current_full_snapshot(&ArchitectureSnapshotInput {
-                    project_id,
-                    card_id: Some(card_id),
-                    scope: None,
-                }) {
-                Ok(snapshot) => compact_architecture(snapshot.as_ref()),
+            match self.architecture.project_root(&project_id, Some(&card_id)) {
+                Ok(feature_root) if root.as_ref().is_ok_and(|root| *root == feature_root) => {
+                    architecture.clone()
+                }
+                Ok(feature_root) => match self.architecture.current_root_snapshot(&feature_root) {
+                    Ok(snapshot) => compact_architecture(snapshot.as_ref()),
+                    Err(error) => {
+                        limitations.push(json!(format!(
+                            "The selected feature's architecture is unavailable: {}",
+                            error.message
+                        )));
+                        Value::Null
+                    }
+                },
                 Err(error) => {
                     limitations.push(json!(format!(
                         "The selected feature's architecture is unavailable: {}",
@@ -97,6 +133,7 @@ impl TileContextService {
         } else {
             Value::Null
         };
+        self.require_active()?;
         let (nodes, edges, isolated) = graph::project(&result);
         let mut identity = result.clone();
         prune(&mut identity);
@@ -220,12 +257,23 @@ impl TileContextService {
         let summaries =
             list_project_cards(&tx, project_id.as_str()).map_err(|error| error.to_string())?;
         let mut cards = Vec::with_capacity(summaries.len());
+        let mut captured_bytes = 0usize;
         for summary in summaries {
-            let execution = get_card_execution_detail(&tx, &summary.card_id)
+            self.require_active()?;
+            let execution = get_card_execution_context(&tx, &summary.card_id)
                 .map_err(|error| error.to_string())?;
             let detail = to_card_detail_from_execution(&execution, &[], Vec::new())
                 .map_err(|error| error.to_string())?;
-            cards.push(serde_json::to_value(detail).map_err(|error| error.to_string())?);
+            let card = serde_json::to_value(detail).map_err(|error| error.to_string())?;
+            captured_bytes = captured_bytes.saturating_add(
+                serde_json::to_vec(&card)
+                    .map_err(|error| error.to_string())?
+                    .len(),
+            );
+            if captured_bytes > MAX_CONTEXT_BYTES {
+                return Err("This project's context exceeds the assistant's 8 MiB limit. No project nodes were silently omitted.".into());
+            }
+            cards.push(card);
         }
         cards.sort_by(|a, b| a["cardId"].as_str().cmp(&b["cardId"].as_str()));
         let objective: Option<String> = tx.query_row(
@@ -240,6 +288,14 @@ impl TileContextService {
             "objective": objective.map(|raw| serde_json::from_str::<Value>(&raw)).transpose().map_err(|error| error.to_string())?,
         });
         validate_drafts(&result)?;
+        if serde_json::to_vec(&result)
+            .map_err(|error| error.to_string())?
+            .len()
+            > MAX_CONTEXT_BYTES
+        {
+            return Err("This project's context exceeds the assistant's 8 MiB limit. No project nodes were silently omitted.".into());
+        }
+        self.require_active()?;
         Ok(result)
     }
 }

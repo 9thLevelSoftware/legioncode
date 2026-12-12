@@ -137,11 +137,11 @@ async fn providers_acp_telemetry_preview_and_device_rpcs_work() {
             .any(|p| p["driver"] == "devReplay")
     );
 
-    let text_models = assert_ok(
+    assert_err_tag(
         dispatch(&state, "server.listTextGeneratorModels", json!({})).await,
-        "server.listTextGeneratorModels",
+        "TextGeneratorError",
+        "server.listTextGeneratorModels requires a generator",
     );
-    assert!(text_models["models"].is_array());
 
     let triage = assert_ok(
         dispatch(&state, "server.prepareTriage", json!({})).await,

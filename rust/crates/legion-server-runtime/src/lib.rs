@@ -278,5 +278,10 @@ pub use workflow_board_local_delivery::{LocalDeliveryAttempt, LocalDeliveryTarge
 mod workflow_board_cli_reconciliation;
 
 pub mod architecture_service;
+pub mod tile_assistant;
+pub mod tile_context;
+pub mod tile_generator_models;
+pub mod tile_provider_discovery;
+pub mod tile_provider;
 
 mod architecture_projection;

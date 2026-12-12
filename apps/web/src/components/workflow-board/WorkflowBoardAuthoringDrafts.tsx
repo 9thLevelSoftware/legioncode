@@ -1,5 +1,6 @@
 import type { PlanDraftState } from "./WorkflowBoardPlanEditor";
 import type { SpecDraftState } from "./WorkflowBoardSpecEditor";
+import type { TileNewFeature } from "./spatial/tileDraft.logic";
 import type {
   EnvironmentId,
   ProjectId,
@@ -12,6 +13,7 @@ import {
   createContext,
   useContext,
   useState,
+  useRef,
   type ReactNode,
   type Dispatch,
   type SetStateAction,
@@ -29,20 +31,34 @@ export type DesignAuthoringDraft = {
   readonly content: ProductDesignContent;
   readonly version: Pick<ProductDesignSnapshot, "revision" | "currentBaselineId">;
 };
-type FeatureDraft = { spec: SpecDraftState | null; plan: PlanDraftState | null };
-type Session = {
+export type FeatureDraft = { spec: SpecDraftState | null; plan: PlanDraftState | null };
+export type AuthoringSession = {
   readonly features: Readonly<Record<string, FeatureDraft>>;
   readonly product: ProductAuthoringDraft | null;
   readonly design: DesignAuthoringDraft | null;
+  readonly newFeatures?: readonly TileNewFeature[] | undefined;
 };
-const EMPTY: Session = { features: {}, product: null, design: null };
+const EMPTY: AuthoringSession = {
+  features: {},
+  product: null,
+  design: null,
+};
 const Context = createContext<{
-  readonly sessions: Readonly<Record<string, Session>>;
-  readonly setSessions: Dispatch<SetStateAction<Readonly<Record<string, Session>>>>;
+  readonly sessions: Readonly<Record<string, AuthoringSession>>;
+  readonly setSessions: Dispatch<SetStateAction<Readonly<Record<string, AuthoringSession>>>>;
+  readonly currentSessions: { readonly current: Readonly<Record<string, AuthoringSession>> };
 } | null>(null);
 export function WorkflowBoardAuthoringDrafts(props: { readonly children: ReactNode }) {
-  const [sessions, setSessions] = useState<Readonly<Record<string, Session>>>({});
-  return <Context value={{ sessions, setSessions }}>{props.children}</Context>;
+  const [sessions, updateSessions] = useState<Readonly<Record<string, AuthoringSession>>>({});
+  const currentSessions = useRef(sessions);
+  const setSessions: Dispatch<SetStateAction<Readonly<Record<string, AuthoringSession>>>> = (
+    update,
+  ) => {
+    const next = typeof update === "function" ? update(currentSessions.current) : update;
+    currentSessions.current = next;
+    updateSessions(next);
+  };
+  return <Context value={{ sessions, setSessions, currentSessions }}>{props.children}</Context>;
 }
 export function useWorkflowBoardAuthoringDrafts(
   environmentId: EnvironmentId,
@@ -68,7 +84,12 @@ export function useWorkflowBoardAuthoringDrafts(
         [key]: { ...prior, design: typeof update === "function" ? update(prior.design) : update },
       };
     });
-  return { ...session, setProduct, setDesign };
+  const replaceSession = (expected: AuthoringSession, next: AuthoringSession) => {
+    if ((context.currentSessions.current[key] ?? EMPTY) !== expected) return false;
+    context.setSessions((all) => ({ ...all, [key]: next }));
+    return true;
+  };
+  return { ...session, session, replaceSession, setProduct, setDesign };
 }
 
 export function useFeatureDraft<K extends keyof FeatureDraft>(

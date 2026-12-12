@@ -5,6 +5,8 @@ import {
 } from "@legioncode/contracts";
 import {
   draftImpact,
+  boardToolInventory,
+  stageLayoutKey,
   canConnect,
   editDependency,
   visibleGraph,
@@ -18,6 +20,31 @@ describe("stage canvas", () => {
     { source: "start", target: "middle", kind: "depends" },
     { source: "middle", target: "end", kind: "depends" },
   ];
+  it("includes auxiliary tiles across stages without sending terminal commands or unrelated layouts", () => {
+    const active = stageLayoutKey("home", "one", "execute", "A");
+    const tools = boardToolInventory(
+      "home",
+      "one",
+      ["spec", "execute"],
+      [{ cardId: "A" }],
+      (key) => ({
+        tools:
+          key === active
+            ? [{ kind: "terminal", command: "secret" }]
+            : key === stageLayoutKey("home", "one", "spec", null)
+              ? [{ kind: "product" }]
+              : [],
+        collapsed: [],
+        boxes: {},
+        pinned: [],
+      }),
+    );
+    expect(tools.map((t) => [t.stage, t.cardId, t.kind])).toEqual([
+      ["spec", null, "product"],
+      ["execute", "A", "terminal"],
+    ]);
+    expect(JSON.stringify(tools)).not.toContain("secret");
+  });
   it("previews downstream checks before adding or removing a dependency", () => {
     const graph = {
       nodes: [...items, { id: "C", kind: "check" as const, label: "Check" }],

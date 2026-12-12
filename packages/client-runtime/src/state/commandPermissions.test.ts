@@ -403,6 +403,18 @@ describe("command permissions", () => {
       method: WS_METHODS.workflowBoardRunDecisionInvestigationProbe,
       secondaryScope: AuthFilesystemReadScope,
     },
+    {
+      method: WS_METHODS.workflowBoardTilePropose,
+      secondaryScope: AuthFilesystemReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardTileValidate,
+      secondaryScope: AuthFilesystemReadScope,
+    },
+    {
+      method: WS_METHODS.workflowBoardTileCancel,
+      secondaryScope: AuthFilesystemReadScope,
+    },
   ])("requires both destination grants for $method", ({ method, secondaryScope }) =>
     Effect.gen(function* () {
       const registry = yield* setup;

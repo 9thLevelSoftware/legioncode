@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { gradeTileSample } from "./tileGrade.ts";
 import {
   CLIENT_GUARDED_RPC_SCOPES,
   WS_METHODS,
@@ -848,6 +849,7 @@ export const gradeWorkflowBoardSample = (
   trace: WorkflowBoardSampleTrace,
   sources: WorkflowBoardSources,
 ): GradeResult => {
+  if (entry.tileAssistant) return gradeTileSample(entry.tileAssistant, trace);
   const reasons: Array<string> = [];
   const toolNames = trace.toolCalls.map((call) => call.name);
 

@@ -1857,6 +1857,19 @@ function OpenCommandPaletteDialog(props: {
       run: async () => toggleProjectGroupPin(currentProjectGroup),
     });
   }
+  const askTile = document.querySelector<HTMLButtonElement>('[data-ask-tile="selected"]');
+  if (askTile) {
+    actionItems.push({
+      kind: "action",
+      value: "action:ask-tile",
+      title: gt("Ask AI"),
+      searchTerms: ["tile", "workflow", "connections", "AI"],
+      icon: <KanbanIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        askTile.click();
+      },
+    });
+  }
   const contextualProjectGroup = currentProjectGroup ?? projectGroups[0] ?? null;
   if (contextualProjectGroup) {
     if (

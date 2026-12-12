@@ -1,4 +1,13 @@
 import {
+  TileProposeInput,
+  TileProposal,
+  TileValidateInput,
+  TileValidation,
+  TileCancelInput,
+  TileCancelResult,
+  TileAssistantError,
+} from "./tileAssistant.ts";
+import {
   ArchitectureSnapshotInput,
   ArchitectureImpactInput,
   ArchitectureSourceInput,
@@ -986,6 +995,9 @@ export const WS_METHODS = {
   workflowBoardPreviewCliImport: "workflowBoard.previewCliImport",
   workflowBoardApplyCliImport: "workflowBoard.applyCliImport",
 
+  workflowBoardTilePropose: "workflowBoard.tilePropose",
+  workflowBoardTileValidate: "workflowBoard.tileValidate",
+  workflowBoardTileCancel: "workflowBoard.tileCancel",
   architectureSnapshot: "architecture.snapshot",
   architectureRefresh: "architecture.refresh",
   architectureImpact: "architecture.impact",
@@ -2972,6 +2984,22 @@ const WsWorkflowBoardApplyCliImportRpc = Rpc.make(WS_METHODS.workflowBoardApplyC
   error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsTileProposeRpc = Rpc.make(WS_METHODS.workflowBoardTilePropose, {
+  payload: TileProposeInput,
+  success: TileProposal,
+  error: Schema.Union([TileAssistantError, EnvironmentAuthorizationError]),
+});
+const WsTileValidateRpc = Rpc.make(WS_METHODS.workflowBoardTileValidate, {
+  payload: TileValidateInput,
+  success: TileValidation,
+  error: Schema.Union([TileAssistantError, EnvironmentAuthorizationError]),
+});
+const WsTileCancelRpc = Rpc.make(WS_METHODS.workflowBoardTileCancel, {
+  payload: TileCancelInput,
+  success: TileCancelResult,
+  error: Schema.Union([TileAssistantError, EnvironmentAuthorizationError]),
+});
+
 const WsArchitectureSnapshotRpc = Rpc.make(WS_METHODS.architectureSnapshot, {
   payload: ArchitectureSnapshotInput,
   success: ArchitectureSnapshot,
@@ -3837,6 +3865,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowBoardGetCardDiffRpc,
   WsWorkflowBoardPreviewCliImportRpc,
   WsWorkflowBoardApplyCliImportRpc,
+  WsTileProposeRpc,
+  WsTileValidateRpc,
+  WsTileCancelRpc,
   WsArchitectureSnapshotRpc,
   WsArchitectureRefreshRpc,
   WsArchitectureImpactRpc,

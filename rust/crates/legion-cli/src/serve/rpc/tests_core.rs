@@ -130,6 +130,7 @@ pub(super) fn build_test_state() -> (TempDir, Arc<AppState>) {
         live_clients: Mutex::new(HashSet::new()),
         output_windows: Mutex::new(OutputWindowRegistry::new()),
         a2a_registry: crate::serve::a2a_adapter::LiveA2aRegistry::default(),
+        tile_assistant_requests: super::tile_assistant::TileRequests::default(),
     });
     (temp, state)
 }

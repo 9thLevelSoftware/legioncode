@@ -283,6 +283,17 @@ pub fn required_scopes_for_rpc(
     method: &WsMethod,
     input: Option<&Value>,
 ) -> Result<Vec<EnvironmentScope>, GuardEvalError> {
+    if matches!(
+        method,
+        WsMethod::WorkflowBoardTilePropose
+            | WsMethod::WorkflowBoardTileValidate
+            | WsMethod::WorkflowBoardTileCancel
+    ) {
+        return Ok(vec![
+            EnvironmentScope::OrchestrationOperate,
+            EnvironmentScope::FilesystemRead,
+        ]);
+    }
     if let Some(payload) = input {
         match method {
             WsMethod::ServerUpdateSettings => return rules::eval_server_update_settings(payload),

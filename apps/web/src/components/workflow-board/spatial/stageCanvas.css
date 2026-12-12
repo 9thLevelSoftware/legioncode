@@ -130,7 +130,36 @@
 [data-stage-space] [data-stage-tool-body] {
   border-radius: 0 0 12px 12px;
 }
+[data-stage-entry][data-proposal] {
+  outline: 2px solid var(--map-amber);
+  outline-offset: 2px;
+}
+[data-stage-entry][data-proposal="create"] {
+  outline-color: var(--map-green);
+}
+[data-tile-assistant] {
+  width: min(370px, 43%);
+}
+[data-tile-assistant][data-expanded="true"] {
+  width: min(640px, 65%);
+}
+[data-tile-assistant] select {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px;
+  background: var(--background);
+}
 @media (max-width: 740px) {
+  [data-tile-assistant],
+  [data-tile-assistant][data-expanded="true"] {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(100%, 380px);
+    z-index: 20;
+  }
   [data-stage-space] .react-flow__minimap {
     display: none;
   }

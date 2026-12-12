@@ -1,3 +1,4 @@
+import { tileAssistantCases, type TileExpectation } from "./tileCases.ts";
 import type { AutonomyMode, HumanGateCategory, LessonTargetKind } from "@legioncode/contracts";
 import type { StageBriefPromptInput, WorkflowBoardBriefStage } from "./sourceLoader.ts";
 
@@ -87,12 +88,14 @@ export interface WorkflowBoardEvalCase {
   readonly harness?: WorkflowBoardEvalHarnessConfig | undefined;
   readonly prompt: string;
   readonly expect: WorkflowBoardEvalExpectation;
+  readonly tileAssistant?: TileExpectation;
 }
 
 const ACME_ROOT = "/home/user/acme/app";
 const ACME_PROJECT = "proj-acme-app";
 
 export const workflowBoardCases: ReadonlyArray<WorkflowBoardEvalCase> = [
+  ...tileAssistantCases,
   {
     id: "spec-brief-reads-and-proposes-without-self-approve",
     kind: "guard",

@@ -8,6 +8,8 @@ import {
 import { workbenchLayerLabel, type WorkbenchLayer } from "@legioncode/client-runtime/workbench";
 import type { StageNode } from "@legioncode/client-runtime/stage-graph";
 import type {
+  ServerSettings,
+  ServerProvider,
   ThreadId,
   EnvironmentId,
   ProjectId,
@@ -58,6 +60,7 @@ import {
   canConnect,
   draftImpact,
   readLayout,
+  stageLayoutKey,
   saveLayout,
   toolKey,
   visibleGraph,
@@ -66,6 +69,14 @@ import {
   type Tool,
   type ProjectTool,
 } from "./stageCanvas.logic";
+import {
+  TileAssistantPanel,
+  useTileCategories,
+  useTileAssistant,
+  type Assistant,
+} from "./TileAssistant";
+import { TileFeatureReview } from "./tileDraftFeatureReview";
+import { tilePreview, tileReference } from "./tilePreview.logic";
 import { useStageDraft } from "./useStageDraft";
 import { useArchitecture } from "./useArchitecture";
 
@@ -84,6 +95,11 @@ export interface StageWorkspaceProps {
   design: ProductDesignSnapshot | null;
   release: ProductReleaseSnapshot | null;
   architectureEnabled: boolean;
+  assistantEnabled: boolean;
+  settings: ServerSettings;
+  providers: readonly ServerProvider[];
+  maintenanceAvailable: boolean;
+  existingWorktreePaths: readonly string[];
   canCreate: boolean;
   onCreate: () => void;
   onFocus: (stage: WorkflowBoardStage, card: WorkflowCardId | null) => void;
@@ -141,6 +157,7 @@ export default function StageWorkspace(props: StageWorkspaceProps) {
   const gt = useGT();
   const messages = useMessages();
   const { stage, cardId, onFocus } = props;
+  const assistant = useTileAssistant(props);
   const selected = props.cards.find((c) => c.cardId === cardId);
   const stageName = workflowBoardStageLabel(stage, messages);
   return (
@@ -196,6 +213,17 @@ export default function StageWorkspace(props: StageWorkspaceProps) {
           })}
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {assistant.enabled && assistant.drafts.undo ? (
+            <Button size="xs" variant="outline" onClick={assistant.drafts.undo}>
+              <Undo2Icon />
+              {gt("Undo AI changes")}
+            </Button>
+          ) : null}
+          {assistant.enabled && assistant.drafts.newFeatures.length ? (
+            <Button size="xs" variant="outline" onClick={() => assistant.setReview(true)}>
+              {gt("Review new feature")}
+            </Button>
+          ) : null}
           {props.workbench
             ? (["loops", "harness", "codify"] as const)
                 .filter(
@@ -217,35 +245,55 @@ export default function StageWorkspace(props: StageWorkspaceProps) {
             : null}
         </div>
       </div>
-      <div
-        role="tabpanel"
-        id="stage-surface"
-        aria-labelledby={"stage-tab-" + stage}
-        className="flex min-h-0 flex-1 flex-col"
-      >
-        {props.error ? (
-          <p role="alert" className="p-3 text-sm">
-            {props.error}
-          </p>
-        ) : null}
-        {props.loading || (cardId && !props.card && !props.error) ? (
-          <p role="status" className="p-4">
-            <T>Loading workspace…</T>
-          </p>
-        ) : (
-          <WorkspaceMap
-            key={JSON.stringify([stage, cardId])}
-            {...props}
-            stageName={stageName}
-            featureTitle={selected?.title ?? props.card?.title ?? ""}
+      {assistant.enabled && assistant.review ? (
+        <TileFeatureReview
+          {...props}
+          drafts={assistant.drafts}
+          onClose={() => assistant.setReview(false)}
+          onCreated={(id) => onFocus("spec", id)}
+        />
+      ) : null}
+      <div className="relative flex min-h-0 flex-1">
+        <div
+          role="tabpanel"
+          id="stage-surface"
+          aria-labelledby={"stage-tab-" + stage}
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
+        >
+          {props.error ? (
+            <p role="alert" className="p-3 text-sm">
+              {props.error}
+            </p>
+          ) : null}
+          {props.loading || (cardId && !props.card && !props.error) ? (
+            <p role="status" className="p-4">
+              <T>Loading workspace…</T>
+            </p>
+          ) : (
+            <WorkspaceMap
+              key={JSON.stringify([stage, cardId])}
+              {...props}
+              assistant={assistant}
+              stageName={stageName}
+              featureTitle={selected?.title ?? props.card?.title ?? ""}
+            />
+          )}
+        </div>
+        {assistant.question ? (
+          <TileAssistantPanel
+            workspace={props}
+            assistant={assistant}
+            question={assistant.question}
           />
-        )}
+        ) : null}
       </div>
     </div>
   );
 }
 
-function WorkspaceMap(props: StageWorkspaceProps & { stageName: string; featureTitle: string }) {
+function WorkspaceMap(
+  props: StageWorkspaceProps & { assistant: Assistant; stageName: string; featureTitle: string },
+) {
   const gt = useGT();
   const { stage, card, cardId, environmentId, projectId, featureTitle } = props;
   const stageDraft = useStageDraft(props);
@@ -270,7 +318,7 @@ function WorkspaceMap(props: StageWorkspaceProps & { stageName: string; featureT
   );
   const [warning, setWarning] = useState<string | null>(null);
   const flow = useRef<ReactFlowInstance<CanvasNode> | null>(null);
-  const key = "legioncode:stage:v1:" + JSON.stringify([environmentId, projectId, stage, cardId]);
+  const key = stageLayoutKey(environmentId, projectId, stage, cardId);
   const [layout, update] = useState(() => {
     const initial = readLayout(key);
     if (props.initialTool && !initial.tools.some((t) => t.kind === props.initialTool))
@@ -284,22 +332,7 @@ function WorkspaceMap(props: StageWorkspaceProps & { stageName: string; featureT
     update(next);
     saveLayout(key, next);
   }
-  const categories = {
-    release: gt("Verification & Release"),
-    feature: gt("Feature"),
-    capability: gt("Capability"),
-    journey: gt("Journey"),
-    requirement: gt("Requirement"),
-    decision: gt("Decision"),
-    criterion: gt("Acceptance criterion"),
-    artifact: gt("Design"),
-    agent: gt("Agent"),
-    file: gt("File"),
-    task: gt("Task"),
-    check: gt("Check"),
-    finding: gt("Finding"),
-    code: gt("Architecture"),
-  };
+  const categories = useTileCategories();
   const labels = {
     feature: props.stageName + " · " + featureTitle,
     product: gt("Product"),
@@ -421,7 +454,31 @@ function WorkspaceMap(props: StageWorkspaceProps & { stageName: string; featureT
     setProposal({ a, b, remove });
     setEditing(null);
   }
+  const dest = props.assistant.destination;
+  const previewCardId =
+    cardId ??
+    (dest?.cardId &&
+    props.assistant.question?.answer?.operations.some(
+      (op) => op.op === "create" && op.target.kind === "feature" && op.target.id === dest.cardId,
+    )
+      ? dest.cardId
+      : null);
+  const target = dest?.stage === stage && dest.cardId === previewCardId ? dest : null;
+  const [priorTarget, setPriorTarget] = useState<typeof target>(null);
+  if (priorTarget !== target) {
+    setPriorTarget(target);
+    if (target) {
+      setScope(null);
+      setQuery("");
+      select(target.id);
+    }
+  }
   const page = visibleGraph(nodes, edges, layout.collapsed, query, limit);
+  const hiddenTarget =
+    target && !query && !codeMode && !page.items.some((n) => n.id === target.id)
+      ? nodes.find((n) => n.id === target.id)
+      : undefined;
+  if (hiddenTarget) page.items.push(hiddenTarget);
   const impact =
     !codeMode && (proposal || stageDraft.dirty)
       ? draftImpact(stageDraft.persisted, stageDraft.graph, proposal?.b.id)
@@ -555,6 +612,62 @@ function WorkspaceMap(props: StageWorkspaceProps & { stageName: string; featureT
       icon: <Icon />,
       activate: () => select(id),
     });
+  }
+  const { assistant } = props;
+  const preview = tilePreview(
+    codeMode ? undefined : assistant.question?.answer,
+    stage,
+    previewCardId,
+    stageDraft.graph.edges,
+  );
+  const edgePreview = new Map<string, boolean>();
+  const index = new Map(visuals.map((v, i) => [v.id, i]));
+  if (assistant.enabled) {
+    const items = new Map(nodes.map((item) => [item.id, item]));
+    for (const [i, v] of visuals.entries()) {
+      const item = items.get(v.id);
+      const tool = layout.tools.find((t) => toolKey(t) === v.id);
+      const ref = item
+        ? tileReference(item, cardId)
+        : {
+            kind: tool ? "tool" : "project",
+            id: tool ? v.id : projectId,
+            ...(cardId ? { cardId } : {}),
+          };
+      const change = preview.nodes.get(v.id);
+      visuals[i] = {
+        ...v,
+        ask: () => {
+          select(v.id);
+          assistant.ask(ref, v.label);
+        },
+        ...(change && !change.added ? { proposal: "edit", label: change.label ?? v.label } : {}),
+      };
+    }
+    for (const [id, change] of preview.nodes) {
+      if (index.has(id) || !change.added) continue;
+      index.set(id, visuals.length);
+      visuals.push({
+        id,
+        label: change.label ?? id,
+        category: gt("New"),
+        icon: <PlusIcon />,
+        proposal: "create",
+        activate: () => select(id),
+      });
+    }
+    for (const e of preview.edges) {
+      if (!index.has(e.source) || !index.has(e.target)) continue;
+      const key = JSON.stringify([e.source, e.target, e.kind]);
+      if (
+        !edgePreview.has(key) &&
+        !connections.some(
+          (c) => c.source === e.source && c.target === e.target && c.kind === e.kind,
+        )
+      )
+        connections.push(e);
+      edgePreview.set(key, e.removing);
+    }
   }
   const work = stageDraft.dirty;
   const detail = selectedNode?.kind === "code" ? selectedNode.code : null;
@@ -824,6 +937,8 @@ function WorkspaceMap(props: StageWorkspaceProps & { stageName: string; featureT
             entries={visuals}
             edges={connections}
             proposed={added}
+            edgePreview={edgePreview}
+            focusTarget={target}
             layout={layout}
             onChange={change}
             selected={selected}

@@ -23,7 +23,7 @@ use crate::error::ServerRuntimeError;
 use crate::outbox_turn_dispatch::ProviderDriverMode;
 
 #[path = "driver_resolver_config.rs"]
-mod config;
+pub(crate) mod config;
 use config::{InstanceConfig, read_instance_config};
 
 /// Resolves a launch executable and arguments into OS-spawnable `(program, args)`.

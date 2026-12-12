@@ -160,6 +160,9 @@ pub fn server_required_scopes_for_rpc(
     if matches!(
         effective,
         WsMethod::WorkflowBoardRunDecisionInvestigationProbe
+            | WsMethod::WorkflowBoardTilePropose
+            | WsMethod::WorkflowBoardTileValidate
+            | WsMethod::WorkflowBoardTileCancel
     ) {
         scopes.push(EnvironmentScope::FilesystemRead);
     }

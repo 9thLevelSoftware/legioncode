@@ -7,12 +7,12 @@ pub mod cli_flags;
 pub mod config;
 mod init;
 pub mod mcp;
+mod mcp_architecture;
 mod mcp_milestones;
 mod mcp_stage_draft;
 mod mcp_tools;
 mod mcp_wf_feedback;
 pub mod mcp_workbench;
-mod mcp_architecture;
 mod mcp_workflow_board;
 mod mcp_workflow_board_exec;
 mod mcp_workflow_board_propose;
@@ -72,6 +72,7 @@ pub(crate) struct AppState {
     pub live_clients: Mutex<HashSet<u64>>,
     pub output_windows: Mutex<OutputWindowRegistry>,
     pub a2a_registry: a2a_adapter::LiveA2aRegistry,
+    pub tile_assistant_requests: rpc::tile_assistant::TileRequests,
 }
 
 /// Live server handle returned by [`spawn_server`].
@@ -297,6 +298,7 @@ pub async fn spawn_server_with_dev_url(
         live_clients: Mutex::new(HashSet::new()),
         output_windows: Mutex::new(OutputWindowRegistry::new()),
         a2a_registry: a2a_adapter::LiveA2aRegistry::default(),
+        tile_assistant_requests: rpc::tile_assistant::TileRequests::default(),
     });
     #[cfg(test)]
     let managed_test_board = runtime_http.workflow_board.clone();

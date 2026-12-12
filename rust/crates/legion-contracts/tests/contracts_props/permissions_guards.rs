@@ -31,6 +31,25 @@ fn ws_method_parses_known_custom_and_rejects_empty() {
 
 #[test]
 fn static_and_dynamic_rpc_guards_cover_all_scope_paths() {
+    for method in [
+        WsMethod::WorkflowBoardTilePropose,
+        WsMethod::WorkflowBoardTileValidate,
+        WsMethod::WorkflowBoardTileCancel,
+    ] {
+        let expected = vec![
+            EnvironmentScope::OrchestrationOperate,
+            EnvironmentScope::FilesystemRead,
+        ];
+        assert_eq!(
+            required_scopes_for_rpc(&method, None).expect("client tile scopes"),
+            expected
+        );
+        assert_eq!(
+            server_required_scopes_for_rpc(&method, None).expect("server tile scopes"),
+            expected
+        );
+    }
+
     assert_eq!(
         required_scopes_for_rpc(&WsMethod::ProjectsListEntries, None).expect("unguarded method"),
         Vec::<EnvironmentScope>::new()

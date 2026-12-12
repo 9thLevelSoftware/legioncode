@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use legion_protocol::rpc_codec::RpcExit;
-use legion_providers::core::ServerProviderSnapshot;
 use serde_json::{Value, json};
 
 use super::server_settings::{read_keybindings_with_issues, read_settings_json};
@@ -68,21 +67,25 @@ async fn get_config(state: &Arc<AppState>) -> RpcExit {
 }
 
 pub(crate) async fn build_server_providers_list(state: &AppState) -> Vec<Value> {
-    let probed: Vec<ServerProviderSnapshot> = state
-        .runtime_http
-        .probe_service()
-        .discover_local_providers()
-        .await;
+    let settings = read_settings_json(&state.paths.settings_path).unwrap_or_else(|_| json!({}));
+    let probed = legion_server_runtime::tile_provider_discovery::discover(
+        state.runtime_http.probe_service(),
+        &state.paths.settings_path,
+        &settings,
+        state.runtime_http.managed_policy.as_ref(),
+    )
+    .await;
     let checked_at = utc_now_iso();
     let mut out = Vec::with_capacity(probed.len() + 1);
     let has_replay = probed
         .iter()
-        .any(|p| p.driver == "devReplay" || p.instance_id == "devReplay");
+        .any(|p| p["driver"] == "devReplay" || p["instanceId"] == "devReplay");
     if !has_replay {
         out.push(json!({
             "instanceId": "devReplay",
             "driver": "devReplay",
             "displayName": "Replay (dev)",
+            "supportsTextGeneration": false,
             "supportedRuntimeModes": ["approval-required", "auto-accept-edits", "full-access"],
             "enabled": true,
             "installed": true,

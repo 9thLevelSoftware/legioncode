@@ -70,6 +70,7 @@ const decodeBaselineRow = Schema.decodeUnknownSync(
 const isCodexModel = (model: string): boolean => model.startsWith("gpt-");
 
 const buildToolsForCase = (sources: WorkflowBoardSources, entry: WorkflowBoardEvalCase) => {
+  if (entry.tileAssistant) return [];
   const mode = entry.harness?.autonomyMode;
   if (mode === "manual") {
     return [];
@@ -129,6 +130,7 @@ const buildSystemInstructions = (
   sources: WorkflowBoardSources,
   entry: WorkflowBoardEvalCase,
 ): string => {
+  if (entry.tileAssistant) return sources.tileAssistantPrompt;
   const briefMarkdown = renderStageBriefMarkdown(sources, entry.briefInput);
   const sections = [
     "You are an agent running inside a LegionCode Project Workflow Board stage thread.",
@@ -399,7 +401,7 @@ const main = Effect.gen(function* () {
     for (const entry of selectedCases) {
       const payload = buildRequestPayload(sources, entry, values.model);
       const briefDigest = NodeCrypto.createHash("sha256")
-        .update(renderStageBriefMarkdown(sources, entry.briefInput))
+        .update(buildSystemInstructions(sources, entry))
         .digest("hex")
         .slice(0, 12);
       process.stdout.write(

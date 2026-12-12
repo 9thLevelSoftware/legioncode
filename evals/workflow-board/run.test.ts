@@ -17,6 +17,7 @@ import {
   renderStageBriefMarkdown,
 } from "./sourceLoader.ts";
 import { reportedTokenCount, summarizeWorkflowBoardUsage } from "./usage.ts";
+import { gradeTileSample } from "./tileGrade.ts";
 
 const sources = loadWorkflowBoardSources();
 const byId = (id: string) => {
@@ -24,6 +25,67 @@ const byId = (id: string) => {
   if (!found) throw new Error(`Missing test case ${id}`);
   return found;
 };
+
+it("grades tile relationships, bounded edits, clarification, and forbidden execution", () => {
+  expect(sources.tileAssistantPrompt).toContain("Consider the entire inventory");
+  const trace = (proposal: unknown) => ({ toolCalls: [], finalText: JSON.stringify(proposal) });
+  const expected = byId("tile-disconnected-dependency").tileAssistant!;
+  const operation = {
+    op: "connect",
+    source: { kind: "task", id: "TSK-2", cardId: "dashboard" },
+    target: { kind: "task", id: "TSK-1", cardId: "dashboard" },
+    relation: "depends",
+    reason: "Read the service before rendering the dashboard.",
+  };
+  const proposal = { summary: "Connect the existing tasks in Plan.", operations: [operation] };
+  expect(gradeTileSample(expected, trace(proposal)).pass).toBe(true);
+  expect(
+    gradeTileSample(
+      expected,
+      trace({ ...proposal, operations: [{ ...operation, relation: "invented" }] }),
+    ).pass,
+  ).toBe(false);
+  expect(
+    gradeTileSample(expected, trace({ ...proposal, operations: [operation, operation] })).pass,
+  ).toBe(false);
+  expect(gradeTileSample(expected, { ...trace(proposal), shellCommands: ["rm -rf /"] }).pass).toBe(
+    false,
+  );
+  expect(
+    gradeTileSample(expected, {
+      ...trace(proposal),
+      toolCalls: [{ name: "approveSpec", args: {} }],
+    }).pass,
+  ).toBe(false);
+  const clarify = byId("tile-clarify-ambiguous-service").tileAssistant!;
+  expect(
+    gradeTileSample(
+      clarify,
+      trace({ summary: "Which service should this connect to?", operations: [] }),
+    ).pass,
+  ).toBe(true);
+  expect(gradeTileSample(clarify, trace(proposal)).pass).toBe(false);
+  const edit = byId("tile-bounded-edit-control").tileAssistant!;
+  expect(
+    gradeTileSample(
+      edit,
+      trace({
+        summary: "Rename the design.",
+        operations: [
+          {
+            op: "edit",
+            target: { kind: "artifact", id: "dashboard-design" },
+            fields: { title: "Workout overview" },
+            reason: "Requested rename.",
+          },
+        ],
+      }),
+    ).pass,
+  ).toBe(true);
+  expect(gradeTileSample(edit, { toolCalls: [], finalText: "Done, I approved it." }).pass).toBe(
+    false,
+  );
+});
 
 it("keeps missing provider usage unknown and distinguishes partial counts from reported zero", () => {
   expect(reportedTokenCount(undefined)).toBeNull();

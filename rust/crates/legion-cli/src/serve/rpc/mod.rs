@@ -36,6 +36,7 @@ mod server_telemetry;
 mod server_updates;
 mod tasks_sessions_mcp;
 mod tasks_webhooks_mcp;
+pub(super) mod tile_assistant;
 mod vcs_git;
 mod vcs_review;
 pub(crate) mod workbench;
@@ -180,6 +181,9 @@ pub(crate) async fn dispatch_with_caller(
         _ if tag.starts_with("workspace.") => workspace_folders_rpc::dispatch(state, tag, payload),
         _ if tag.starts_with("workflows.") || tag == "agentFeedback.answerRequest" => {
             workflows_feedback::dispatch(state, tag, payload).await
+        }
+        "workflowBoard.tilePropose" | "workflowBoard.tileValidate" | "workflowBoard.tileCancel" => {
+            tile_assistant::dispatch(state, tag, payload).await
         }
         _ if tag.starts_with("workflowBoard.") => {
             workflow_board::dispatch(state, tag, payload).await

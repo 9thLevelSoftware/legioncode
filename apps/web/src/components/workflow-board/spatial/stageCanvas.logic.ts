@@ -46,6 +46,37 @@ function validBox(box: Box) {
       (Number.isFinite(box.height) && box.height >= 40 && box.height < 10000))
   );
 }
+export function stageLayoutKey(
+  environmentId: string,
+  projectId: string,
+  stage: string,
+  cardId: string | null,
+) {
+  return "legioncode:stage:v1:" + JSON.stringify([environmentId, projectId, stage, cardId]);
+}
+
+export function boardToolInventory(
+  environmentId: string,
+  projectId: string,
+  stages: readonly string[],
+  cards: readonly { cardId: string }[],
+  read = readLayout,
+) {
+  return stages.flatMap((stage) =>
+    [null, ...cards.map((card) => card.cardId)].flatMap((cardId) => {
+      const layout = read(stageLayoutKey(environmentId, projectId, stage, cardId));
+      return layout.tools.map((tool) => ({
+        stage,
+        cardId,
+        kind: tool.kind,
+        id: toolKey(tool),
+        ...("threadId" in tool && tool.threadId ? { threadId: tool.threadId } : {}),
+        ...("source" in tool && tool.source ? { path: tool.source.path } : {}),
+      }));
+    }),
+  );
+}
+
 export function readLayout(key: string): CanvasLayout {
   try {
     const raw = localStorage.getItem(key);

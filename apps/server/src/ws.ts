@@ -1,4 +1,8 @@
-import { ArchitectureRequestError, OrchestrationDispatchCommandError } from "@legioncode/contracts";
+import {
+  ArchitectureRequestError,
+  OrchestrationDispatchCommandError,
+  TileAssistantError,
+} from "@legioncode/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@legioncode/shared/HostProcess";
@@ -3860,6 +3864,27 @@ export const layerWsRpc = (
             new WorkflowBoardRequestError({
               code: "internal_error",
               message: "Workflow board is handled by the Rust server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardTilePropose]: () =>
+          Effect.fail(
+            new TileAssistantError({
+              code: "internal_error",
+              message: "Tile assistance requires the native LegionCode server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardTileValidate]: () =>
+          Effect.fail(
+            new TileAssistantError({
+              code: "internal_error",
+              message: "Tile assistance requires the native LegionCode server.",
+            }),
+          ),
+        [WS_METHODS.workflowBoardTileCancel]: () =>
+          Effect.fail(
+            new TileAssistantError({
+              code: "internal_error",
+              message: "Tile assistance requires the native LegionCode server.",
             }),
           ),
         [WS_METHODS.architectureSnapshot]: () =>

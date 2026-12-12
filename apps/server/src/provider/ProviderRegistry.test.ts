@@ -4135,6 +4135,8 @@ it.layer(
           Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
         );
         const runtimeServices = yield* Layer.build(layerProviderRegistry).pipe(
+          Effect.provideService(WindowsShellEnvironment, () => Effect.succeed({})),
+          Effect.provideService(HostProcess.Environment, { PATH: "C:\\fixture" }),
           Scope.provide(scope),
         );
 

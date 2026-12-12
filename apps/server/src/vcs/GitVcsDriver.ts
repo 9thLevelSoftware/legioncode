@@ -1983,7 +1983,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         });
         if (
           /^Would remove /m.test(remaining.stdout) &&
-          (yield* fileSystem.readDirectory(input.cwd)).length > 0
+          (yield* fileSystem.readDirectory(input.cwd).pipe(
+            Effect.map((entries) => entries.length > 0),
+            Effect.orElseSucceed(() => true),
+          ))
         ) {
           yield* resetIndex;
           return yield* new VcsProcessExitError({

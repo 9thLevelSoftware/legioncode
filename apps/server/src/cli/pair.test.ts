@@ -37,7 +37,7 @@ import {
   persistServerRuntimeState,
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { resolveHostCliCommand } from "./invocation.ts";
+import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
 import {
   DevServerNotProxiableError,
   resolveTailscaleLocalTarget,
@@ -512,7 +512,7 @@ describe("legioncode pair", () => {
           if (Exit.isFailure(exit)) {
             assert.include(
               String(Cause.squash(exit.cause)),
-              `legioncode@0.0.45 pair --base-dir ${baseDir}`,
+              `legioncode@0.0.45 pair --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`,
             );
           }
         }),

@@ -19,6 +19,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { upsertServiceEnv } from "./service.ts";
 import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
+import { hostShellWord } from "./invocation.ts";
 
 const none = Option.none<boolean>();
 
@@ -407,7 +408,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           ),
         );
         for (const line of input.prints ?? []) {
-          expect(lines.join("\n")).toContain(line.replace("<baseDir>", baseDir));
+          const platform = yield* HostProcess.Platform;
+          expect(lines.join("\n")).toContain(
+            line
+              .replace(
+                "--base-dir <baseDir>",
+                `${hostShellWord(platform, "--base-dir")} ${hostShellWord(platform, baseDir)}`,
+              )
+              .replace(" --no-lan", ` ${hostShellWord(platform, "--no-lan")}`),
+          );
         }
         if (input.omits !== undefined) {
           expect(lines.join("\n")).not.toContain(input.omits);

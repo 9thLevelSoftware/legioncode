@@ -360,12 +360,16 @@ const publishThemeFile = Effect.fn(function* (input: {
     try: () => {
       // A fresh path leaves any backup from a crashed publish intact.
       const rollbackPath = `${destinationPath}.rollback-${NodeCrypto.randomUUID()}`;
-      // A rename onto a regular file rejects a directory even if it appeared after lstat.
       const fd = NodeFS.openSync(rollbackPath, "wx", 0o600);
       let saved = false;
       try {
         NodeFS.closeSync(fd);
         NodeFS.renameSync(destinationPath, rollbackPath);
+        // Windows permits renaming a directory over the reserved regular file.
+        if (NodeFS.lstatSync(rollbackPath).isDirectory()) {
+          NodeFS.renameSync(rollbackPath, destinationPath);
+          throw new ThemeDestinationDirectoryError({ themeId, destinationPath });
+        }
         saved = true;
         return rollbackPath;
       } catch (error) {

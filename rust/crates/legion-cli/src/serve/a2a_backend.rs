@@ -264,20 +264,7 @@ fn inspect_thread_task(
         .db()
         .lock()
         .map_err(|_| "Database mutex poisoned.".to_owned())?;
-    let status_opt: Option<String> = conn
-        .query_row(
-            "SELECT status FROM orchestration_v2_runs WHERE thread_id = ?1 ORDER BY rowid DESC LIMIT 1",
-            [thread_id],
-            |r| r.get(0),
-        )
-        .ok();
-    let a2a_state = match status_opt.as_deref() {
-        Some("completed") => A2aTaskState::Completed,
-        Some("failed") => A2aTaskState::Failed,
-        Some("cancelled" | "interrupted" | "stopped") => A2aTaskState::Canceled,
-        Some("running") => A2aTaskState::Working,
-        _ => A2aTaskState::Submitted,
-    };
+    let a2a_state = thread_task_state(&conn, thread_id)?;
     Ok(build_task_dto(
         task_id,
         Some(thread_id.to_owned()),
@@ -311,3 +298,26 @@ fn build_task_dto(
         metadata: json!({ "projectId": project_id, "autonomyMode": mode.as_str(), "backend": backend_kind }),
     }
 }
+
+fn thread_task_state(conn: &rusqlite::Connection, thread_id: &str) -> Result<A2aTaskState, String> {
+    use rusqlite::OptionalExtension as _;
+    let status_opt: Option<String> = conn
+        .query_row(
+            "SELECT status FROM orchestration_v2_projection_runs WHERE thread_id = ?1 ORDER BY ordinal DESC LIMIT 1",
+            [thread_id],
+            |r| r.get(0),
+        )
+        .optional().map_err(|e|format!("Failed to read task state: {e}"))?;
+    let a2a_state = match status_opt.as_deref() {
+        Some("completed") => A2aTaskState::Completed,
+        Some("failed") => A2aTaskState::Failed,
+        Some("cancelled" | "interrupted" | "stopped") => A2aTaskState::Canceled,
+        Some("running" | "preparing" | "starting") => A2aTaskState::Working,
+        Some("waiting") => A2aTaskState::InputRequired,
+        _ => A2aTaskState::Submitted,
+    };
+    Ok(a2a_state)
+}
+#[cfg(test)]
+#[path = "a2a_status_tests.rs"]
+mod status_tests;

@@ -65,7 +65,21 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeChildProcess>();
   const spawn = (...args: Parameters<typeof actual.spawn>) => {
-    const child = actual.spawn(...args);
+    const [command, childArgs, options] = args;
+    const executable = HostProcess.ExecutablePath.defaultValue();
+    const fixture =
+      command.endsWith("legioncode.exe") &&
+      NodeFS.existsSync(command) &&
+      NodeFS.readFileSync(command, "utf8").startsWith(`#!${executable}\n`);
+    let entry = command;
+    if (fixture) {
+      const source = NodeFS.readFileSync(command, "utf8");
+      entry = `${command}.${/^\s*import(?:\s|\{)/m.test(source) ? "mjs" : "cjs"}`;
+      NodeFS.writeFileSync(entry, source);
+    }
+    const child = fixture
+      ? actual.spawn(executable, [entry, ...(childArgs ?? [])], options)
+      : actual.spawn(...args);
     spawnedChildren.push(child);
     spawnHook.current?.(child);
     return child;
@@ -156,9 +170,15 @@ const writeFakeRuntime = (
   childSource: string,
 ) =>
   Effect.gen(function* () {
-    const entryPath = path.join(versionDir, "legioncode");
+    const entryPath = path.join(
+      versionDir,
+      HostProcess.Platform.defaultValue() === "win32" ? "legioncode.exe" : "legioncode",
+    );
     yield* fs.makeDirectory(versionDir, { recursive: true });
-    yield* fs.writeFileString(entryPath, `#!${process.execPath}\n${childSource}`);
+    yield* fs.writeFileString(
+      entryPath,
+      `#!${process.execPath}\nprocess.on("message", message => { if (message?.type === "stop") setImmediate(() => process.exit(0)); });\n${childSource}`,
+    );
     yield* fs.chmod(entryPath, 0o755);
     yield* fs.writeFileString(
       path.join(versionDir, ".install-complete"),

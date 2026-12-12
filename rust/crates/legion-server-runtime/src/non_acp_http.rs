@@ -135,25 +135,25 @@ pub async fn execute_non_acp_http_turn(
     let res = {
         let request = async {
             match driver_cfg {
-        NonAcpHttpDriver::OpenCode {
-            base_url,
-            auth_header,
-            model,
-        } => {
-            run_opencode_http(
-                &mut state,
-                base_url,
-                auth_header.as_deref(),
-                model.as_deref(),
-                &mut opencode_session,
-            )
-            .await
-        }
-        NonAcpHttpDriver::Grok {
-            endpoint_url,
-            api_key,
-            model,
-        } => run_grok_http(&mut state, endpoint_url, api_key, model.as_deref()).await,
+                NonAcpHttpDriver::OpenCode {
+                    base_url,
+                    auth_header,
+                    model,
+                } => {
+                    run_opencode_http(
+                        &mut state,
+                        base_url,
+                        auth_header.as_deref(),
+                        model.as_deref(),
+                        &mut opencode_session,
+                    )
+                    .await
+                }
+                NonAcpHttpDriver::Grok {
+                    endpoint_url,
+                    api_key,
+                    model,
+                } => run_grok_http(&mut state, endpoint_url, api_key, model.as_deref()).await,
             }
         };
         tokio::select! {
@@ -167,11 +167,27 @@ pub async fn execute_non_acp_http_turn(
     };
 
     let Some(res) = res else {
-        let status = control::interrupted_status(sink, &input.run.id)?.unwrap_or(RunStatus::Interrupted);
+        let status =
+            control::interrupted_status(sink, &input.run.id)?.unwrap_or(RunStatus::Interrupted);
         let now = crate::outbox_state::utc_now_iso();
         let events = ctx.build_finish_events(&input.run, input.attempt.as_ref(), status, &now)?;
-        commit_runtime_events(sink, &input.run.thread_id, "runtime.http-provider.interrupted", &now, events, Vec::new())?;
-        if let (NonAcpHttpDriver::OpenCode { base_url, auth_header, .. }, Some(session_id)) = (driver_cfg, opencode_session) {
+        commit_runtime_events(
+            sink,
+            &input.run.thread_id,
+            "runtime.http-provider.interrupted",
+            &now,
+            events,
+            Vec::new(),
+        )?;
+        if let (
+            NonAcpHttpDriver::OpenCode {
+                base_url,
+                auth_header,
+                ..
+            },
+            Some(session_id),
+        ) = (driver_cfg, opencode_session)
+        {
             control::abort_opencode(&client, base_url, auth_header.as_deref(), &session_id).await;
         }
         return Ok(());
@@ -243,7 +259,13 @@ async fn run_opencode_http(
     let prompt_spec =
         build_opencode_prompt_request(base_url, None, &session_id, &state.input.prompt, model_pair);
     let _ = send_spec(state.client, prompt_spec, auth_header).await?;
-    consume_sse_response(state, sse_resp, |data| control::parse_opencode_session_frame(data, &session_id), model_name).await
+    consume_sse_response(
+        state,
+        sse_resp,
+        |data| control::parse_opencode_session_frame(data, &session_id),
+        model_name,
+    )
+    .await
 }
 
 async fn run_grok_http(

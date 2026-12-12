@@ -1,5 +1,7 @@
 //! Live [`OutboxEffectExecutor`] dispatching provider turns, steer/restart/detach, checkpoints, titles, and rollbacks.
 
+mod queue;
+
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
@@ -80,6 +82,11 @@ impl RuntimeOutboxExecutor {
     /// Access the underlying [`Orchestrator`].
     pub fn orchestrator(&self) -> &Arc<Orchestrator> {
         &self.orchestrator
+    }
+
+    /// Resumes ready durable queues when the server starts after their preceding run settled.
+    pub async fn recover_queued_runs(&self) -> Result<(), ServerRuntimeError> {
+        queue::recover(&self.orchestrator).await
     }
 
     /// Register a driver backend for a given `provider_instance_id`.
@@ -337,6 +344,12 @@ impl RuntimeOutboxExecutor {
     ) -> Result<(), ServerRuntimeError> {
         let (ctx, workspace_root) = self.load_context_and_workspace(thread_id)?;
         let run = ctx.find_run(run_id)?;
+        if !matches!(
+            run.status,
+            RunStatus::Preparing | RunStatus::Starting | RunStatus::Running
+        ) {
+            return Ok(());
+        }
         let driver_mode = self.resolve_driver(
             run.provider_instance_id.as_str(),
             run,
@@ -430,6 +443,8 @@ impl OutboxEffectExecutor for RuntimeOutboxExecutor {
         will_retry: bool,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
+            let thread_id = effect.thread_id.clone();
+            let effect_id = effect.id.clone();
             let turn_target = match &effect.request {
                 OutboxEffectRequest::ProviderTurnStart { run_id }
                 | OutboxEffectRequest::ProviderTurnRestart { run_id, .. } => {
@@ -437,7 +452,7 @@ impl OutboxEffectExecutor for RuntimeOutboxExecutor {
                 }
                 _ => None,
             };
-            match self.handle_effect(effect).await {
+            let result = match self.handle_effect(effect).await {
                 Ok(()) => Ok(()),
                 Err(err) => {
                     if let Some((ref thread_id, ref run_id)) = turn_target {
@@ -453,12 +468,18 @@ impl OutboxEffectExecutor for RuntimeOutboxExecutor {
                                 .is_some_and(|st| st == RunStatus::Failed)
                         };
                         if already_or_recorded {
-                            return Ok(());
+                            return queue::advance(&self.orchestrator, &thread_id, &effect_id)
+                                .await
+                                .map_err(|error| error.to_string());
                         }
                     }
                     Err(err.to_string())
                 }
-            }
+            };
+            result?;
+            queue::advance(&self.orchestrator, &thread_id, &effect_id)
+                .await
+                .map_err(|error| error.to_string())
         })
     }
 }

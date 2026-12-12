@@ -303,7 +303,10 @@ pub(crate) async fn execute_scoped_non_acp_turn(
 ) -> Result<(), ServerRuntimeError> {
     let mut sub = Some(sink.pubsub().subscribe());
     {
-        let conn = sink.db().lock().map_err(|_| ServerRuntimeError::Persistence("db mutex poisoned".to_owned()))?;
+        let conn = sink
+            .db()
+            .lock()
+            .map_err(|_| ServerRuntimeError::Persistence("db mutex poisoned".to_owned()))?;
         if legion_orchestrator::sink::projection_apply::load_run_projection(&conn, &input.run.id)?
             .is_some_and(|run| matches!(run.status, RunStatus::Interrupted | RunStatus::Cancelled))
         {

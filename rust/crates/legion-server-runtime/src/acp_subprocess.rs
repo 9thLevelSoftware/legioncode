@@ -147,6 +147,17 @@ pub(crate) async fn execute_acp_turn_with_mcp(
     managed_mcp: Option<&ManagedSpecMcp>,
 ) -> Result<(), ServerRuntimeError> {
     let mut sub = Some(sink.pubsub().subscribe());
+    {
+        let conn = sink
+            .db()
+            .lock()
+            .map_err(|_| ServerRuntimeError::Persistence("db mutex poisoned".to_owned()))?;
+        if legion_orchestrator::sink::projection_apply::load_run_projection(&conn, &input.run.id)?
+            .is_some_and(|run| matches!(run.status, RunStatus::Interrupted | RunStatus::Cancelled))
+        {
+            return Ok(());
+        }
+    }
     let mut spawned = spawn_acp_child(spec, &input.workspace_root)?;
     let driver_slug = spec.driver_slug.as_deref().unwrap_or_else(|| {
         legion_providers::drivers::normalize_driver_slug(input.run.provider_instance_id.as_str())

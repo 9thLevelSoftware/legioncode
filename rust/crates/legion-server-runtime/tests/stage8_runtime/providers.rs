@@ -286,7 +286,9 @@ pub async fn run_http_sse_and_title_tests() -> TestResult {
         &oc_thr,
         "OpenCode SSE ok."
     )?);
-    assert!(!has_assistant_message_containing(&fx.db, &oc_thr, "FOREIGN")?);
+    assert!(!has_assistant_message_containing(
+        &fx.db, &oc_thr, "FOREIGN"
+    )?);
 
     let grok_state = fx.orchestrator.load_thread_state(&grok_thr)?;
     assert_eq!(grok_state.runs[0].status, RunStatus::Completed);

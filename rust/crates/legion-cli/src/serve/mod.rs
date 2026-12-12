@@ -259,6 +259,10 @@ pub async fn spawn_server_with_dev_url(
         .with_managed_spec_mcp(managed_spec_mcp.clone());
     outbox_executor.set_settings_path(paths.settings_path.clone());
     outbox_executor.set_secrets_dir(paths.secrets_dir.clone());
+    outbox_executor
+        .recover_queued_runs()
+        .await
+        .map_err(|error| ServeError::ServerTask(error.to_string()))?;
     let outbox_worker =
         orchestrator.spawn_outbox_worker(outbox_executor, OutboxWorkerOptions::default());
     let terminal_runtime = Arc::new(TerminalRuntime::default());

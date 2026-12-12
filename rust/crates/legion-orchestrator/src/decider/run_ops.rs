@@ -40,6 +40,24 @@ pub(crate) fn decide_run_interrupt(
     };
     updated.completed_at = Some(now_iso.to_owned());
     let event = make_run_event(&cmd.command_id, 0, now_iso, "run.updated", updated.clone())?;
+    let mut events = vec![event];
+    if cmd.hold_queue == Some(true) {
+        for queued in state
+            .runs
+            .iter()
+            .filter(|run| run.status == RunStatus::Queued && run.id != cmd.run_id)
+        {
+            let mut held = queued.clone();
+            held.queue_held = Some(true);
+            events.push(make_run_event(
+                &cmd.command_id,
+                events.len(),
+                now_iso,
+                "run.updated",
+                held,
+            )?);
+        }
+    }
     let outbox = if was_queued {
         Vec::new()
     } else {
@@ -60,7 +78,7 @@ pub(crate) fn decide_run_interrupt(
         command_id: cmd.command_id.clone(),
         command_type: "run.interrupt".to_owned(),
         thread_id: cmd.thread_id.clone(),
-        events: vec![event],
+        events,
         outbox_effects: outbox,
         rollback_intent: None,
         resulting_thread: Some(thread),

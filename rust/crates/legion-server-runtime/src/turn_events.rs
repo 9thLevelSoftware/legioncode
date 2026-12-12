@@ -371,6 +371,33 @@ pub fn commit_runtime_events(
         events,
         outbox_effects,
     };
-    let _ = sink.commit_command(&input)?;
+    sink.with_tx(|tx| {
+        for event in &input.events {
+            let Some(run_id) = &event.run_id else {
+                continue;
+            };
+            let Some(current) = legion_orchestrator::sink::projection_apply::load_run_projection(
+                tx.conn()?,
+                run_id,
+            )?
+            else {
+                continue;
+            };
+            if matches!(
+                current.status,
+                RunStatus::Interrupted | RunStatus::Cancelled
+            ) && !input.events.iter().any(|candidate| {
+                matches!(
+                    &candidate.payload,
+                    DomainEventPayload::RunUpdated { run, .. }
+                        if run.id == current.id && run.status == current.status
+                )
+            }) {
+                return Ok(());
+            }
+        }
+        tx.commit_command(&input)?;
+        Ok(())
+    })?;
     Ok(())
 }

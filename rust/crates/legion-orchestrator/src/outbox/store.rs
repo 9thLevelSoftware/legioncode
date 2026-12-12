@@ -15,10 +15,9 @@ use crate::time::add_millis_iso;
 const SELECT_OUTBOX_COLS: &str = "effect_id, command_id, thread_id, effect_type, payload_json, \
     status, attempt_count, available_at, lease_owner, created_at, updated_at, completed_at, last_error";
 
-const CLAIMABLE_FILTER_SQL: &str = "
+const ORDERED_PENDING_SQL: &str = "
   FROM orchestration_v2_effect_outbox AS candidate
   WHERE candidate.status = 'pending'
-    AND candidate.available_at <= ?1
     AND NOT EXISTS (
       SELECT 1
       FROM orchestration_v2_effect_outbox AS active
@@ -28,40 +27,36 @@ const CLAIMABLE_FILTER_SQL: &str = "
           OR (active.status = 'pending' AND active.rowid < candidate.rowid)
         )
         AND (
-          (candidate.effect_type = 'thread-title.generate' AND active.effect_type = 'thread-title.generate')
-          OR (candidate.effect_type != 'thread-title.generate' AND active.effect_type != 'thread-title.generate')
+          CASE
+            WHEN candidate.effect_type = 'thread-title.generate' THEN 'title'
+            WHEN candidate.effect_type IN ('provider-turn.interrupt', 'provider-turn.steer',
+              'provider-session.detach', 'delegated-tasks.stop') THEN 'control'
+            ELSE 'work'
+          END = CASE
+            WHEN active.effect_type = 'thread-title.generate' THEN 'title'
+            WHEN active.effect_type IN ('provider-turn.interrupt', 'provider-turn.steer',
+              'provider-session.detach', 'delegated-tasks.stop') THEN 'control'
+            ELSE 'work'
+          END
         )
     )";
 
-const CLAIM_NEXT_SQL: &str = "
-UPDATE orchestration_v2_effect_outbox
-SET status = 'running', attempt_count = attempt_count + 1,
-    lease_owner = ?1, updated_at = ?2, last_error = NULL
-WHERE effect_id = (
-  SELECT candidate.effect_id
-  FROM orchestration_v2_effect_outbox AS candidate
-  WHERE candidate.status = 'pending'
-    AND candidate.available_at <= ?2
-    AND NOT EXISTS (
-      SELECT 1
-      FROM orchestration_v2_effect_outbox AS active
-      WHERE active.thread_id = candidate.thread_id
-        AND (
-          active.status = 'running'
-          OR (active.status = 'pending' AND active.rowid < candidate.rowid)
-        )
-        AND (
-          (candidate.effect_type = 'thread-title.generate' AND active.effect_type = 'thread-title.generate')
-          OR (candidate.effect_type != 'thread-title.generate' AND active.effect_type != 'thread-title.generate')
-        )
+static CLAIM_NEXT_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "UPDATE orchestration_v2_effect_outbox
+         SET status = 'running', attempt_count = attempt_count + 1,
+             lease_owner = ?1, updated_at = ?2, last_error = NULL
+         WHERE effect_id = (
+           SELECT candidate.effect_id {ORDERED_PENDING_SQL}
+             AND candidate.available_at <= ?2
+           ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC
+           LIMIT 1
+         )
+         RETURNING effect_id, command_id, thread_id, effect_type, payload_json, status,
+                   attempt_count, available_at, lease_owner, created_at, updated_at,
+                   completed_at, last_error"
     )
-  ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC
-  LIMIT 1
-)
-RETURNING effect_id, command_id, thread_id, effect_type, payload_json, status,
-          attempt_count, available_at, lease_owner, created_at, updated_at,
-          completed_at, last_error
-";
+});
 
 /// Inserts pending outbox effects inside the caller's active `SQLite` transaction.
 pub fn enqueue_effects(
@@ -105,8 +100,8 @@ pub fn cancel_unsettled_effects(
     if thread_ids.is_empty() || effect_types.is_empty() {
         return Ok(Vec::new());
     }
-    let thread_placeholders = placeholders(4, thread_ids.len());
-    let type_placeholders = placeholders(4 + thread_ids.len(), effect_types.len());
+    let thread_placeholders = placeholders(3, thread_ids.len());
+    let type_placeholders = placeholders(3 + thread_ids.len(), effect_types.len());
     let sql = format!(
         "UPDATE orchestration_v2_effect_outbox
          SET status = 'cancelled', lease_owner = NULL, completed_at = ?1,
@@ -137,7 +132,7 @@ pub(crate) fn claim_next_effect(
     worker_id: &str,
     now_iso: &str,
 ) -> Result<Option<OutboxEffect>, OutboxStoreError> {
-    let mut stmt = conn.prepare_cached(CLAIM_NEXT_SQL)?;
+    let mut stmt = conn.prepare_cached(&CLAIM_NEXT_SQL)?;
     let row = stmt
         .query_row(params![worker_id, now_iso], row_to_effect_tuple)
         .optional()?;
@@ -148,9 +143,33 @@ pub(crate) fn has_claimable_work(
     conn: &Connection,
     now_iso: &str,
 ) -> Result<bool, OutboxStoreError> {
-    let sql = format!("SELECT EXISTS (SELECT 1 {CLAIMABLE_FILTER_SQL})");
+    let sql =
+        format!("SELECT EXISTS (SELECT 1 {ORDERED_PENDING_SQL} AND candidate.available_at <= ?1)");
     let exists: i64 = conn.query_row(&sql, params![now_iso], |row| row.get(0))?;
     Ok(exists != 0)
+}
+
+pub(crate) fn next_available_at(conn: &Connection) -> Result<Option<String>, OutboxStoreError> {
+    let sql = format!("SELECT MIN(candidate.available_at) {ORDERED_PENDING_SQL}");
+    Ok(conn.query_row(&sql, [], |row| row.get(0))?)
+}
+
+pub(crate) fn cancel_pending_turn_starts(
+    conn: &Connection,
+    thread_id: &ThreadId,
+    run_id: &legion_contracts::ids::RunId,
+    now_iso: &str,
+) -> Result<(), OutboxStoreError> {
+    conn.execute(
+        "UPDATE orchestration_v2_effect_outbox
+         SET status = 'cancelled', lease_owner = NULL, completed_at = ?1,
+             updated_at = ?1, last_error = 'Run settled before provider startup.'
+         WHERE thread_id = ?2 AND status = 'pending'
+           AND effect_type IN ('provider-turn.start', 'provider-turn.restart')
+           AND json_extract(payload_json, '$.runId') = ?3",
+        params![now_iso, thread_id.as_str(), run_id.as_str()],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn mark_succeeded(

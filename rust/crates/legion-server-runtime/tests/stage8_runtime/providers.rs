@@ -189,9 +189,11 @@ async fn spawn_mock_http_sse_server()
                 let stream = futures_util::stream::once(async move {
                     st.prompt_notify.notified().await;
                     let body = concat!(
-                        "data: {\"type\":\"session.text.delta\",\"data\":{\"delta\":\"OpenCode SSE ok.\"}}\n\n",
-                        "data: {\"type\":\"session.step.ended\",\"data\":{\"tokens\":{\"input\":5,\"output\":3}}}\n\n",
-                        "data: {\"type\":\"session.execution.succeeded\",\"data\":{}}\n\n"
+                        "data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"foreign\",\"delta\":\"FOREIGN\"}}\n\n",
+                        "data: {\"type\":\"session.idle\",\"properties\":{\"sessionID\":\"foreign\"}}\n\n",
+                        "data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"oc-sess-1\",\"delta\":\"OpenCode SSE ok.\"}}\n\n",
+                        "data: {\"type\":\"session.step.ended\",\"data\":{\"sessionID\":\"oc-sess-1\",\"tokens\":{\"input\":5,\"output\":3}}}\n\n",
+                        "data: {\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"oc-sess-1\"}}\n\n"
                     );
                     Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(body.as_bytes()))
                 });
@@ -284,6 +286,7 @@ pub async fn run_http_sse_and_title_tests() -> TestResult {
         &oc_thr,
         "OpenCode SSE ok."
     )?);
+    assert!(!has_assistant_message_containing(&fx.db, &oc_thr, "FOREIGN")?);
 
     let grok_state = fx.orchestrator.load_thread_state(&grok_thr)?;
     assert_eq!(grok_state.runs[0].status, RunStatus::Completed);

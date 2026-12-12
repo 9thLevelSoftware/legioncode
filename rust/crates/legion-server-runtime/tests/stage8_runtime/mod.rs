@@ -4,6 +4,7 @@ pub mod control_plane;
 pub mod control_plane_srv;
 pub mod preview_cdp;
 pub mod providers;
+mod provider_control;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

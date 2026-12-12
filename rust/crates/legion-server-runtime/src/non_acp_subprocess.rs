@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use legion_contracts::ids::{
     CheckpointScopeId, ProviderDriverKind, ProviderSessionId, ProviderThreadId, RunId, ThreadId,
 };
-use legion_contracts::orchestration::{Run, RunAttempt};
+use legion_contracts::orchestration::{Run, RunAttempt, RunStatus};
 use legion_contracts::policy::RuntimeMode;
 use legion_orchestrator::sink::EventSink;
 use legion_process_ffi::supervisor::{JobProcessSupervisor, ProcessToken};
@@ -301,6 +301,15 @@ pub(crate) async fn execute_scoped_non_acp_turn(
     input: &NonAcpSubprocessInput,
     managed_mcp: Option<&crate::managed_spec_mcp::ManagedSpecMcpLease>,
 ) -> Result<(), ServerRuntimeError> {
+    let mut sub = Some(sink.pubsub().subscribe());
+    {
+        let conn = sink.db().lock().map_err(|_| ServerRuntimeError::Persistence("db mutex poisoned".to_owned()))?;
+        if legion_orchestrator::sink::projection_apply::load_run_projection(&conn, &input.run.id)?
+            .is_some_and(|run| matches!(run.status, RunStatus::Interrupted | RunStatus::Cancelled))
+        {
+            return Ok(());
+        }
+    }
     let cwd = launch
         .cwd
         .as_deref()
@@ -334,7 +343,6 @@ pub(crate) async fn execute_scoped_non_acp_turn(
         input.runtime_mode,
     )?;
 
-    let mut sub = Some(sink.pubsub().subscribe());
     let mut summary = NonAcpStreamSummary {
         run_ordinal: input.run.ordinal.max(1),
         ..NonAcpStreamSummary::default()

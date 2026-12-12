@@ -13,6 +13,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+vi.mock("expo-crypto", () => ({ randomUUID: () => globalThis.crypto.randomUUID() }));
 
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "../../i18n/locales";
 import {

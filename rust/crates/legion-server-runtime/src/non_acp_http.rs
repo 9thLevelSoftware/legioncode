@@ -1,17 +1,19 @@
 //! Live HTTP/SSE turn streaming for `OpenCodeHttp` and `GrokHttp`.
 
+mod control;
+
 use futures_util::StreamExt;
 use legion_contracts::ids::{
     CheckpointScopeId, ProviderDriverKind, ProviderSessionId, ProviderThreadId,
 };
-use legion_contracts::orchestration::{Run, RunAttempt};
+use legion_contracts::orchestration::{Run, RunAttempt, RunStatus};
 use legion_orchestrator::sink::EventSink;
 use legion_providers::non_acp::grok_http::{
     GrokChatMessage, build_grok_chat_completions_request, parse_grok_sse_chunk,
 };
 use legion_providers::non_acp::opencode_sse::{
     build_opencode_create_session_request, build_opencode_event_stream_request,
-    build_opencode_prompt_request, parse_opencode_sse_data,
+    build_opencode_prompt_request,
 };
 use legion_providers::non_acp::sse::SseStreamParser;
 use legion_providers::non_acp::{NonAcpHttpRequestSpec, NonAcpParseError, NonAcpTurnUpdate};
@@ -81,7 +83,14 @@ pub async fn execute_non_acp_http_turn(
     driver_cfg: &NonAcpHttpDriver,
     input: &NonAcpHttpTurnInput,
 ) -> Result<(), ServerRuntimeError> {
-    let client = reqwest::Client::new();
+    let mut subscriber = sink.pubsub().subscribe();
+    if control::interrupted_status(sink, &input.run.id)?.is_some() {
+        return Ok(());
+    }
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|error| ServerRuntimeError::Upstream(error.to_string()))?;
     let driver_slug = match driver_cfg {
         NonAcpHttpDriver::OpenCode { .. } => "opencode",
         NonAcpHttpDriver::Grok { .. } => "grok",
@@ -122,7 +131,10 @@ pub async fn execute_non_acp_http_turn(
         ctx: &mut ctx,
         summary: &mut summary,
     };
-    let res = match driver_cfg {
+    let mut opencode_session = None;
+    let res = {
+        let request = async {
+            match driver_cfg {
         NonAcpHttpDriver::OpenCode {
             base_url,
             auth_header,
@@ -133,6 +145,7 @@ pub async fn execute_non_acp_http_turn(
                 base_url,
                 auth_header.as_deref(),
                 model.as_deref(),
+                &mut opencode_session,
             )
             .await
         }
@@ -141,6 +154,27 @@ pub async fn execute_non_acp_http_turn(
             api_key,
             model,
         } => run_grok_http(&mut state, endpoint_url, api_key, model.as_deref()).await,
+            }
+        };
+        tokio::select! {
+            biased;
+            status = control::wait_for_interrupt(sink, &input.run.id, &mut subscriber) => {
+                status?;
+                None
+            },
+            result = request => Some(result),
+        }
+    };
+
+    let Some(res) = res else {
+        let status = control::interrupted_status(sink, &input.run.id)?.unwrap_or(RunStatus::Interrupted);
+        let now = crate::outbox_state::utc_now_iso();
+        let events = ctx.build_finish_events(&input.run, input.attempt.as_ref(), status, &now)?;
+        commit_runtime_events(sink, &input.run.thread_id, "runtime.http-provider.interrupted", &now, events, Vec::new())?;
+        if let (NonAcpHttpDriver::OpenCode { base_url, auth_header, .. }, Some(session_id)) = (driver_cfg, opencode_session) {
+            control::abort_opencode(&client, base_url, auth_header.as_deref(), &session_id).await;
+        }
+        return Ok(());
     };
 
     commit_http_turn_finish(sink, input, &mut ctx, &summary, res)
@@ -185,6 +219,7 @@ async fn run_opencode_http(
     base_url: &str,
     auth_header: Option<&str>,
     model_override: Option<&str>,
+    session_out: &mut Option<String>,
 ) -> Result<(), ServerRuntimeError> {
     let create_spec =
         build_opencode_create_session_request(base_url, None, None, Some("LegionCode Session"));
@@ -198,6 +233,7 @@ async fn run_opencode_http(
         .and_then(Value::as_str)
         .ok_or_else(|| ServerRuntimeError::Upstream("opencode response missing `id`".to_owned()))?
         .to_owned();
+    *session_out = Some(session_id.clone());
 
     let model_name = model_override.unwrap_or(&state.input.run.model_selection.model);
     let model_pair = model_name.split_once('/');
@@ -207,7 +243,7 @@ async fn run_opencode_http(
     let prompt_spec =
         build_opencode_prompt_request(base_url, None, &session_id, &state.input.prompt, model_pair);
     let _ = send_spec(state.client, prompt_spec, auth_header).await?;
-    consume_sse_response(state, sse_resp, parse_opencode_sse_data, model_name).await
+    consume_sse_response(state, sse_resp, |data| control::parse_opencode_session_frame(data, &session_id), model_name).await
 }
 
 async fn run_grok_http(

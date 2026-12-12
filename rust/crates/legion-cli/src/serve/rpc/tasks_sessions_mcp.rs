@@ -96,6 +96,9 @@ pub(crate) fn task_err(detail: &str) -> RpcExit {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UpsertTaskPayload {
+    require_existing: Option<bool>,
+    unbind_thread: Option<bool>,
+    command_id: Option<String>,
     #[serde(alias = "id")]
     task_id: Option<String>,
     title: String,
@@ -138,7 +141,8 @@ fn upsert_task(state: &AppState, payload: Value) -> RpcExit {
         .runtime_mode
         .unwrap_or_else(|| "approval-required".to_owned());
     let interaction_mode = req.interaction_mode.unwrap_or_else(|| "default".to_owned());
-    let thread_mode = req.thread_mode.unwrap_or_else(|| {
+    let requested_thread_mode = req.thread_mode;
+    let thread_mode = requested_thread_mode.clone().unwrap_or_else(|| {
         if req.thread_id.is_some() {
             "continue".to_owned()
         } else {
@@ -153,6 +157,18 @@ fn upsert_task(state: &AppState, payload: Value) -> RpcExit {
 
     with_db(state, |conn| {
         ensure_tasks_schema(conn)?;
+        let existing = read_task_row(conn, &task_id)?;
+        if req.require_existing == Some(true) && existing.is_none() {
+            return Err(task_err("Scheduled task was deleted and cannot be recreated by an edit."));
+        }
+        let thread_mode = requested_thread_mode.as_deref()
+            .or_else(|| existing.as_ref().and_then(|t| t["threadMode"].as_str()))
+            .unwrap_or(&thread_mode);
+        let bound = req.thread_id.as_deref().or_else(|| {
+            existing.as_ref().filter(|t| t["projectId"] == req.project_id)
+                .and_then(|t| t["threadId"].as_str())
+        });
+        let bound = if req.unbind_thread == Some(true) || thread_mode == "new_thread" { None } else { bound };
         conn.execute(
             "INSERT INTO scheduled_tasks (
                task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
@@ -181,7 +197,7 @@ fn upsert_task(state: &AppState, payload: Value) -> RpcExit {
                 i64::from(enabled),
                 schedule_json,
                 req.project_id,
-                req.thread_id,
+                bound,
                 ws_json,
                 ms_json,
                 runtime_mode,
@@ -267,81 +283,17 @@ async fn run_now(state: &Arc<AppState>, payload: Value) -> RpcExit {
         Ok(p) => p,
         Err(e) => return e,
     };
-    let task = match with_db(state, |conn| {
-        ensure_tasks_schema(conn)?;
-        read_task_row(conn, &req.task_id)?.ok_or_else(|| task_err("Scheduled task not found."))
-    }) {
-        Ok(t) => t,
-        Err(e) => return e,
-    };
-    let project_id_str = task.get("projectId").and_then(Value::as_str).unwrap_or("");
-    let title = task
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or("Scheduled Task")
-        .to_owned();
-    let prompt = task
-        .get("prompt")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let thread_id_str = format!("thread-{}", Uuid::new_v4());
-
-    if let (Ok(cmd_id), Ok(tid), Ok(pid), Ok(mid), Ok(ms)) = (
-        CommandId::new(format!("sched-run-{}", Uuid::new_v4())),
-        ThreadId::new(thread_id_str.clone()),
-        ProjectId::new(project_id_str),
-        MessageId::new(format!("msg-{}", Uuid::new_v4())),
-        serde_json::from_value::<ModelSelection>(task["modelSelection"].clone()),
-    ) {
-        let cmd = OrchestrationCommand::ThreadCreate(ThreadCreateCommand {
-            created_by: OrchestrationActor::System,
-            creation_source: CreationSource::Server,
-            command_id: cmd_id,
-            thread_id: tid,
-            project_id: pid,
-            title,
-            generate_title: Some(false),
-            model_selection: ms,
-            runtime_mode: RuntimeMode::ApprovalRequired,
-            interaction_mode: ProviderInteractionMode::Default,
-            branch: None,
-            worktree_path: None,
-            link_origin: None,
-            delegated_from: None,
-            imported_native_thread: None,
-            initial_message: Some(InitialThreadMessage {
-                message_id: mid,
-                text: prompt,
-                attachments: Vec::new(),
-                context: None,
-                title_seed: None,
-                scheduled_task_id: None,
-                sender_thread_id: None,
-                output_schema: None,
-                workspace_strategy: None,
-            }),
-            title_renamed: None,
-            workflow_run: None,
-        });
-        let _ = state.orchestrator.dispatch_now(&cmd).await;
+    let service = task_service(state);
+    match service.run(&req.task_id, &format!("manual:{}", Uuid::new_v4()), None).await {
+        Ok(task) => RpcExit::Success { value: json!({ "task": task }) },
+        Err(error) => task_err(&error),
     }
+}
 
-    let now = utc_now_iso();
-    with_db(state, |conn| {
-        let _ = conn.execute(
-            "UPDATE scheduled_tasks
-             SET last_run_at = ?1, last_run_status = 'running', run_count = run_count + 1, updated_at = ?1
-             WHERE task_id = ?2",
-            params![now, req.task_id],
-        );
-        let updated = read_task_row(conn, &req.task_id)?
-            .unwrap_or_else(|| json!({ "id": req.task_id }));
-        Ok(RpcExit::Success {
-            value: json!({
-                "task": updated,
-            }),
-        })
-    })
-    .unwrap_or_else(|e| e)
+pub(crate) fn task_service(state: &AppState) -> Arc<legion_server_runtime::scheduled_tasks::ScheduledTaskService> {
+    Arc::clone(state.runtime_http.scheduled_tasks.get_or_init(|| Arc::new(
+        legion_server_runtime::scheduled_tasks::ScheduledTaskService::new(
+            Arc::clone(&state.orchestrator), state.paths.worktrees_dir.clone(), Some(state.paths.settings_path.clone()),
+        )
+    )))
 }

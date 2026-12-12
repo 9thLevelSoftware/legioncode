@@ -25,6 +25,17 @@ const EXPECTED_TARGET_LOCALES = ["de", "es", "fr", "ja", "ko", "pt-BR", "ru", "s
 
 const LOCK_TIMESTAMP_ISO = "2026-10-22T02:30:00.000Z";
 
+function stageSupportedCliProject(harness: WorkflowBoardE2eHarness): string {
+  const cliDir = harness.stageDisposableCliProject();
+  const tasks = NodePath.join(cliDir, "tasks");
+  for (const name of NodeFS.readdirSync(tasks)) {
+    if (!name.endsWith(".md")) continue;
+    const task = NodePath.join(tasks, name);
+    NodeFS.writeFileSync(task, NodeFS.readFileSync(task, "utf8").replaceAll("    - .git/**\n", ""));
+  }
+  return cliDir;
+}
+
 function resolveBinaryOrAssert(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string {
   const repoRoot = resolveWorkflowBoardRepoRoot();
   const binaryPath = resolveRustCliBinary({ repoRoot, platform, env });
@@ -1069,7 +1080,7 @@ describe("F24 .legion-cli project import (server TS)", () => {
             seedGitWorkspace: true,
             requireBoardCapability: true,
           });
-          harness.stageDisposableCliProject();
+          stageSupportedCliProject(harness);
           assert.isTrue(
             harness.environment.projectWorkflowBoard,
             "Expected capabilities.projectWorkflowBoard === true",
@@ -1144,7 +1155,7 @@ describe("F24 .legion-cli project import (server TS)", () => {
             seedGitWorkspace: true,
             requireBoardCapability: true,
           });
-          harness.stageDisposableCliProject();
+          stageSupportedCliProject(harness);
           assert.isTrue(
             harness.environment.projectWorkflowBoard,
             "Expected capabilities.projectWorkflowBoard === true",
@@ -1193,7 +1204,7 @@ describe("F24 .legion-cli project import (server TS)", () => {
             binaryPath,
             seedGitWorkspace: true,
           });
-          const cliDir = harness.stageDisposableCliProject();
+          const cliDir = stageSupportedCliProject(harness);
           const missingLogPath = NodePath.join(
             cliDir,
             "cache",
@@ -1340,7 +1351,7 @@ describe("F24 .legion-cli project import (server TS)", () => {
             binaryPath,
             seedGitWorkspace: true,
           });
-          const cliDir = harness.stageDisposableCliProject();
+          const cliDir = stageSupportedCliProject(harness);
           const beforeCliDigests = snapshotTreeDigests(cliDir);
           const beforeLiveSourceDigests = snapshotTreeDigests(
             NodePath.join(repoRoot, ".legion-cli"),

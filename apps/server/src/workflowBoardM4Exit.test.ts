@@ -84,6 +84,11 @@ function initDisposableGitRepoWithCliFixture(tempRoot: string, repoRoot: string)
   NodeFS.cpSync(NodePath.join(repoRoot, ".legion-cli"), NodePath.join(repoDir, ".legion-cli"), {
     recursive: true,
   });
+  for (const name of NodeFS.readdirSync(NodePath.join(repoDir, ".legion-cli", "tasks"))) {
+    if (!name.endsWith(".md")) continue;
+    const task = NodePath.join(repoDir, ".legion-cli", "tasks", name);
+    NodeFS.writeFileSync(task, NodeFS.readFileSync(task, "utf8").replaceAll("    - .git/**\n", ""));
+  }
   runGit(["add", "."], repoDir);
   runGit(["commit", "-m", "init m4 fixture"], repoDir);
   return repoDir;
@@ -525,7 +530,7 @@ it.live(
               NodeFS.rmSync(lockFullPath, { force: true });
             }
 
-            // Dead-PID lock is surfaced in staleLocks and does NOT block canApply.
+            // A stale engine lock requires explicit source recovery before import.
             const engineLockPath = NodePath.join(cliDir, "index", "engine.lock");
             NodeFS.mkdirSync(NodePath.dirname(engineLockPath), { recursive: true });
             NodeFS.writeFileSync(
@@ -553,7 +558,7 @@ it.live(
             );
             assert.strictEqual(preview.specId, "spec-t3-code");
             assert.isFalse(preview.alreadyImported);
-            assert.isTrue(preview.canApply);
+            assert.isFalse(preview.canApply);
             assert.strictEqual(preview.activeLocks.length, 0);
             assert.isAtLeast(preview.staleLocks.length, 1);
             assert.strictEqual(preview.staleLocks[0]?.status, "stale");
@@ -594,6 +599,18 @@ it.live(
               );
             }
             assert.isFalse(NodeFS.existsSync(NodePath.join(repoDir, ".legion", "workflows")));
+
+            NodeFS.rmSync(engineLockPath);
+            const recoveredPreview = decodePreviewCliImport(
+              await client.callUnary(
+                "preview-recovered",
+                WS_METHODS.workflowBoardPreviewCliImport,
+                {
+                  projectId,
+                },
+              ),
+            );
+            assert.isTrue(recoveredPreview.canApply, JSON.stringify(recoveredPreview));
 
             // 3. Agent caller guard: applyCliImport refused with EnvironmentAuthorizationError, previewCliImport allowed.
             const agentClient = await connectMcpOAuthAgentClient(host1.origin, client.cookiePair);
@@ -701,7 +718,7 @@ it.live(
             );
             assert.strictEqual(snapAfterRepeat.cards.length, 1);
 
-            // 7. Blocked TSK-0002 refuses startStage(execute) with contract_conflict; retryStep unblocks TSK-0002.
+            // 7. Imported work needs native stage approval; retryStep clears the source task blocker.
             const blockedStartCause = await client.callUnaryFailure(
               "start-blocked-tsk2",
               WS_METHODS.workflowBoardStartStage,
@@ -717,7 +734,7 @@ it.live(
             );
             const blockedStartErr = extractFailureError(blockedStartCause);
             assert.strictEqual(blockedStartErr?._tag, "WorkflowBoardRequestError");
-            assert.strictEqual(blockedStartErr?.code, "contract_conflict");
+            assert.strictEqual(blockedStartErr?.code, "invalid_stage_transition");
 
             const retriedTsk2 = decodeRetryStepResult(
               await client.callUnary("retry-tsk2", WS_METHODS.workflowBoardRetryStep, {

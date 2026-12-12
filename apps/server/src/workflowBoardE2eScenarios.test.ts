@@ -12,7 +12,6 @@ import {
   type WorkflowBoardArtifact,
   type WorkflowBoardChallengeStepResult,
   type WorkflowBoardExploreStepResult,
-  type WorkflowBoardResolveFindingResult,
   type WorkflowBoardResumeCardResult,
   type WorkflowBoardRetryStepResult,
   type WorkflowBoardStartStageResult,
@@ -693,7 +692,7 @@ describe("E2E-M5 Tier 3 pairwise combinations (server TS)", () => {
           cardId: created.cardId,
           expectedRevision: created.revision,
           action: "pause",
-          answers: [{ decisionId: "D-1", choice: "recommend", note: "Verbatim operator note." }],
+          answers: [{ decisionId: "D-1", action: "edit", answer: "Verbatim operator note." }],
         },
       );
       assert.isTrue(paused.paused);
@@ -960,18 +959,31 @@ describe("E2E-M5 Tier 3 pairwise combinations (server TS)", () => {
       assert.strictEqual(reviewed.reviewReport?.threadId, reviewStart.threadId);
       assert.strictEqual(reviewed.reviewReport?.verdict, "findings");
       assert.strictEqual(reviewed.reviewReport?.findings[0]?.id, "FIND-1");
-      const resolved = await harness.rpc.callUnary<WorkflowBoardResolveFindingResult>(
-        "workflowBoard.resolveFinding",
+      const remediation = await harness.rpc.callUnary<{
+        readonly cardRevision: number;
+        readonly subjectDigest: string;
+      }>("workflowBoard.getReviewRemediation", { projectId, cardId: approved.cardId });
+      const resolved = await harness.rpc.callUnary<{ readonly qualificationDigest: string }>(
+        "workflowBoard.qualifyReviewFinding",
         {
+          projectId,
           cardId: approved.cardId,
-          expectedRevision: reviewed.revision,
+          expectedRevision: remediation.cardRevision,
+          expectedSubjectDigest: remediation.subjectDigest,
+          commandId: "qualify-t3-s11-risk",
           findingId: "FIND-1",
-          disposition: "accept_risk",
+          disposition: "acceptRisk",
           reason: "Documentation already covers the operator action.",
+          scope: "The current accepted Spec, Plan, and source for this finding",
+          checkReceiptIds: [],
         },
       );
-      assert.strictEqual(resolved.finding.disposition, "accept_risk");
-      assert.strictEqual(resolved.finding.status, "resolved");
+      assert.isTrue(resolved.qualificationDigest.length > 0);
+      const qualified = await harness.rpc.callUnary<WorkflowCardDetail>("workflowBoard.getCard", {
+        cardId: approved.cardId,
+      });
+      assert.strictEqual(qualified.reviewReport?.findings[0]?.disposition, "accept_risk");
+      assert.strictEqual(qualified.reviewReport?.findings[0]?.status, "resolved");
     }),
   );
 
@@ -1521,6 +1533,15 @@ describe("E2E-M5 Tier 4 real-world scenarios (server TS)", () => {
       const counter: Counter = { value: 0 };
       const projectId = await createProject(harness, counter, "proj-t4-s09", "Scenario 9");
       harness.stageDisposableCliProject();
+      const tasks = NodePath.join(harness.workspaceDir, ".legion-cli", "tasks");
+      for (const name of NodeFS.readdirSync(tasks)) {
+        if (!name.endsWith(".md")) continue;
+        const task = NodePath.join(tasks, name);
+        NodeFS.writeFileSync(
+          task,
+          NodeFS.readFileSync(task, "utf8").replaceAll("    - .git/**\n", ""),
+        );
+      }
       assert.isFalse(
         NodeFS.existsSync(NodePath.join(harness.workspaceDir, ".legion-cli", "cache")),
       );

@@ -158,12 +158,17 @@ function writeM3StubTools(
     execScriptPath,
     `import * as fs from "node:fs";
 import * as path from "node:path";
-process.stdin.resume();
+const { createInterface } = await import("node:readline");
+const requests = createInterface({ input: process.stdin });
+await new Promise((resolve) => requests.once("line", resolve));
+requests.close();
 const cwd = process.cwd();
 fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
 fs.writeFileSync(path.join(cwd, "src", "second.ts"), "export const ready = false;\\n", "utf8");
 fs.writeFileSync(path.join(cwd, "unexpected.txt"), "preserved unexpected edit\\n", "utf8");
-if (!fs.existsSync(path.join(cwd, "secrets.env"))) {
+const attemptMarker = new URL("./exec-attempted", import.meta.url);
+if (!fs.existsSync(attemptMarker)) {
+  fs.writeFileSync(attemptMarker, "attempted", "utf8");
   fs.writeFileSync(path.join(cwd, "secrets.env"), "TOKEN=forbidden\\n", "utf8");
 }
 const reply = "Implemented TSK-02 in worktree.";
@@ -191,7 +196,10 @@ process.exit(0);
   const gateScriptPath = NodePath.join(binDir, "mock-gate-claude.mjs");
   NodeFS.writeFileSync(
     gateScriptPath,
-    `process.stdin.resume();
+    `const { createInterface } = await import("node:readline");
+const requests = createInterface({ input: process.stdin });
+await new Promise((resolve) => requests.once("line", resolve));
+requests.close();
 await fetch("http://127.0.0.1:${gatePort}/wait");
 console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "claude-gate-1" }));
 console.log(JSON.stringify({
@@ -217,7 +225,10 @@ process.exit(0);
   const reviewScriptPath = NodePath.join(binDir, "mock-review-claude.mjs");
   NodeFS.writeFileSync(
     reviewScriptPath,
-    `process.stdin.resume();
+    `const { createInterface } = await import("node:readline");
+const requests = createInterface({ input: process.stdin });
+await new Promise((resolve) => requests.once("line", resolve));
+requests.close();
 const reviewPayload = JSON.stringify({
   verdict: "findings",
   summary: "Found one minor issue in src/second.ts.",
@@ -641,6 +652,23 @@ async function waitForBoardSnapshot(
   }
 }
 
+async function waitForStageSettlement(
+  client: RpcClient,
+  subId: string,
+  start: { readonly cardId: string; readonly stageRunId: string },
+): Promise<void> {
+  for (;;) {
+    const card = decodeCardDetail(
+      await client.callUnary(`settled-${start.stageRunId}`, WS_METHODS.workflowBoardGetCard, {
+        cardId: start.cardId,
+      }),
+    );
+    const run = card.stageRuns.find((candidate) => candidate.id === start.stageRunId);
+    if (run && ["completed", "failed", "cancelled"].includes(run.status)) return;
+    await client.nextChunk(subId);
+  }
+}
+
 async function pairClient(origin: string, pairingToken: string): Promise<RpcClient> {
   const pairRes = await fetch(`${origin}/api/auth/browser-session`, {
     method: "POST",
@@ -1053,10 +1081,7 @@ it.live(
           assert.strictEqual(extractFailureError(reviewLockedCause)?.code, "contract_conflict");
 
           gate.releaseGate();
-          await waitForBoardSnapshot(client, "sub-board", (snap) => {
-            const card = snap.cards.find((c) => c.cardId === cardId);
-            return card !== undefined && card.revision > startTsk1.revision;
-          });
+          await waitForStageSettlement(client, "sub-board", startTsk1);
           const afterTsk1 = decodeCardDetail(
             await client.callUnary("get-after-tsk1", WS_METHODS.workflowBoardGetCard, {
               cardId,
@@ -1117,6 +1142,7 @@ it.live(
           assert.strictEqual(secondDiff?.contractStatus, "allowed");
           assert.strictEqual(unexpectedDiff?.contractStatus, "unexpected");
           assert.strictEqual(forbiddenDiff?.contractStatus, "forbidden");
+          NodeFS.rmSync(NodePath.join(worktreeDir, "secrets.env"));
 
           // 3. Pause, resume, propose plan amendment incorporating unexpected.txt, verify selective invalidation, re-approve plan.
           const paused = decodePauseCardResult(
@@ -1194,20 +1220,21 @@ it.live(
               runtimeMode: "full-access",
             }),
           );
-          await waitForBoardSnapshot(client, "sub-board", (snap) => {
-            const card = snap.cards.find((c) => c.cardId === cardId);
-            return card !== undefined && card.revision > retryTsk2.revision;
-          });
+          await waitForStageSettlement(client, "sub-board", retryTsk2);
           const afterTsk2Retry = decodeCardDetail(
             await client.callUnary("get-after-tsk2-retry", WS_METHODS.workflowBoardGetCard, {
               cardId,
               projectId,
             }),
           );
-          assert.strictEqual(
-            afterTsk2Retry.taskExecutions?.find((t) => t.taskId === "TSK-02")?.status,
-            "completed",
-          );
+          const retriedTask = afterTsk2Retry.taskExecutions?.find((t) => t.taskId === "TSK-02");
+          const retryProjection =
+            retriedTask?.status === "completed"
+              ? undefined
+              : await client.callUnary("retry-diagnostics", "orchestration.getThreadProjection", {
+                  threadId: retryTsk2.threadId,
+                });
+          assert.strictEqual(retriedTask?.status, "completed", JSON.stringify(retryProjection));
 
           const startTsk3 = decodeStartStageResult(
             await client.callUnary("start-tsk3", WS_METHODS.workflowBoardStartStage, {
@@ -1219,10 +1246,7 @@ it.live(
               runtimeMode: "full-access",
             }),
           );
-          await waitForBoardSnapshot(client, "sub-board", (snap) => {
-            const card = snap.cards.find((c) => c.cardId === cardId);
-            return card !== undefined && card.revision > startTsk3.revision;
-          });
+          await waitForStageSettlement(client, "sub-board", startTsk3);
           const afterTsk3 = decodeCardDetail(
             await client.callUnary("get-after-tsk3", WS_METHODS.workflowBoardGetCard, {
               cardId,
@@ -1314,10 +1338,7 @@ it.live(
           assert.notStrictEqual(reviewStart.threadId, startTsk1.threadId);
           assert.notStrictEqual(reviewStart.threadId, startTsk2.threadId);
 
-          await waitForBoardSnapshot(client, "sub-board", (snap) => {
-            const card = snap.cards.find((c) => c.cardId === cardId);
-            return card !== undefined && card.revision > reviewStart.revision;
-          });
+          await waitForStageSettlement(client, "sub-board", reviewStart);
           const afterReview = decodeCardDetail(
             await client.callUnary("get-after-review", WS_METHODS.workflowBoardGetCard, {
               cardId,
@@ -1418,16 +1439,30 @@ it.live(
             fixedFinding.card.shipReadiness?.blockers.some((b) => b.kind === "review_unresolved"),
           );
 
-          const acceptedRisk = decodeResolveFindingResult(
-            await client.callUnary("resolve-accept", WS_METHODS.workflowBoardResolveFinding, {
+          const remediation = (await client.callUnary(
+            "risk-scope",
+            "workflowBoard.getReviewRemediation",
+            { projectId, cardId },
+          )) as { readonly cardRevision: number; readonly subjectDigest: string };
+          await client.callUnary("qualify-risk", "workflowBoard.qualifyReviewFinding", {
+            projectId,
+            cardId,
+            findingId,
+            expectedRevision: remediation.cardRevision,
+            expectedSubjectDigest: remediation.subjectDigest,
+            commandId: "qualify-m3-risk",
+            disposition: "acceptRisk",
+            reason: "Accepted for release after inspecting current source",
+            scope: "The current accepted Spec, Plan, and source for this finding",
+            checkReceiptIds: [],
+          });
+          const qualifiedCard = decodeCardDetail(
+            await client.callUnary("qualified-card", WS_METHODS.workflowBoardGetCard, {
+              projectId,
               cardId,
-              expectedRevision: fixedFinding.revision,
-              reviewId,
-              findingId,
-              disposition: "accept_risk",
-              reason: "Accepted for release",
             }),
           );
+          const acceptedRisk = { card: qualifiedCard, revision: qualifiedCard.revision };
           assert.isFalse(
             acceptedRisk.card.shipReadiness?.blockers.some((b) => b.kind === "review_unresolved"),
           );
@@ -1483,10 +1518,10 @@ it.live(
             assert.strictEqual(commitFinished.result.push.status, "skipped_not_requested");
             assert.strictEqual(commitFinished.result.pr.status, "skipped_not_requested");
           }
-          // `unexpected.txt` and `secrets.env` were NOT selected so they remain untracked in the worktree.
+          // The unselected helper note remains; the forbidden fixture was removed before retry.
           const porcelainAfterCommit = runGit(["status", "--porcelain"], worktreeDir);
           assert.include(porcelainAfterCommit, "?? unexpected.txt");
-          assert.include(porcelainAfterCommit, "?? secrets.env");
+          assert.notInclude(porcelainAfterCommit, "secrets.env");
 
           const pushEvents = (
             await client.collectStreamUntilExit("git-push", WS_METHODS.gitRunStackedAction, {

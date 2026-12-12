@@ -1195,7 +1195,12 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "legion-service 100% & <test>-" });
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix:
+          HostProcess.Platform.defaultValue() === "win32"
+            ? "legion-service 100% & [test]-"
+            : "legion-service 100% & <test>-",
+      });
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       const activatedPath = path.join(root, "activated");

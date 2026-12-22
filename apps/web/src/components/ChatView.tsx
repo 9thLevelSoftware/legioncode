@@ -384,7 +384,10 @@ import {
 } from "./ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useComposerHandleContext } from "../composerHandleContext";
-import { architecture } from "../state/architecture";
+import { CodeMapColumn, DockedChatResizeHandle } from "./code-map/CodeMapColumn";
+import { CodeMapToggle } from "./code-map/CodeMapToggle";
+import { codeMapPanelLayout } from "./code-map/codeMapLayout";
+import { useCodeMapLayout } from "./code-map/useCodeMapLayout";
 import { clampFileAttachmentUploadBytes } from "@legioncode/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
@@ -1142,11 +1145,41 @@ export default function ChatView(props: ChatViewProps) {
   const activeRightPanelKind = useRightPanelStore((state) =>
     selectActiveRightPanel(state.byThreadKey, activeThreadRef),
   );
-  const diffOpen = activeRightPanelKind === "diff";
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
-  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
+  const activeThreadEnvironmentId = activeThread?.environmentId;
+  const activeThreadProjectId = activeThread?.projectId;
+  const activeProjectRef =
+    activeThreadEnvironmentId !== undefined && activeThreadProjectId !== undefined
+      ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
+      : null;
+  const activeProject = useProject(activeProjectRef);
+  const backgroundThread = use(BackgroundThreadContext);
+  const codeMap = useCodeMapLayout({
+    enabled: !embedded,
+    onScreen: !backgroundThread,
+    environmentId,
+    project: activeProject,
+    threadKey: activeThreadKey,
+    serverThreadId: isServerThread ? threadId : null,
+    worktreePath: activeThread?.worktreePath ?? null,
+    capabilities: environmentById.get(environmentId)?.serverConfig?.environment.capabilities,
+    row: workspaceLayoutElement,
+  });
+  const rightPanelTouched = useRightPanelStore(
+    (state) =>
+      activeThreadKey !== null && (state.userActionRevisionByThreadKey[activeThreadKey] ?? 0) > 0,
+  );
+  const { panelOpen: rightPanelOpen, asSheet: codeMapNeedsPanelSheet } = codeMapPanelLayout({
+    placement: codeMap.placement,
+    room: codeMap.room,
+    panelOpen: rightPanelState.isOpen,
+    panelTouched: rightPanelTouched,
+  });
+  const diffOpen = rightPanelOpen && activeRightPanelKind === "diff";
+  const shouldUsePlanSidebarSheet =
+    (prefersPlanSidebarSheet || codeMapNeedsPanelSheet) && rightPanelState.maximized !== true;
   const activeRightPanelSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
   );
@@ -1164,8 +1197,7 @@ export default function ChatView(props: ChatViewProps) {
     ),
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
-  const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
-  const rightPanelOpen = rightPanelState.isOpen;
+  const previewPanelOpen = rightPanelOpen && activeRightPanelKind === "preview" && browserAvailable;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const rightPanelPresenceValue = {
@@ -1182,7 +1214,10 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelPresent = rightPanelPresence.present;
   const rightPanelControlsInPanel =
     shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen;
-  const rightPanelControlsAtRoot = rightPanelPresent && !shouldUsePlanSidebarSheet;
+  const codeMapOverChat = codeMap.placement === "over";
+  const rightPanelControlsAtRoot =
+    (rightPanelPresent && !shouldUsePlanSidebarSheet) ||
+    (codeMapOverChat && !rightPanelControlsInPanel);
   const renderedRightPanelSurface = rightPanelPresence.value?.activeSurface ?? null;
   const renderedRightPanelSurfaces = rightPanelPresence.value?.surfaces ?? [];
   const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
@@ -1198,13 +1233,6 @@ export default function ChatView(props: ChatViewProps) {
   const [chatCanvasStore] = useState(createChatCanvasStore);
 
   const latestRunSettled = isLatestRunSettled(activeLatestRun, activeRuntime);
-  const activeThreadEnvironmentId = activeThread?.environmentId;
-  const activeThreadProjectId = activeThread?.projectId;
-  const activeProjectRef =
-    activeThreadEnvironmentId !== undefined && activeThreadProjectId !== undefined
-      ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
-      : null;
-  const activeProject = useProject(activeProjectRef);
   const activeProjectSettings = resolveProjectSettings(
     settings,
     activeProject?.id ?? null,
@@ -1771,7 +1799,6 @@ export default function ChatView(props: ChatViewProps) {
     refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
   };
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const backgroundThread = use(BackgroundThreadContext);
   const scriptKeybindings =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
     DEFAULT_RESOLVED_KEYBINDINGS;
@@ -1843,7 +1870,6 @@ export default function ChatView(props: ChatViewProps) {
     ? activeProviderStatus
     : null;
   const hasTimelineTopBanner = Boolean(timelineThreadError) || visibleProviderStatus !== null;
-  const canReadCodeMap = useAtomValue(architecture.readPermissionAtom(environmentId));
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
@@ -2503,7 +2529,6 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const {
     activateRightPanelSurfaceStable,
-    addCodeMapSurfaceStable,
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
@@ -3413,20 +3438,6 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
-  const capabilities = serverConfig?.environment.capabilities;
-  // A draft has no server thread yet, so only one that uses the project's own folder can be mapped.
-  const codeMapSource =
-    capabilities?.nativeArchitecture === true &&
-    capabilities.threadCodeMap === true &&
-    canReadCodeMap &&
-    activeProject !== null &&
-    (isServerThread || activeThreadWorktreePath === null)
-      ? {
-          environmentId: activeThread.environmentId,
-          projectId: activeProject.id,
-          ...(isServerThread ? { threadId: activeThread.id } : {}),
-        }
-      : null;
   const rightPanelContent = activeThreadRef ? (
     <RightPanelSurfaceContent
       surface={renderedRightPanelSurface}
@@ -3479,14 +3490,6 @@ export default function ChatView(props: ChatViewProps) {
         onOpenFile: openFileSurfaceStable,
         onPendingChange: handleFilePendingChangeStable,
       }}
-      codeMap={
-        codeMapSource &&
-        activeProject && {
-          source: codeMapSource,
-          projectTitle: activeProject.title,
-          branch: gitStatusQuery.data?.refName ?? activeThread.branch ?? null,
-        }
-      }
     />
   ) : null;
   const panelToggleControlProps = {
@@ -3528,6 +3531,7 @@ export default function ChatView(props: ChatViewProps) {
     addFolders: addDroppedFoldersToComposer,
   });
 
+  const chatColumnCovered = rightPanelMaximized || codeMapOverChat;
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
@@ -3541,16 +3545,34 @@ export default function ChatView(props: ChatViewProps) {
         />
       )}
       {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
+      {codeMap.source && activeProject && activeThreadRef && codeMap.placement !== "none" ? (
+        <CodeMapColumn
+          source={codeMap.source}
+          folderKey={codeMap.folderKey}
+          threadRef={activeThreadRef}
+          isServerThread={isServerThread}
+          projectTitle={activeProject.title}
+          branch={gitStatusQuery.data?.refName ?? activeThread.branch ?? null}
+          over={codeMapOverChat}
+          covered={rightPanelMaximized}
+          onOpenFile={openFileSurfaceStable}
+        />
+      ) : null}
       <div
         className={cn(
-          "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
-          rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          "flex min-h-0 flex-col overflow-x-hidden",
+          chatColumnCovered
+            ? "w-0 min-w-0 flex-none"
+            : codeMap.placement === "beside"
+              ? "relative w-(--resizable-width) min-w-90 shrink"
+              : "min-w-0 flex-1",
         )}
-        data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
+        data-chat-column-maximized-away={chatColumnCovered ? "true" : "false"}
         data-chat-column
-        inert={rightPanelMaximized}
+        inert={chatColumnCovered}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
+        {codeMap.placement === "beside" ? <DockedChatResizeHandle /> : null}
         {embedded ? null : (
           <header
             ref={threadPanelPopoverAnchorRef}
@@ -3565,7 +3587,7 @@ export default function ChatView(props: ChatViewProps) {
                       "wco:pr-(--workspace-native-controls-inset)",
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+              codeMap.placement !== "beside" && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
             {isElectron && rightPanelControlsAtRoot ? (
@@ -3576,6 +3598,11 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {codeMap.source ? (
+              <span className="mr-3 flex shrink-0">
+                <CodeMapToggle shown={codeMap.placement === "beside"} />
+              </span>
+            ) : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -4212,6 +4239,7 @@ export default function ChatView(props: ChatViewProps) {
       {rightPanelPresent && activeThreadRef && !embedded ? (
         <ChatRightPanel
           sheet={shouldUsePlanSidebarSheet}
+          besideCodeMap={codeMap.placement === "beside"}
           workspaceLayoutElement={workspaceLayoutElement}
           widthStorageKey={`legioncode:preview-panel-width:${activeThreadKey}`}
           sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
@@ -4257,7 +4285,6 @@ export default function ChatView(props: ChatViewProps) {
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}
-          onAddCodeMap={codeMapSource ? addCodeMapSurfaceStable : undefined}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}

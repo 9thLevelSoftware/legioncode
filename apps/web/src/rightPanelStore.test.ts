@@ -145,7 +145,7 @@ describe("rightPanelStore", () => {
     expect(useClosedViewStore.getState().entries).toMatchObject([
       { kind: "panel-tab", threadRef: refA, surface: { id: "file:src/app.ts" } },
     ]);
-    store.toggleVisibility(refA);
+    store.show(refA);
     store.toggle(refA, "diff");
     store.openTerminal(refA, "term-1");
     store.closeSurface(refA, "terminal:term-1");
@@ -504,18 +504,25 @@ describe("rightPanelStore", () => {
     expect(store.getUserActionRevision(refA)).toBe(revision);
   });
 
-  it("restores a saved maximized panel during migration", () => {
+  it("restores a saved maximized panel at its normal size, without the retired code map tab", () => {
     const migrated = migratePersistedRightPanelState({
       byThreadKey: {
         "env-1:thread-A": {
           isOpen: true,
-          activeSurfaceId: "browser:new",
-          surfaces: [{ id: "browser:new", kind: "preview", resourceId: null }],
+          activeSurfaceId: "code-map",
+          surfaces: [
+            { id: "browser:new", kind: "preview", resourceId: null },
+            { id: "code-map", kind: "code-map" },
+          ],
           maximized: true,
         },
       },
     });
-    expect(selectThreadRightPanelState(migrated.byThreadKey, refA).maximized).toBe(true);
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "browser:new",
+      surfaces: [{ id: "browser:new", kind: "preview", resourceId: null }],
+    });
   });
 
   it("opens a linked thread once per thread and environment it is read through", () => {
@@ -1059,7 +1066,6 @@ describe("rightPanelStore", () => {
     useRightPanelStore.getState().openFile(refA, "src/index.ts");
     useRightPanelStore.getState().open(refA, "device");
     useRightPanelStore.getState().openFile(refA, "README.md");
-    useRightPanelStore.getState().open(refA, "code-map");
 
     useRightPanelStore.getState().reconcileFileSurfaces(refA, false);
 

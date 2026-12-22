@@ -9,6 +9,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import {
   CODE_MAP_ROOT_ID,
   layoutCodeMap,
+  scanIsStale,
   sortCodeMapChildren,
   visibleImports,
   type CodeMapCell,
@@ -21,7 +22,7 @@ const FOLDER_LIMIT = 500;
 export interface CodeMapSource {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  /** Absent for a draft, whose folder is the project's own. */
+  /** A thread whose worktree is mapped; absent for the project's own folder. */
   readonly threadId?: ThreadId;
 }
 
@@ -113,11 +114,15 @@ export function useCodeMap(
     await scan(lastTurn);
     setRefreshing(false);
   };
+  // The first map may itself be waiting for a scan, which a second one would only slow down.
+  const seenTurn = tree.cells.length > 0 ? lastTurn : undefined;
   const refreshAfterTurn = useEffectEvent((turn: string | null) => {
-    if (view.scannedAfter !== turn) void scan(turn);
+    if (scanIsStale(view.scannedAfter, turn)) void scan(turn);
   });
-  // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- rescans the thread's folder on the server when a turn finishes
-  useEffect(() => refreshAfterTurn(lastTurn), [lastTurn]);
+  // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- rescans the folder on the server when a turn finishes
+  useEffect(() => {
+    if (seenTurn !== undefined) refreshAfterTurn(seenTurn);
+  }, [seenTurn]);
 
   return {
     ...tree,

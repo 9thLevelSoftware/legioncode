@@ -179,3 +179,15 @@ export function codeMapKeyMove(
       return null;
   }
 }
+
+/**
+ * Whether a turn finished after the folder's last scan. `scannedAfter` is undefined before any
+ * scan; times are the server's ISO strings, so threads sharing a folder compare directly.
+ */
+export function scanIsStale(
+  scannedAfter: string | null | undefined,
+  lastTurn: string | null,
+): boolean {
+  if (scannedAfter === undefined) return true;
+  return lastTurn !== null && (scannedAfter === null || lastTurn > scannedAfter);
+}

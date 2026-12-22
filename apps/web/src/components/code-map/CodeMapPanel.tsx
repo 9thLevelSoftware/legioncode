@@ -18,18 +18,15 @@ import { scopedThreadKey } from "@legioncode/client-runtime/environment";
 import { serializeComposerFileLink } from "@legioncode/shared/composerTrigger";
 import { T, useGT } from "gt-react";
 import { ExternalLinkIcon, FolderIcon, MinusIcon, PlusIcon } from "lucide-react";
-import { useRef, type CSSProperties } from "react";
+import { useEffect, useEffectEvent, useRef, type CSSProperties, type ReactNode } from "react";
 
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { useTheme } from "~/hooks/useTheme";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { useThreadCheckpointSummaries } from "~/state/entities";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
-import {
-  FILE_SURFACE_SUBHEADER_CLASS,
-  FileSurfaceAction,
-  FileSurfaceNotice,
-} from "../files/fileSurfaceChrome";
+import { FileSurfaceAction, FileSurfaceNotice } from "../files/fileSurfaceChrome";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
@@ -39,9 +36,11 @@ import {
   codeMapChanges,
   codeMapKeyMove,
   pathToRoot,
+  scanIsStale,
   type CodeMapCell,
   type CodeMapChange,
 } from "./codeMap.logic";
+import { CodeMapLoading } from "./CodeMapLoading";
 import { INITIAL_CODE_MAP_VIEW, useCodeMapViewStore } from "./codeMapViewStore";
 import { useCodeMap, type CodeMapSource } from "./useCodeMap";
 
@@ -54,7 +53,8 @@ type CellNode = Node<
     readonly detail: string | undefined;
     readonly loading: boolean;
     readonly onToggle: () => void;
-    readonly onSelect: () => void;
+    /** `clicks` is the click count, 0 from the keyboard. */
+    readonly onSelect: (clicks: number) => void;
     readonly onOpen: (() => void) | undefined;
     readonly onKey: (key: string) => boolean;
     readonly onReveal: () => void;
@@ -63,6 +63,8 @@ type CellNode = Node<
   "cell"
 >;
 
+/** The longest pause between two clicks that systems count as a double-click by default. */
+const DOUBLE_CLICK_MS = 500;
 const TREE_IN = "tree-in";
 const TREE_OUT = "tree-out";
 const IMPORT_IN = "import-in";
@@ -155,7 +157,7 @@ function Cell({ data, selected }: NodeProps<CellNode>) {
                 type="button"
                 className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 aria-pressed={selected}
-                onClick={data.onSelect}
+                onClick={(event) => data.onSelect(event.detail)}
                 onDoubleClick={data.onOpen}
                 onFocus={data.onReveal}
               />
@@ -244,25 +246,25 @@ const canvasTheme = {
 
 export default function CodeMapPanel(props: {
   readonly source: CodeMapSource;
+  readonly folderKey: string;
   readonly threadRef: ScopedThreadRef;
+  readonly isServerThread: boolean;
   readonly projectTitle: string;
   readonly branch: string | null;
+  readonly header: (children: ReactNode) => ReactNode;
   readonly onOpenFile: (relativePath: string, line?: number) => void;
 }) {
-  const { source, threadRef, projectTitle, branch, onOpenFile } = props;
+  const { source, folderKey, threadRef, projectTitle, branch, onOpenFile } = props;
   const gt = useGT();
-  const threadKey = scopedThreadKey(threadRef);
-  const view =
-    useCodeMapViewStore((state) => state.byThreadKey[threadKey]) ?? INITIAL_CODE_MAP_VIEW;
+  const view = useCodeMapViewStore((state) => state.byFolder[folderKey]) ?? INITIAL_CODE_MAP_VIEW;
   const updateView = useCodeMapViewStore((state) => state.update);
-  const turns = useThreadCheckpointSummaries(source.threadId ? threadRef : null);
+  const turns = useThreadCheckpointSummaries(props.isServerThread ? threadRef : null);
   const lastTurn = turns.at(-1);
   const changes = codeMapChanges(turns);
-  const map = useCodeMap(
-    source,
-    view,
-    lastTurn ? `${lastTurn.runId}:${lastTurn.status}:${lastTurn.completedAt}` : null,
-    (scannedAfter) => updateView(threadKey, () => ({ scannedAfter })),
+  const map = useCodeMap(source, view, lastTurn?.completedAt ?? null, (turn) =>
+    updateView(folderKey, ({ scannedAfter }) =>
+      scanIsStale(scannedAfter, turn) ? { scannedAfter: turn } : {},
+    ),
   );
   const selectedPath = pathToRoot(map.cells, view.selected);
   const rootDetail = [
@@ -277,7 +279,7 @@ export default function CodeMapPanel(props: {
   const bodies = useRef(new Map<string, HTMLButtonElement>());
   const pendingFocus = useRef<string | null>(null);
 
-  const mention = (path: string) => {
+  const mentionNow = (path: string) => {
     const composer = composerRef?.current;
     const link = serializeComposerFileLink(path);
     if (composer?.readSnapshot().value.includes(link)) return;
@@ -288,8 +290,34 @@ export default function CodeMapPanel(props: {
       description: gt("The chat isn't ready to accept input right now."),
     });
   };
+  const pendingMention = useRef<{ readonly timer: number; readonly run: () => void } | null>(null);
+  const takePendingMention = () => {
+    const pending = pendingMention.current;
+    pendingMention.current = null;
+    if (pending) window.clearTimeout(pending.timer);
+    return pending;
+  };
+  // The first click of a double-click looks like a single one until the second has had time to land.
+  const mentionUnlessOpened = (path: string) => {
+    takePendingMention()?.run();
+    const run = () => {
+      pendingMention.current = null;
+      mentionNow(path);
+    };
+    pendingMention.current = { timer: window.setTimeout(run, DOUBLE_CLICK_MS), run };
+  };
+  const threadKey = scopedThreadKey(threadRef);
+  const dropPendingMention = useEffectEvent(() => void takePendingMention());
+  // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- cancels the mention timer so it cannot write into another thread's composer
+  useEffect(
+    () => () => dropPendingMention(),
+    [
+      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the timer belongs to the thread that was open when it started
+      threadKey,
+    ],
+  );
   const toggle = (id: string) =>
-    updateView(threadKey, ({ expanded }) => ({
+    updateView(folderKey, ({ expanded }) => ({
       expanded: expanded.includes(id) ? expanded.filter((open) => open !== id) : [...expanded, id],
     }));
   const reveal = (cell: CodeMapCell) => {
@@ -307,6 +335,26 @@ export default function CodeMapPanel(props: {
     if (!visible)
       void instance.setCenter(cell.x + CELL_WIDTH / 2, cell.y + cell.height / 2, { zoom });
   };
+  const followSelection = useEffectEvent((previousWidth: number, width: number) => {
+    const instance = flow.current;
+    const cell = map.cells.find((entry) => entry.node.id === view.selected);
+    if (!instance || !cell) return;
+    const { x, y, zoom } = instance.getViewport();
+    const right = (cell.x + CELL_WIDTH) * zoom + x + 16;
+    if (right > previousWidth || right <= width) return;
+    void instance.setViewport({ x: x - (right - width), y, zoom });
+  });
+  // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- keeps the selected cell in view when a panel narrows the canvas
+  useEffect(() => {
+    const element = surface.current;
+    if (!element) return;
+    let previousWidth = element.clientWidth;
+    return observeResize(element, () => {
+      const width = element.clientWidth;
+      if (width < previousWidth) followSelection(previousWidth, width);
+      previousWidth = width;
+    });
+  }, []);
   const focusCell = (id: string) => {
     const body = bodies.current.get(id);
     if (body) {
@@ -321,6 +369,7 @@ export default function CodeMapPanel(props: {
 
   const nodes = map.cells.map((cell): CellNode => {
     const { id, kind, path, source: location } = cell.node;
+    const opens = path !== null && path !== undefined && (kind === "file" || kind === "symbol");
     return {
       id,
       type: "cell",
@@ -341,14 +390,19 @@ export default function CodeMapPanel(props: {
         detail: kind === "project" ? rootDetail : undefined,
         loading: map.loading.has(id),
         onToggle: () => toggle(id),
-        onSelect: () => {
-          updateView(threadKey, () => ({ selected: id }));
-          if (path) mention(path);
+        onSelect: (clicks) => {
+          updateView(folderKey, () => ({ selected: id }));
+          if (!path || clicks > 1) return;
+          // Only a pointer click on a cell that opens can turn into a double-click.
+          if (clicks === 1 && opens) mentionUnlessOpened(path);
+          else mentionNow(path);
         },
-        onOpen:
-          path && (kind === "file" || kind === "symbol")
-            ? () => onOpenFile(path, kind === "symbol" ? location?.startLine : undefined)
-            : undefined,
+        onOpen: opens
+          ? () => {
+              takePendingMention();
+              onOpenFile(path, kind === "symbol" ? location?.startLine : undefined);
+            }
+          : undefined,
         onKey: (key) => {
           const move = codeMapKeyMove(map.cells, id, key);
           if (!move) return false;
@@ -413,24 +467,26 @@ export default function CodeMapPanel(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background">
-      <div className={FILE_SURFACE_SUBHEADER_CLASS}>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
-          {map.selected?.path ?? gt("Code map")}
-        </span>
-        {map.imports.length > 0 ? (
-          <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
-            <span className="w-5 border-info border-t-2 border-dashed" />
-            <T>Imports</T>
+      {props.header(
+        <>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
+            {map.selected?.path ?? gt("Code map")}
           </span>
-        ) : null}
-        <FileSurfaceAction
-          label={gt("Refresh")}
-          disabled={map.refreshing}
-          onPress={() => void map.refresh()}
-        >
-          <RefreshIcon refreshing={map.refreshing} />
-        </FileSurfaceAction>
-      </div>
+          {map.imports.length > 0 ? (
+            <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
+              <span className="w-5 border-info border-t-2 border-dashed" />
+              <T>Imports</T>
+            </span>
+          ) : null}
+          <FileSurfaceAction
+            label={gt("Refresh")}
+            disabled={map.refreshing}
+            onPress={() => void map.refresh()}
+          >
+            <RefreshIcon refreshing={map.refreshing} />
+          </FileSurfaceAction>
+        </>,
+      )}
       {map.error || map.refreshFailed ? (
         <FileSurfaceNotice>
           {map.error ?? gt("The code map couldn't be refreshed.")}
@@ -446,18 +502,19 @@ export default function CodeMapPanel(props: {
           <T>This selection has too many imports to show them all.</T>
         </FileSurfaceNotice>
       ) : null}
-      <div ref={surface} className="relative min-h-0 flex-1" data-code-map="" style={canvasTheme}>
+      <div
+        ref={surface}
+        className="@container relative min-h-0 flex-1"
+        data-code-map=""
+        style={canvasTheme}
+      >
         {map.cells.length === 0 && map.loading.size > 0 ? (
-          <div
-            role="status"
-            className="absolute inset-0 z-10 flex items-center justify-center gap-2 text-muted-foreground text-sm"
-          >
-            <Spinner />
-            <T>Mapping this project…</T>
+          <div className="absolute inset-0 z-10 flex">
+            <CodeMapLoading />
           </div>
         ) : null}
         <ReactFlow<CellNode, BuiltInEdge>
-          key={threadKey}
+          key={folderKey}
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
@@ -465,8 +522,8 @@ export default function CodeMapPanel(props: {
           onInit={(instance) => {
             flow.current = instance;
           }}
-          onMoveEnd={(_, viewport) => updateView(threadKey, () => ({ viewport }))}
-          onPaneClick={() => updateView(threadKey, () => ({ selected: null }))}
+          onMoveEnd={(_, viewport) => updateView(folderKey, () => ({ viewport }))}
+          onPaneClick={() => updateView(folderKey, () => ({ selected: null }))}
           minZoom={0.05}
           maxZoom={2}
           zoomOnDoubleClick={false}
@@ -486,6 +543,7 @@ export default function CodeMapPanel(props: {
           </Controls>
           <MiniMap
             position="bottom-right"
+            className="@max-md:hidden"
             pannable
             zoomable
             style={{ width: 140, height: 90, border: "1px solid var(--border)" }}

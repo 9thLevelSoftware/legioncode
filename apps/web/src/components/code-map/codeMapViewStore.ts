@@ -7,7 +7,7 @@ export interface CodeMapView {
   readonly expanded: readonly string[];
   readonly selected: string | null;
   readonly viewport: Viewport;
-  /** The last finished turn this thread's map was scanned after; undefined before any scan. */
+  /** When the last turn covered by a scan finished: null before any turn, undefined before any scan. */
   readonly scannedAfter?: string | null;
 }
 
@@ -17,17 +17,15 @@ export const INITIAL_CODE_MAP_VIEW: CodeMapView = {
   viewport: { x: 20, y: 72, zoom: 0.85 },
 };
 
-/** Kept while the app runs: opening a file replaces the map tab's content and unmounts it. */
+/** Kept by folder while the app runs, so every thread working in one shares its map. */
 export const useCodeMapViewStore = create<{
-  readonly byThreadKey: Readonly<Record<string, CodeMapView>>;
-  readonly update: (threadKey: string, change: (view: CodeMapView) => Partial<CodeMapView>) => void;
+  readonly byFolder: Readonly<Record<string, CodeMapView>>;
+  readonly update: (folderKey: string, change: (view: CodeMapView) => Partial<CodeMapView>) => void;
 }>()((set) => ({
-  byThreadKey: {},
-  update: (threadKey, change) =>
+  byFolder: {},
+  update: (folderKey, change) =>
     set((state) => {
-      const view = state.byThreadKey[threadKey] ?? INITIAL_CODE_MAP_VIEW;
-      return {
-        byThreadKey: { ...state.byThreadKey, [threadKey]: { ...view, ...change(view) } },
-      };
+      const view = state.byFolder[folderKey] ?? INITIAL_CODE_MAP_VIEW;
+      return { byFolder: { ...state.byFolder, [folderKey]: { ...view, ...change(view) } } };
     }),
 }));

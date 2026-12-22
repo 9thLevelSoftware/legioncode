@@ -390,9 +390,13 @@ files show the copy that was attached to the message.
 
 ## Code map
 
-Open the right panel and choose **Code map** to see the folder this thread works in
-as a tree of cells. Expand a folder or file to see what is inside it. Select a cell
-to mention its file or folder in your message; double-click a file to open it.
+Projects open on a map of the folder the chat works in, with the chat beside it. Drag
+the edge between them to resize the chat. **Map** at the top of the chat hides the map
+and brings it back; your choice is remembered. In a narrow window, the same button
+switches between the chat and the map.
+
+Expand a folder or file to see what is inside it. Select a cell to mention its file or
+folder in your message; double-click a file to open it.
 Dashed lines show what the selected cell imports and what imports it. Files changed
 by this thread are marked **A** (added) or **M** (modified).
 

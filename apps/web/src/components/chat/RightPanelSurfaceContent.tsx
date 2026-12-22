@@ -27,7 +27,6 @@ import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic"
 import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import type { CodeMapSource } from "../code-map/useCodeMap";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
 
 const PreviewPanel = lazy(() =>
@@ -37,7 +36,6 @@ const DiffPanel = lazy(() => import("../DiffPanel"));
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
-const CodeMapPanel = lazy(() => import("../code-map/CodeMapPanel"));
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 
 type RightPanelTerminalProps = Omit<
@@ -87,12 +85,6 @@ export function RightPanelSurfaceContent(props: {
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
-  /** Null where the server cannot map this thread's folder. */
-  readonly codeMap: {
-    readonly source: CodeMapSource;
-    readonly projectTitle: string;
-    readonly branch: string | null;
-  } | null;
   readonly sideChatParentPanel: SideChatParentPanel;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
@@ -273,27 +265,6 @@ export function RightPanelSurfaceContent(props: {
               props.onCloseSurface(surface);
               useRightPanelStore.getState().show(threadRef);
             }}
-          />
-        </Suspense>
-      );
-    case "code-map":
-      if (props.codeMap === null) {
-        return (
-          <PullRequestsUnavailableState
-            title={gt("Code map unavailable")}
-            error={gt("This environment can't map this thread's folder right now.")}
-          />
-        );
-      }
-      return (
-        <Suspense fallback={null}>
-          <CodeMapPanel
-            key={scopedThreadKey(threadRef)}
-            source={props.codeMap.source}
-            projectTitle={props.codeMap.projectTitle}
-            branch={props.codeMap.branch}
-            threadRef={threadRef}
-            onOpenFile={props.files.onOpenFile}
           />
         </Suspense>
       );

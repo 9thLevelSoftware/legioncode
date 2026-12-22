@@ -6,6 +6,7 @@ import {
   codeMapKeyMove,
   layoutCodeMap,
   pathToRoot,
+  scanIsStale,
   sortCodeMapChildren,
   visibleImports,
 } from "./codeMap.logic";
@@ -139,4 +140,22 @@ describe("code map overlays", () => {
       "file:repo/lib/x.ts": "modified",
     });
   });
+
+  it.each([
+    ["never scanned", undefined, null, true],
+    ["scanned, with no turns", null, null, false],
+    ["the first turn finished", null, "2026-12-22T10:00:00.000Z", true],
+    ["a newer turn finished", "2026-12-22T10:00:00.000Z", "2026-12-22T10:00:01.000Z", true],
+    [
+      "another thread's turn is newer",
+      "2026-12-22T10:00:00.000Z",
+      "2026-12-22T09:00:00.000Z",
+      false,
+    ],
+  ] as const)(
+    "rescans only for turns the folder's map has not seen: %s",
+    (_, seen, turn, stale) => {
+      expect(scanIsStale(seen, turn)).toBe(stale);
+    },
+  );
 });

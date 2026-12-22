@@ -49,7 +49,6 @@ import {
   FileDiff,
   Files,
   Globe2,
-  ListTree,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -155,8 +154,6 @@ export interface RightPanelTabsProps {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
-  /** Absent where the server cannot map this thread's folder. */
-  onAddCodeMap?: (() => void) | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -343,8 +340,6 @@ function RightPanelEmptyState(props: {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
-  /** Absent where the server cannot map this thread's folder. */
-  onAddCodeMap?: (() => void) | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -389,18 +384,6 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
       onClick: props.onAddFiles,
     },
-    ...(props.onAddCodeMap
-      ? [
-          {
-            label: msg("Code map"),
-            icon: ListTree,
-            shortcut: "C",
-            available: true,
-            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
-            onClick: props.onAddCodeMap,
-          },
-        ]
-      : []),
     {
       label: msg("Diff"),
       icon: FileDiff,
@@ -621,8 +604,6 @@ function surfaceTitle(
       return resolve(msg("Diff"));
     case "files":
       return resolve(msg("Files"));
-    case "code-map":
-      return resolve(msg("Code map"));
     case "file":
       return surface.relativePath.slice(
         Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) + 1,
@@ -716,8 +697,6 @@ function SurfaceIcon({
       return <FileDiff className="size-3 shrink-0" />;
     case "files":
       return <Files className="size-3 shrink-0" />;
-    case "code-map":
-      return <ListTree className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
@@ -1248,18 +1227,6 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.files),
       onClick: props.onAddFiles,
     },
-    ...(props.onAddCodeMap
-      ? [
-          {
-            label: msg("Code map"),
-            icon: ListTree,
-            shortcut: "C",
-            available: true,
-            disabledReason: messages(SURFACE_DISABLED_REASONS.files),
-            onClick: props.onAddCodeMap,
-          },
-        ]
-      : []),
     {
       label: msg("Diff"),
       icon: FileDiff,
@@ -1722,7 +1689,6 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             onAddTerminal={props.onAddTerminal}
             onAddDiff={props.onAddDiff}
             onAddFiles={props.onAddFiles}
-            onAddCodeMap={props.onAddCodeMap}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}

@@ -23,6 +23,7 @@ import type { ChatFileAttachment } from "./types";
 const RIGHT_PANEL_KINDS = [
   "diff",
   "files",
+  "code-map",
   "file",
   "preview",
   "device",
@@ -87,6 +88,7 @@ export type RightPanelSurface =
       revealUrl?: string;
       detailTab?: PullRequestDetailTab;
     }
+  | { id: "code-map"; kind: "code-map" }
   | { id: "pull-requests"; kind: "pull-requests" }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
@@ -295,6 +297,8 @@ const singletonSurface = (
       return { id: "diff", kind };
     case "files":
       return { id: "files", kind };
+    case "code-map":
+      return { id: "code-map", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
     case "device":
@@ -1271,6 +1275,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surfaces = current.surfaces.filter(
               (surface) =>
                 surface.kind !== "files" &&
+                surface.kind !== "code-map" &&
                 (surface.kind !== "file" || surface.attachment !== undefined),
             );
             if (surfaces.length === current.surfaces.length) return current;

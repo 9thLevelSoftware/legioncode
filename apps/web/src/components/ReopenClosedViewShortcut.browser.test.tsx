@@ -299,7 +299,7 @@ describe("root reopen shortcut", () => {
     expect(useClosedViewStore.getState().entries).toEqual([]);
   });
 
-  it.each(["files", "file", "browser"] as const)(
+  it.each(["files", "code-map", "file", "browser"] as const)(
     "keeps a failed %s restore retryable without blocking older history",
     async (kind) => {
       setup();
@@ -318,13 +318,15 @@ describe("root reopen shortcut", () => {
               surface:
                 kind === "files"
                   ? { kind: "files", id: "files" }
-                  : {
-                      kind: "file",
-                      id: "file:src/app.ts",
-                      relativePath: "src/app.ts",
-                      revealLine: null,
-                      revealRequestId: 0,
-                    },
+                  : kind === "code-map"
+                    ? { kind: "code-map", id: "code-map" }
+                    : {
+                        kind: "file",
+                        id: "file:src/app.ts",
+                        relativePath: "src/app.ts",
+                        revealLine: null,
+                        revealRequestId: 0,
+                      },
             },
       );
       state.workspaceAvailable = false;
@@ -352,9 +354,7 @@ describe("root reopen shortcut", () => {
       });
       expect(
         selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).activeSurfaceId,
-      ).toBe(
-        kind === "browser" ? "browser:new-tab" : kind === "file" ? "file:src/app.ts" : "files",
-      );
+      ).toBe(kind === "browser" ? "browser:new-tab" : kind === "file" ? "file:src/app.ts" : kind);
       expect(useClosedViewStore.getState().entries).toEqual([]);
     },
   );

@@ -388,6 +388,16 @@ them back.
 On mobile, tap a chip to inspect its content. File references open the current file; attached
 files show the copy that was attached to the message.
 
+## Code map
+
+Open the right panel and choose **Code map** to see the folder this thread works in
+as a tree of cells. Expand a folder or file to see what is inside it. Select a cell
+to mention its file or folder in your message; double-click a file to open it.
+Dashed lines show what the selected cell imports and what imports it. Files changed
+by this thread are marked **A** (added) or **M** (modified).
+
+The map is available on web and desktop when the environment's server supports it.
+
 ## Attached files
 
 Select a file chip in your draft or a sent message to preview it. Code and JSON use syntax

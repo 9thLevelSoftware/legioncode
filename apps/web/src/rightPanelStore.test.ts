@@ -1059,6 +1059,7 @@ describe("rightPanelStore", () => {
     useRightPanelStore.getState().openFile(refA, "src/index.ts");
     useRightPanelStore.getState().open(refA, "device");
     useRightPanelStore.getState().openFile(refA, "README.md");
+    useRightPanelStore.getState().open(refA, "code-map");
 
     useRightPanelStore.getState().reconcileFileSurfaces(refA, false);
 

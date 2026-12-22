@@ -384,6 +384,7 @@ import {
 } from "./ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useComposerHandleContext } from "../composerHandleContext";
+import { architecture } from "../state/architecture";
 import { clampFileAttachmentUploadBytes } from "@legioncode/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
@@ -1842,6 +1843,7 @@ export default function ChatView(props: ChatViewProps) {
     ? activeProviderStatus
     : null;
   const hasTimelineTopBanner = Boolean(timelineThreadError) || visibleProviderStatus !== null;
+  const canReadCodeMap = useAtomValue(architecture.readPermissionAtom(environmentId));
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
@@ -2501,6 +2503,7 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const {
     activateRightPanelSurfaceStable,
+    addCodeMapSurfaceStable,
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
@@ -3410,6 +3413,20 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
+  const capabilities = serverConfig?.environment.capabilities;
+  // A draft has no server thread yet, so only one that uses the project's own folder can be mapped.
+  const codeMapSource =
+    capabilities?.nativeArchitecture === true &&
+    capabilities.threadCodeMap === true &&
+    canReadCodeMap &&
+    activeProject !== null &&
+    (isServerThread || activeThreadWorktreePath === null)
+      ? {
+          environmentId: activeThread.environmentId,
+          projectId: activeProject.id,
+          ...(isServerThread ? { threadId: activeThread.id } : {}),
+        }
+      : null;
   const rightPanelContent = activeThreadRef ? (
     <RightPanelSurfaceContent
       surface={renderedRightPanelSurface}
@@ -3462,6 +3479,12 @@ export default function ChatView(props: ChatViewProps) {
         onOpenFile: openFileSurfaceStable,
         onPendingChange: handleFilePendingChangeStable,
       }}
+      codeMap={
+        codeMapSource && {
+          source: codeMapSource,
+          branch: gitStatusQuery.data?.refName ?? activeThread.branch ?? null,
+        }
+      }
     />
   ) : null;
   const panelToggleControlProps = {
@@ -4232,6 +4255,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}
+          onAddCodeMap={codeMapSource ? addCodeMapSurfaceStable : undefined}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}

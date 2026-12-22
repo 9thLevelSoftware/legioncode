@@ -1165,6 +1165,7 @@ export default function ChatView(props: ChatViewProps) {
     serverThreadId: isServerThread ? threadId : null,
     worktreePath: activeThread?.worktreePath ?? null,
     capabilities: environmentById.get(environmentId)?.serverConfig?.environment.capabilities,
+    connection: environmentById.get(environmentId)?.connection.phase,
     row: workspaceLayoutElement,
   });
   const rightPanelTouched = useRightPanelStore(

@@ -1,3 +1,5 @@
+import type { EnvironmentConnectionPhase } from "@legioncode/client-runtime/connection";
+import type { ExecutionEnvironmentCapabilities } from "@legioncode/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -15,6 +17,30 @@ export type CodeMapRoom = 1 | 2 | 3;
 export function codeMapRoom(rowWidth: number): CodeMapRoom {
   if (rowWidth >= MAP_AND_CHAT_MIN_WIDTH + PANEL_MIN_WIDTH) return 3;
   return rowWidth >= MAP_AND_CHAT_MIN_WIDTH ? 2 : 1;
+}
+
+/**
+ * Whether an environment can show maps. Until it has connected its last known answer stands in,
+ * so the chat does not jump aside on every load.
+ */
+export function codeMapOffered(input: {
+  readonly capabilities: ExecutionEnvironmentCapabilities | undefined;
+  /** Null until the session is known. */
+  readonly canRead: boolean | null;
+  readonly connection: EnvironmentConnectionPhase | undefined;
+  readonly offeredBefore: boolean;
+}): boolean {
+  const { canRead, capabilities, connection } = input;
+  if (capabilities && !(capabilities.nativeArchitecture && capabilities.threadCodeMap)) {
+    return false;
+  }
+  if (capabilities && canRead !== null) return canRead;
+  const settling =
+    connection === undefined ||
+    connection === "available" ||
+    connection === "connecting" ||
+    connection === "connected";
+  return settling && input.offeredBefore;
 }
 
 /** `beside` docks the chat next to the map; `over` shows the map in the chat's place. */
@@ -54,6 +80,9 @@ interface CodeMapControl {
 
 interface CodeMapLayoutStore {
   readonly hidden: boolean;
+  /** Environments that offered no map when last connected. */
+  readonly withoutMap: readonly string[];
+  readonly rememberMap: (environmentId: string, offered: boolean) => void;
   readonly openedOverThreadKey: string | null;
   readonly control: CodeMapControl | null;
   readonly setControl: (control: CodeMapControl | null) => void;
@@ -64,6 +93,16 @@ export const useCodeMapLayoutStore = create<CodeMapLayoutStore>()(
   persist(
     (set) => ({
       hidden: false,
+      withoutMap: [],
+      rememberMap: (environmentId, offered) =>
+        set(({ withoutMap }) => {
+          if (withoutMap.includes(environmentId) !== offered) return {};
+          return {
+            withoutMap: offered
+              ? withoutMap.filter((id) => id !== environmentId)
+              : [...withoutMap, environmentId],
+          };
+        }),
       openedOverThreadKey: null,
       control: null,
       setControl: (control) => set({ control }),
@@ -80,7 +119,7 @@ export const useCodeMapLayoutStore = create<CodeMapLayoutStore>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
-      partialize: ({ hidden }) => ({ hidden }),
+      partialize: ({ hidden, withoutMap }) => ({ hidden, withoutMap }),
     },
   ),
 );

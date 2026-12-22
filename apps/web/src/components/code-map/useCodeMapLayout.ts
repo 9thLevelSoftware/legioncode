@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentConnectionPhase } from "@legioncode/client-runtime/connection";
 import type { EnvironmentProject } from "@legioncode/client-runtime/state/shell";
 import type { ExecutionEnvironmentCapabilities, ThreadId } from "@legioncode/contracts";
 import { Atom } from "effect/reactivity";
@@ -6,8 +7,14 @@ import { useEffect, useLayoutEffect, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { architecture } from "~/state/architecture";
+import { environmentSession } from "~/state/session";
 import { environmentThreadShells } from "~/state/threads";
-import { codeMapPlacement, codeMapRoom, useCodeMapLayoutStore } from "./codeMapLayout";
+import {
+  codeMapOffered,
+  codeMapPlacement,
+  codeMapRoom,
+  useCodeMapLayoutStore,
+} from "./codeMapLayout";
 import type { CodeMapSource } from "./useCodeMap";
 
 /** A listed thread working in a worktree: the server names a worktree by one of its threads. */
@@ -42,19 +49,31 @@ export function useCodeMapLayout(input: {
   readonly serverThreadId: ThreadId | null;
   readonly worktreePath: string | null;
   readonly capabilities: ExecutionEnvironmentCapabilities | undefined;
+  readonly connection: EnvironmentConnectionPhase | undefined;
   readonly row: HTMLElement | null;
 }) {
   const { environmentId, onScreen, project, row, threadKey, worktreePath } = input;
   const folderKey = JSON.stringify([environmentId, project?.id ?? null, worktreePath]);
   const listedThreadId = useAtomValue(worktreeThreadIdAtom(folderKey));
-  const canRead = useAtomValue(architecture.readPermissionAtom(environmentId));
+  const permitted = useAtomValue(architecture.readPermissionAtom(environmentId));
+  const sessionKnown = useAtomValue(
+    environmentSession.sessionStateAtom(environmentId),
+    (result) => result._tag !== "Initial",
+  );
+  const canRead = sessionKnown ? permitted : null;
+  const { capabilities, connection } = input;
+  const offeredBefore = useCodeMapLayoutStore((state) => !state.withoutMap.includes(environmentId));
+  const offered = codeMapOffered({ capabilities, canRead, connection, offeredBefore });
+  const answered = capabilities !== undefined && connection === "connected" && sessionKnown;
+  // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- saves the server's answer for the next load
+  useEffect(() => {
+    if (answered) useCodeMapLayoutStore.getState().rememberMap(environmentId, offered);
+  }, [answered, environmentId, offered]);
   const worktreeThreadId =
     worktreePath === null ? undefined : (listedThreadId ?? input.serverThreadId);
   const source: CodeMapSource | null =
     input.enabled &&
-    canRead &&
-    input.capabilities?.nativeArchitecture === true &&
-    input.capabilities.threadCodeMap === true &&
+    offered &&
     project !== null &&
     project.isScratch !== true &&
     worktreeThreadId !== null

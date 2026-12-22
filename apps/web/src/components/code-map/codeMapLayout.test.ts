@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  codeMapOffered,
   codeMapPanelLayout,
   codeMapPlacement,
   codeMapRoom,
@@ -21,6 +22,42 @@ describe("codeMapPlacement", () => {
     ["an environment that cannot map", 1184, { ...byDefault, available: false }, "none"],
   ] as const)("places the map for %s", (_name, width, input, expected) => {
     expect(codeMapPlacement({ ...input, room: codeMapRoom(width) })).toBe(expected);
+  });
+});
+
+describe("codeMapOffered", () => {
+  const capable = {
+    repositoryIdentity: true,
+    nativeArchitecture: true,
+    threadCodeMap: true,
+  } as const;
+  const connected = {
+    capabilities: capable,
+    canRead: true,
+    connection: "connected",
+    offeredBefore: true,
+  } as const;
+  const loading = { ...connected, capabilities: undefined, canRead: null } as const;
+
+  it.each([
+    ["a capable server", connected, true],
+    [
+      "a server without the scanner",
+      { ...connected, capabilities: { repositoryIdentity: true } },
+      false,
+    ],
+    ["no read permission", { ...connected, canRead: false }, false],
+    ["a session still loading", { ...connected, canRead: null }, true],
+    ["a first connection", { ...loading, connection: "connecting" }, true],
+    [
+      "a server known to have no map",
+      { ...loading, connection: "connecting", offeredBefore: false },
+      false,
+    ],
+    ["an offline server", { ...loading, connection: "offline" }, false],
+    ["a server that cannot be reached", { ...loading, connection: "reconnecting" }, false],
+  ] as const)("answers for %s", (_name, input, expected) => {
+    expect(codeMapOffered(input)).toBe(expected);
   });
 });
 

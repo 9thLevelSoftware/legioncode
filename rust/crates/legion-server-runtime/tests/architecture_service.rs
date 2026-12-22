@@ -267,6 +267,46 @@ fn thread_folders(root: &Path) -> Result<(Connection, ProjectId), Box<dyn std::e
 }
 
 #[test]
+fn project_folder_map_keeps_the_last_scan_until_refreshed() -> Result<(), Box<dyn std::error::Error>>
+{
+    let directory = tempfile::tempdir()?;
+    let (db, project_id) = thread_folders(directory.path())?;
+    let service =
+        ArchitectureService::new(Arc::new(Mutex::new(db)), directory.path().join("cache"));
+    let input = ArchitectureSnapshotInput {
+        project_id,
+        card_id: None,
+        thread_id: None,
+        scope: Some("src".into()),
+        nodes_only: true,
+    };
+    let has_added = |refresh: bool| {
+        let snapshot = if refresh {
+            service.refresh(&input)
+        } else {
+            service.snapshot(&input)
+        };
+        snapshot
+            .map(|snapshot| {
+                snapshot
+                    .nodes
+                    .iter()
+                    .any(|node| node.id == "file:src/added.ts")
+            })
+            .map_err(|error| error.message)
+    };
+    assert!(!has_added(false)?);
+    fs::write(
+        directory.path().join("workspace/src/added.ts"),
+        "export const added = 1;\n",
+    )?;
+    assert!(!has_added(false)?);
+    assert!(has_added(true)?);
+    assert!(has_added(false)?);
+    Ok(())
+}
+
+#[test]
 fn thread_architecture_reads_only_that_threads_folder() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     let (db, project_id) = thread_folders(directory.path())?;

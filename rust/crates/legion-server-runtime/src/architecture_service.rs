@@ -175,7 +175,8 @@ impl ArchitectureService {
         }
         let root = self.snapshot_root(input)?;
         let workspace_root = root.to_string_lossy().to_string();
-        let snapshot = self.read_snapshot(&root, input, force)?;
+        let reuse_last_scan = input.thread_id.is_some() || input.nodes_only;
+        let snapshot = self.read_snapshot(&root, reuse_last_scan, force)?;
         Ok(ArchitectureSnapshotResult {
             snapshot: crate::architecture_projection::project_snapshot(
                 &snapshot,
@@ -191,20 +192,20 @@ impl ArchitectureService {
         input: &ArchitectureSnapshotInput,
     ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
         let root = self.snapshot_root(input)?;
-        self.read_snapshot(&root, input, false)
+        self.read_snapshot(&root, input.thread_id.is_some(), false)
     }
 
     fn read_snapshot(
         &self,
         root: &Path,
-        input: &ArchitectureSnapshotInput,
+        reuse_last_scan: bool,
         force: bool,
     ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
         let options = self.analysis_options(root);
-        // A large repository takes seconds to rescan, so opening a folder on a thread's map
-        // reads the last scan; the map refreshes explicitly when a turn ends.
+        // A large repository takes seconds to rescan, so opening a folder on the code map reads
+        // the last scan; the map refreshes explicitly when a turn ends.
         if !force
-            && input.thread_id.is_some()
+            && reuse_last_scan
             && let Some(snapshot) = latest_snapshot(root, &options)?
         {
             return Ok(snapshot);
@@ -313,13 +314,11 @@ impl ArchitectureService {
         input: &ArchitectureImportsInput,
     ) -> Result<ArchitectureImportsResult, ArchitectureRequestError> {
         validate_node_id(&input.node_id)?;
-        let snapshot = self.full_snapshot(&ArchitectureSnapshotInput {
-            project_id: input.project_id.clone(),
-            card_id: None,
-            thread_id: input.thread_id.clone(),
-            scope: None,
-            nodes_only: false,
-        })?;
+        let root = match &input.thread_id {
+            Some(thread_id) => self.thread_root(&input.project_id, thread_id)?,
+            None => self.project_root(&input.project_id, None)?,
+        };
+        let snapshot = self.read_snapshot(&root, true, false)?;
         Ok(crate::architecture_projection::node_imports(
             &snapshot,
             &input.node_id,

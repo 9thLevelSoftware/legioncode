@@ -234,6 +234,11 @@ fn honors_ignores_bounds_binary_files_and_unknown_imports() {
     );
     write(
         root.path(),
+        ".repos/vendor/index.js",
+        "function dependency() {}\n",
+    );
+    write(
+        root.path(),
         "src/app.ts",
         "import thing from 'unavailable';\n// function imaginary() {}\nfunction real() {}\n",
     );

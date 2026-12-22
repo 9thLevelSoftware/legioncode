@@ -148,6 +148,7 @@ fn source_files(root: &Path, options: &AnalysisOptions) -> Walk {
                             | ".gradle"
                             | "Pods"
                             | ".build"
+                            | ".repos"
                     )
                 )
         })

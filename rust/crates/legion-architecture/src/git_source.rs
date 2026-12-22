@@ -170,6 +170,7 @@ fn included(path: &str) -> bool {
                 | ".gradle"
                 | "Pods"
                 | ".build"
+                | ".repos"
         )
     })
 }

@@ -7,7 +7,7 @@ import {
   Position,
   ReactFlow,
   useViewportStore,
-  type Edge,
+  type BuiltInEdge,
   type Node,
   type NodeProps,
   type ReactFlowInstance,
@@ -273,7 +273,7 @@ export default function CodeMapPanel(props: {
     .join(" · ");
   const composerRef = useComposerHandleContext();
   const surface = useRef<HTMLDivElement>(null);
-  const flow = useRef<ReactFlowInstance<CellNode> | null>(null);
+  const flow = useRef<ReactFlowInstance<CellNode, BuiltInEdge> | null>(null);
   const bodies = useRef(new Map<string, HTMLButtonElement>());
   const pendingFocus = useRef<string | null>(null);
 
@@ -374,7 +374,7 @@ export default function CodeMapPanel(props: {
     };
   });
   const edges = [
-    ...map.cells.flatMap((cell): Edge[] => {
+    ...map.cells.flatMap((cell): BuiltInEdge[] => {
       if (cell.parentId === null) return [];
       const onPath = selectedPath.has(cell.node.id);
       const color = onPath ? PATH_COLOR : TREE_COLOR;
@@ -396,7 +396,7 @@ export default function CodeMapPanel(props: {
         },
       ];
     }),
-    ...map.imports.map((entry, index): Edge => ({
+    ...map.imports.map((entry, index): BuiltInEdge => ({
       id: `import:${JSON.stringify([entry.source, entry.target])}`,
       source: entry.source,
       target: entry.target,
@@ -456,7 +456,7 @@ export default function CodeMapPanel(props: {
             <T>Mapping this project…</T>
           </div>
         ) : null}
-        <ReactFlow<CellNode>
+        <ReactFlow<CellNode, BuiltInEdge>
           key={threadKey}
           nodes={nodes}
           edges={edges}
@@ -489,6 +489,8 @@ export default function CodeMapPanel(props: {
             pannable
             zoomable
             style={{ width: 140, height: 90, border: "1px solid var(--border)" }}
+            maskStrokeColor="var(--foreground)"
+            maskStrokeWidth={1}
             maskColor="color-mix(in srgb, var(--muted) 65%, transparent)"
             nodeColor={(node) => (node.selected ? PATH_COLOR : "var(--muted-foreground)")}
           />

@@ -396,12 +396,15 @@ export default function CodeMapPanel(props: {
         },
       ];
     }),
-    ...map.imports.map((entry): Edge => ({
+    ...map.imports.map((entry, index): Edge => ({
       id: `import:${JSON.stringify([entry.source, entry.target])}`,
       source: entry.source,
       target: entry.target,
       sourceHandle: IMPORT_OUT,
       targetHandle: IMPORT_IN,
+      type: "smoothstep",
+      // Separate lanes: a curve between two cells in one column would run along their edges.
+      pathOptions: { borderRadius: 8, offset: 18 + (index % 6) * 7 },
       zIndex: 2,
       markerEnd: { type: MarkerType.Arrow, color: "var(--info)", width: 18, height: 18 },
       style: { stroke: "var(--info)", strokeWidth: 1.8, strokeDasharray: "6 4" },

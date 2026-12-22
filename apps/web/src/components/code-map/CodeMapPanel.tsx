@@ -49,6 +49,7 @@ type CellNode = Node<
   {
     readonly cell: CodeMapCell;
     readonly change: CodeMapChange | undefined;
+    readonly name: string;
     /** Second line of the root cell. */
     readonly detail: string | undefined;
     readonly loading: boolean;
@@ -67,6 +68,9 @@ const TREE_OUT = "tree-out";
 const IMPORT_IN = "import-in";
 const IMPORT_OUT = "import-out";
 const PATH_COLOR = "var(--success)";
+const GRID_COLOR = "color-mix(in srgb, var(--muted-foreground) 30%, transparent)";
+// Opaque, so connectors that share a trunk line do not add up to a brighter one.
+const TREE_COLOR = "color-mix(in srgb, var(--muted-foreground) 50%, var(--background))";
 
 const handles = [
   { id: TREE_IN, type: "target", position: Position.Left, x: 0 },
@@ -97,11 +101,10 @@ function ChangeBadge(props: { readonly change: CodeMapChange; readonly label: st
 }
 
 function Cell({ data, selected }: NodeProps<CellNode>) {
-  const { cell, change, loading, detail, register } = data;
+  const { cell, change, loading, name, detail, register } = data;
   const { node, expanded } = cell;
   const gt = useGT();
   const { resolvedTheme } = useTheme();
-  const name = node.name;
   const folder = node.kind === "component" || node.kind === "project";
   const changeLabel =
     change === "added"
@@ -140,8 +143,8 @@ function Cell({ data, selected }: NodeProps<CellNode>) {
           "flex size-full items-center rounded-lg border",
           folder ? "border-warning/40 bg-warning/8" : "border-info/30 bg-info/5",
           node.kind === "symbol" && "border-border bg-transparent",
-          change !== undefined && (change === "added" ? "border-success/50" : "border-warning"),
-          selected && "border-success shadow-lg shadow-success/45",
+          change !== undefined && change !== "added" && "border-warning",
+          selected && "border-success shadow-lg shadow-success/45 ring-1 ring-success ring-inset",
         )}
       >
         <Tooltip>
@@ -242,10 +245,11 @@ const canvasTheme = {
 export default function CodeMapPanel(props: {
   readonly source: CodeMapSource;
   readonly threadRef: ScopedThreadRef;
+  readonly projectTitle: string;
   readonly branch: string | null;
   readonly onOpenFile: (relativePath: string, line?: number) => void;
 }) {
-  const { source, threadRef, branch, onOpenFile } = props;
+  const { source, threadRef, projectTitle, branch, onOpenFile } = props;
   const gt = useGT();
   const threadKey = scopedThreadKey(threadRef);
   const view =
@@ -323,11 +327,17 @@ export default function CodeMapPanel(props: {
       position: { x: cell.x, y: cell.y },
       width: CELL_WIDTH,
       height: cell.height,
+      // Fit needs a size for cells that are off screen and unmounted.
+      measured: { width: CELL_WIDTH, height: cell.height },
       handles: handlesAt(cell.height),
+      // React Flow turns pointer events off for nodes it cannot drag or select.
+      style: { pointerEvents: "all" },
       selected: view.selected === id,
       data: {
         cell,
         change: changes.get(id),
+        // A worktree's folder name is a hash.
+        name: kind === "project" ? projectTitle : cell.node.name,
         detail: kind === "project" ? rootDetail : undefined,
         loading: map.loading.has(id),
         onToggle: () => toggle(id),
@@ -367,7 +377,7 @@ export default function CodeMapPanel(props: {
     ...map.cells.flatMap((cell): Edge[] => {
       if (cell.parentId === null) return [];
       const onPath = selectedPath.has(cell.node.id);
-      const color = onPath ? PATH_COLOR : "var(--muted-foreground)";
+      const color = onPath ? PATH_COLOR : TREE_COLOR;
       return [
         {
           id: `tree:${cell.node.id}`,
@@ -375,12 +385,13 @@ export default function CodeMapPanel(props: {
           target: cell.node.id,
           sourceHandle: TREE_OUT,
           targetHandle: TREE_IN,
+          type: "smoothstep",
+          pathOptions: { borderRadius: 16 },
           zIndex: onPath ? 1 : 0,
           markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
           style: {
             stroke: color,
             strokeWidth: onPath ? 2 : 1,
-            opacity: onPath ? 1 : 0.55,
           },
         },
       ];
@@ -466,7 +477,7 @@ export default function CodeMapPanel(props: {
           panActivationKeyCode={null}
           onlyRenderVisibleElements={nodes.length > 150}
         >
-          <Background gap={22} size={1} color="var(--border)" />
+          <Background gap={22} size={1.5} color={GRID_COLOR} />
           <Controls position="top-left" orientation="horizontal" showInteractive={false}>
             <ZoomLevel />
           </Controls>

@@ -14,7 +14,7 @@ export interface CodeMapView {
 export const INITIAL_CODE_MAP_VIEW: CodeMapView = {
   expanded: [CODE_MAP_ROOT_ID],
   selected: null,
-  viewport: { x: 20, y: 20, zoom: 0.85 },
+  viewport: { x: 20, y: 72, zoom: 0.85 },
 };
 
 /** Kept while the app runs: opening a file replaces the map tab's content and unmounts it. */

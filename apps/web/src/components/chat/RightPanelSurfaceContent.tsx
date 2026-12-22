@@ -88,7 +88,11 @@ export function RightPanelSurfaceContent(props: {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   /** Null where the server cannot map this thread's folder. */
-  readonly codeMap: { readonly source: CodeMapSource; readonly branch: string | null } | null;
+  readonly codeMap: {
+    readonly source: CodeMapSource;
+    readonly projectTitle: string;
+    readonly branch: string | null;
+  } | null;
   readonly sideChatParentPanel: SideChatParentPanel;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
@@ -286,6 +290,7 @@ export function RightPanelSurfaceContent(props: {
           <CodeMapPanel
             key={scopedThreadKey(threadRef)}
             source={props.codeMap.source}
+            projectTitle={props.codeMap.projectTitle}
             branch={props.codeMap.branch}
             threadRef={threadRef}
             onOpenFile={props.files.onOpenFile}

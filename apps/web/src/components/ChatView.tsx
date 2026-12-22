@@ -3480,8 +3480,10 @@ export default function ChatView(props: ChatViewProps) {
         onPendingChange: handleFilePendingChangeStable,
       }}
       codeMap={
-        codeMapSource && {
+        codeMapSource &&
+        activeProject && {
           source: codeMapSource,
+          projectTitle: activeProject.title,
           branch: gitStatusQuery.data?.refName ?? activeThread.branch ?? null,
         }
       }

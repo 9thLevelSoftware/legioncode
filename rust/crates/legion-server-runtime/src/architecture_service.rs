@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use legion_architecture::{
-    AnalysisOptions, ArchitectureImpact, ArchitectureNode, ArchitectureSnapshot,
+    AnalysisOptions, ArchitectureEdge, ArchitectureImpact, ArchitectureNode, ArchitectureSnapshot,
 };
-use legion_contracts::ids::{ProjectId, WorkflowCardId};
+use legion_contracts::ids::{ProjectId, ThreadId, WorkflowCardId};
 use legion_persistence::project_store::find_project_by_id_or_workspace;
 use legion_persistence::workflow_board_repo::get_card_detail;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -19,7 +19,27 @@ use sha2::{Digest, Sha256};
 pub struct ArchitectureSnapshotInput {
     pub project_id: ProjectId,
     pub card_id: Option<WorkflowCardId>,
+    /// Reads the thread's own folder, which is its worktree when it has one.
+    pub thread_id: Option<ThreadId>,
     pub scope: Option<String>,
+    /// Leaves out edges for callers that draw containment from `parent_id`.
+    #[serde(default)]
+    pub nodes_only: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArchitectureImportsInput {
+    pub project_id: ProjectId,
+    pub thread_id: Option<ThreadId>,
+    pub node_id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchitectureImportsResult {
+    pub edges: Vec<ArchitectureEdge>,
+    pub limited: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -153,13 +173,14 @@ impl ArchitectureService {
         if let Some(scope) = &input.scope {
             validate_relative_path(scope)?;
         }
-        let root = self.project_root(&input.project_id, input.card_id.as_ref())?;
+        let root = self.snapshot_root(input)?;
         let workspace_root = root.to_string_lossy().to_string();
-        let snapshot = cached_snapshot(&root, &self.analysis_options(&root), force)?;
+        let snapshot = self.read_snapshot(&root, input, force)?;
         Ok(ArchitectureSnapshotResult {
             snapshot: crate::architecture_projection::project_snapshot(
                 &snapshot,
                 input.scope.as_deref(),
+                input.nodes_only,
             )?,
             workspace_root,
         })
@@ -169,8 +190,26 @@ impl ArchitectureService {
         &self,
         input: &ArchitectureSnapshotInput,
     ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
-        let root = self.project_root(&input.project_id, input.card_id.as_ref())?;
-        cached_snapshot(&root, &self.analysis_options(&root), false)
+        let root = self.snapshot_root(input)?;
+        self.read_snapshot(&root, input, false)
+    }
+
+    fn read_snapshot(
+        &self,
+        root: &Path,
+        input: &ArchitectureSnapshotInput,
+        force: bool,
+    ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
+        let options = self.analysis_options(root);
+        // A large repository takes seconds to rescan, so opening a folder on a thread's map
+        // reads the last scan; the map refreshes explicitly when a turn ends.
+        if !force
+            && input.thread_id.is_some()
+            && let Some(snapshot) = latest_snapshot(root, &options)?
+        {
+            return Ok(snapshot);
+        }
+        cached_snapshot(root, &options, force)
     }
 
     fn analysis_options(&self, root: &std::path::Path) -> AnalysisOptions {
@@ -257,18 +296,80 @@ impl ArchitectureService {
         &self,
         input: &ArchitectureSourceInput,
     ) -> Result<Option<ArchitectureNode>, ArchitectureRequestError> {
-        if input.node_id.trim().is_empty() || input.node_id.len() > 16_384 {
-            return Err(ArchitectureRequestError::new(
-                "invalid_input",
-                "Invalid architecture node.",
-            ));
-        }
+        validate_node_id(&input.node_id)?;
         let snapshot = self.full_snapshot(&ArchitectureSnapshotInput {
             project_id: input.project_id.clone(),
             card_id: input.card_id.clone(),
+            thread_id: None,
             scope: None,
+            nodes_only: false,
         })?;
         Ok(legion_architecture::lookup(&snapshot, &input.node_id))
+    }
+
+    /// Resolved imports crossing the edge of one file or folder, with their real endpoints.
+    pub fn imports(
+        &self,
+        input: &ArchitectureImportsInput,
+    ) -> Result<ArchitectureImportsResult, ArchitectureRequestError> {
+        validate_node_id(&input.node_id)?;
+        let snapshot = self.full_snapshot(&ArchitectureSnapshotInput {
+            project_id: input.project_id.clone(),
+            card_id: None,
+            thread_id: input.thread_id.clone(),
+            scope: None,
+            nodes_only: false,
+        })?;
+        Ok(crate::architecture_projection::node_imports(
+            &snapshot,
+            &input.node_id,
+        ))
+    }
+
+    fn snapshot_root(
+        &self,
+        input: &ArchitectureSnapshotInput,
+    ) -> Result<PathBuf, ArchitectureRequestError> {
+        match (&input.thread_id, &input.card_id) {
+            (Some(_), Some(_)) => Err(ArchitectureRequestError::new(
+                "invalid_input",
+                "Choose a thread or a feature, not both.",
+            )),
+            (Some(thread_id), None) => self.thread_root(&input.project_id, thread_id),
+            (None, card_id) => self.project_root(&input.project_id, card_id.as_ref()),
+        }
+    }
+
+    fn thread_root(
+        &self,
+        project_id: &ProjectId,
+        thread_id: &ThreadId,
+    ) -> Result<PathBuf, ArchitectureRequestError> {
+        let project_root = self.project_root(project_id, None)?;
+        let worktree = {
+            let db = self.db.lock().map_err(|error| {
+                ArchitectureRequestError::new("internal_error", error.to_string())
+            })?;
+            db.query_row(
+                "SELECT json_extract(payload_json, '$.worktreePath')
+                 FROM orchestration_v2_projection_threads
+                 WHERE thread_id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
+                [thread_id.as_str(), project_id.as_str()],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map_err(|error| ArchitectureRequestError::new("internal_error", error.to_string()))?
+            .ok_or_else(|| {
+                ArchitectureRequestError::new(
+                    "invalid_input",
+                    "The thread is unavailable in this project.",
+                )
+            })?
+        };
+        match worktree.as_deref().map(str::trim) {
+            Some(path) if !path.is_empty() => canonical_directory(Path::new(path)),
+            _ => Ok(project_root),
+        }
     }
 
     pub(crate) fn project_root(
@@ -311,17 +412,31 @@ impl ArchitectureService {
                 PathBuf::from(project.workspace_root)
             }
         };
-        let root = workspace_root
-            .canonicalize()
-            .map_err(|error| ArchitectureRequestError::new("analysis_failed", error.to_string()))?;
-        if !root.is_dir() {
-            return Err(ArchitectureRequestError::new(
-                "analysis_failed",
-                "The project directory is unavailable.",
-            ));
-        }
-        Ok(root)
+        canonical_directory(&workspace_root)
     }
+}
+
+fn canonical_directory(path: &Path) -> Result<PathBuf, ArchitectureRequestError> {
+    let root = path
+        .canonicalize()
+        .map_err(|error| ArchitectureRequestError::new("analysis_failed", error.to_string()))?;
+    if !root.is_dir() {
+        return Err(ArchitectureRequestError::new(
+            "analysis_failed",
+            "The project directory is unavailable.",
+        ));
+    }
+    Ok(root)
+}
+
+fn validate_node_id(node_id: &str) -> Result<(), ArchitectureRequestError> {
+    if node_id.trim().is_empty() || node_id.len() > 16_384 {
+        return Err(ArchitectureRequestError::new(
+            "invalid_input",
+            "Invalid architecture node.",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_relative_path(path: &str) -> Result<(), ArchitectureRequestError> {
@@ -346,7 +461,14 @@ struct CachedSnapshot {
 }
 
 type SnapshotKey = (PathBuf, Option<PathBuf>);
-type RootSnapshot = Arc<Mutex<Option<CachedSnapshot>>>;
+type RootSnapshot = Arc<RootState>;
+
+#[derive(Default)]
+struct RootState {
+    /// Held for a whole scan, so `latest` stays readable meanwhile.
+    scan: Mutex<()>,
+    latest: Mutex<Option<CachedSnapshot>>,
+}
 
 fn root_snapshot(key: SnapshotKey) -> Result<RootSnapshot, ArchitectureRequestError> {
     static SNAPSHOTS: OnceLock<Mutex<BTreeMap<SnapshotKey, RootSnapshot>>> = OnceLock::new();
@@ -359,7 +481,7 @@ fn root_snapshot(key: SnapshotKey) -> Result<RootSnapshot, ArchitectureRequestEr
             .iter()
             .filter(|(_, value)| Arc::strong_count(value) == 1)
             .filter_map(|(key, value)| {
-                value.try_lock().ok().map(|cached| {
+                value.latest.try_lock().ok().map(|cached| {
                     (
                         key.clone(),
                         cached.as_ref().map(|snapshot| snapshot.captured),
@@ -375,8 +497,20 @@ fn root_snapshot(key: SnapshotKey) -> Result<RootSnapshot, ArchitectureRequestEr
     Ok(Arc::clone(
         roots
             .entry(key)
-            .or_insert_with(|| Arc::new(Mutex::new(None))),
+            .or_insert_with(|| Arc::new(RootState::default())),
     ))
+}
+
+fn latest_snapshot(
+    root: &Path,
+    options: &AnalysisOptions,
+) -> Result<Option<Arc<ArchitectureSnapshot>>, ArchitectureRequestError> {
+    let state = root_snapshot((root.to_path_buf(), options.cache_dir.clone()))?;
+    let latest = state
+        .latest
+        .lock()
+        .map_err(|error| ArchitectureRequestError::new("internal_error", error.to_string()))?;
+    Ok(latest.as_ref().map(|cached| Arc::clone(&cached.snapshot)))
 }
 
 fn cached_snapshot(
@@ -402,7 +536,8 @@ fn cached_snapshot_cancellable(
         ));
     }
     let state = root_snapshot((root.to_path_buf(), options.cache_dir.clone()))?;
-    let mut cached = state
+    let _scan = state
+        .scan
         .lock()
         .map_err(|error| ArchitectureRequestError::new("internal_error", error.to_string()))?;
     if cancelled() {
@@ -411,7 +546,11 @@ fn cached_snapshot_cancellable(
             "Architecture analysis was cancelled",
         ));
     }
-    if let Some(snapshot) = cached.as_ref()
+    if let Some(snapshot) = state
+        .latest
+        .lock()
+        .map_err(|error| ArchitectureRequestError::new("internal_error", error.to_string()))?
+        .as_ref()
         && ((!force && snapshot.captured.elapsed() < Duration::from_secs(30))
             || snapshot.captured >= requested)
     {
@@ -421,10 +560,14 @@ fn cached_snapshot_cancellable(
         legion_architecture::analyze_with_cancellation(root, options, &cancelled)
             .map_err(|error| ArchitectureRequestError::new("analysis_failed", error.to_string()))?,
     );
-    *cached = Some(CachedSnapshot {
-        snapshot: Arc::clone(&snapshot),
-        captured: Instant::now(),
-    });
+    *state
+        .latest
+        .lock()
+        .map_err(|error| ArchitectureRequestError::new("internal_error", error.to_string()))? =
+        Some(CachedSnapshot {
+            snapshot: Arc::clone(&snapshot),
+            captured: Instant::now(),
+        });
     Ok(snapshot)
 }
 
@@ -435,12 +578,14 @@ mod cache_tests {
     fn workspace_analysis_locks_are_independent() -> Result<(), Box<dyn std::error::Error>> {
         let temporary = tempfile::tempdir()?;
         let first = root_snapshot((temporary.path().join("first"), None)).map_err(|e| e.message)?;
-        let locked = first.lock().map_err(|_| "first lock")?;
+        let locked = first.scan.lock().map_err(|_| "first lock")?;
         let same = root_snapshot((temporary.path().join("first"), None)).map_err(|e| e.message)?;
         assert!(Arc::ptr_eq(&first, &same));
         let second =
             root_snapshot((temporary.path().join("second"), None)).map_err(|e| e.message)?;
-        assert!(second.try_lock().is_ok());
+        assert!(second.scan.try_lock().is_ok());
+        // A running scan must not block readers of the last one.
+        assert!(first.latest.try_lock().is_ok());
         drop(locked);
         Ok(())
     }

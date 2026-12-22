@@ -1,4 +1,9 @@
-import { type EnvironmentId, type ProjectId, WS_METHODS } from "@legioncode/contracts";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+  WS_METHODS,
+} from "@legioncode/contracts";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 
@@ -14,8 +19,8 @@ export function createArchitectureEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
   const permissions = createCommandPermissions(runtime, WS_METHODS.architectureSnapshot);
-  const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
-    JSON.stringify([environmentId, projectId]);
+  const projectKey = (environmentId: EnvironmentId, projectId: ProjectId, threadId?: ThreadId) =>
+    JSON.stringify([environmentId, projectId, threadId]);
   const invalidation = Atom.family((key: string) =>
     Atom.make(0).pipe(Atom.withLabel(`environment-data:architecture:invalidation:${key}`)),
   );
@@ -45,6 +50,12 @@ export function createArchitectureEnvironmentAtoms<R, E>(
       staleTimeMs: 30_000,
       refreshTrigger,
     }),
+    imports: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+      label: "environment-data:architecture:imports",
+      tag: WS_METHODS.architectureImports,
+      staleTimeMs: 30_000,
+      refreshTrigger,
+    }),
     source: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:architecture:source",
       tag: WS_METHODS.architectureSource,
@@ -57,7 +68,8 @@ export function createArchitectureEnvironmentAtoms<R, E>(
       scheduler: createAtomCommandScheduler(),
       concurrency: {
         mode: "singleFlight",
-        key: ({ environmentId, input }) => projectKey(environmentId, input.projectId),
+        key: ({ environmentId, input }) =>
+          projectKey(environmentId, input.projectId, input.threadId),
       },
       onSuccess: ({ environmentId, input }, registry) =>
         Effect.sync(() => {

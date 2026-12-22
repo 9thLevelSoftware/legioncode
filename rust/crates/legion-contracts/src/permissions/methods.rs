@@ -458,6 +458,7 @@ define_ws_methods!(
         (ArchitectureRefresh, "architecture.refresh"),
         (ArchitectureImpact, "architecture.impact"),
         (ArchitectureSource, "architecture.source"),
+        (ArchitectureImports, "architecture.imports"),
         (WorkbenchGetContextPack, "workbench.getContextPack"),
         (WorkbenchRefreshContextPack, "workbench.refreshContextPack"),
         (WorkbenchGetHarnessHealth, "workbench.getHarnessHealth"),

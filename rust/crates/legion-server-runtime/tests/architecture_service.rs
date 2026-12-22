@@ -1,13 +1,14 @@
 use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use legion_contracts::ids::{ProjectId, WorkflowCardId};
+use legion_contracts::ids::{ProjectId, ThreadId, WorkflowCardId};
 use legion_persistence::project_store::{CreateProjectInput, create_project};
 use legion_persistence::workflow_board_repo::types::CreateCardInput;
 use legion_persistence::workflow_board_repo::{create_card, ensure_workflow_board_schema};
 use legion_server_runtime::architecture_service::{
-    ArchitectureImpactInput, ArchitectureService, ArchitectureSnapshotInput,
-    ArchitectureSourceInput,
+    ArchitectureImpactInput, ArchitectureImportsInput, ArchitectureService,
+    ArchitectureSnapshotInput, ArchitectureSourceInput,
 };
 use rusqlite::Connection;
 
@@ -95,13 +96,17 @@ fn project_architecture_is_confined_cached_and_source_linked()
     let request = ArchitectureSnapshotInput {
         project_id: project_id.clone(),
         card_id: None,
+        thread_id: None,
         scope: Some("src".into()),
+        nodes_only: false,
     };
     let feature = service
         .snapshot(&ArchitectureSnapshotInput {
             project_id: project_id.clone(),
             card_id: Some(WorkflowCardId::new("feature")?),
+            thread_id: None,
             scope: Some("src".into()),
+            nodes_only: false,
         })
         .map_err(|error| error.message)?;
     assert!(
@@ -123,7 +128,9 @@ fn project_architecture_is_confined_cached_and_source_linked()
         .snapshot(&ArchitectureSnapshotInput {
             project_id: project_id.clone(),
             card_id: None,
+            thread_id: None,
             scope: None,
+            nodes_only: false,
         })
         .map_err(|error| error.message)?;
     assert!(root.nodes.iter().any(|node| node.id == "component:src"));
@@ -186,7 +193,9 @@ fn project_architecture_is_confined_cached_and_source_linked()
             .snapshot(&ArchitectureSnapshotInput {
                 project_id: project_id.clone(),
                 card_id: None,
+                thread_id: None,
                 scope: Some(scope.into()),
+                nodes_only: false,
             })
             .expect_err("out-of-scope architecture request must fail");
         assert_eq!(error.code, "invalid_input");
@@ -195,10 +204,143 @@ fn project_architecture_is_confined_cached_and_source_linked()
         .snapshot(&ArchitectureSnapshotInput {
             project_id: ProjectId::new("missing")?,
             card_id: None,
+            thread_id: None,
             scope: None,
+            nodes_only: false,
         })
         .expect_err("out-of-scope architecture request must fail");
     assert_eq!(error.code, "project_not_found");
     assert!(!workspace.join(".legion").exists());
+    Ok(())
+}
+
+/// Two projects, one of them with a thread in its own worktree.
+fn thread_folders(root: &Path) -> Result<(Connection, ProjectId), Box<dyn std::error::Error>> {
+    let (workspace, other, worktree) = (
+        root.join("workspace"),
+        root.join("other"),
+        root.join("worktree"),
+    );
+    for (root, file) in [
+        (&workspace, "main.ts"),
+        (&other, "other.ts"),
+        (&worktree, "worktree.ts"),
+    ] {
+        fs::create_dir_all(root.join("src"))?;
+        fs::write(root.join("src").join(file), "export const value = 1;\n")?;
+    }
+    fs::create_dir_all(worktree.join("api"))?;
+    fs::write(
+        worktree.join("api/index.ts"),
+        "import { value } from '../src/worktree';\nimport 'react';\nexport const response = value;\n",
+    )?;
+    fs::write(
+        worktree.join("src/local.ts"),
+        "import { value } from './worktree';\nexport const local = value;\n",
+    )?;
+    let db = Connection::open_in_memory()?;
+    let project = create_project(&db, &CreateProjectInput::new(workspace.to_string_lossy()))?;
+    let foreign = create_project(&db, &CreateProjectInput::new(other.to_string_lossy()))?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS orchestration_v2_projection_threads (
+           thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, deleted_at TEXT, payload_json TEXT NOT NULL
+         );",
+    )?;
+    for (thread, owner, path, deleted) in [
+        ("local", &project.id, None, None),
+        ("worktree", &project.id, Some(&worktree), None),
+        ("foreign", &foreign.id, Some(&worktree), None),
+        ("deleted", &project.id, Some(&worktree), Some("2026-12-22")),
+    ] {
+        db.execute(
+            "INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, deleted_at, payload_json)
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                thread,
+                owner,
+                deleted,
+                serde_json::json!({ "worktreePath": path }).to_string()
+            ],
+        )?;
+    }
+    Ok((db, ProjectId::new(project.id)?))
+}
+
+#[test]
+fn thread_architecture_reads_only_that_threads_folder() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let (db, project_id) = thread_folders(directory.path())?;
+    let worktree = directory.path().join("worktree");
+    let service =
+        ArchitectureService::new(Arc::new(Mutex::new(db)), directory.path().join("cache"));
+    let read = |thread: &str| {
+        service.snapshot(&ArchitectureSnapshotInput {
+            project_id: project_id.clone(),
+            card_id: None,
+            thread_id: Some(ThreadId::new(thread).expect("thread id")),
+            scope: Some("src".into()),
+            nodes_only: true,
+        })
+    };
+    for (thread, file) in [("local", "main.ts"), ("worktree", "worktree.ts")] {
+        let snapshot = read(thread).map_err(|error| error.message)?;
+        assert!(
+            snapshot
+                .nodes
+                .iter()
+                .any(|node| node.id == format!("file:src/{file}"))
+        );
+        assert_eq!(snapshot.edges, []);
+    }
+    for thread in ["foreign", "deleted", "missing"] {
+        let error = read(thread).expect_err("another project's thread must not be readable");
+        assert_eq!(error.code, "invalid_input");
+    }
+    fs::write(worktree.join("src/added.ts"), "export const added = 1;\n")?;
+    service
+        .refresh(&ArchitectureSnapshotInput {
+            project_id: project_id.clone(),
+            card_id: None,
+            thread_id: Some(ThreadId::new("worktree")?),
+            scope: None,
+            nodes_only: true,
+        })
+        .map_err(|error| error.message)?;
+    assert!(
+        read("worktree")
+            .map_err(|error| error.message)?
+            .nodes
+            .iter()
+            .any(|node| node.id == "file:src/added.ts")
+    );
+    // Endpoints stay exact, and a folder leaves out imports between its own files.
+    let api_to_src = (
+        "file:api/index.ts".to_owned(),
+        "file:src/worktree.ts".to_owned(),
+    );
+    let local_to_src = (
+        "file:src/local.ts".to_owned(),
+        "file:src/worktree.ts".to_owned(),
+    );
+    for (node, expected) in [
+        ("file:api/index.ts", vec![api_to_src.clone()]),
+        ("component:src", vec![api_to_src.clone()]),
+        ("file:src/worktree.ts", vec![api_to_src, local_to_src]),
+    ] {
+        let imports = service
+            .imports(&ArchitectureImportsInput {
+                project_id: project_id.clone(),
+                thread_id: Some(ThreadId::new("worktree")?),
+                node_id: node.into(),
+            })
+            .map_err(|error| error.message)?;
+        let ends: Vec<_> = imports
+            .edges
+            .into_iter()
+            .map(|edge| (edge.source, edge.target))
+            .collect();
+        assert_eq!(ends, expected, "{node}");
+        assert!(!imports.limited);
+    }
     Ok(())
 }

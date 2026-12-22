@@ -3908,6 +3908,13 @@ export const layerWsRpc = (
               message: "Native architecture inspection requires the native LegionCode server.",
             }),
           ),
+        [WS_METHODS.architectureImports]: () =>
+          Effect.fail(
+            new ArchitectureRequestError({
+              code: "analysis_failed",
+              message: "Native architecture inspection requires the native LegionCode server.",
+            }),
+          ),
         [WS_METHODS.architectureSource]: () =>
           Effect.fail(
             new ArchitectureRequestError({

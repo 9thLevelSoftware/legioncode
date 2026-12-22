@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use legion_protocol::rpc_codec::RpcExit;
 use legion_server_runtime::architecture_service::{
-    ArchitectureImpactInput, ArchitectureRequestError, ArchitectureService,
-    ArchitectureSnapshotInput, ArchitectureSourceInput,
+    ArchitectureImpactInput, ArchitectureImportsInput, ArchitectureRequestError,
+    ArchitectureService, ArchitectureSnapshotInput, ArchitectureSourceInput,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -37,6 +37,13 @@ pub(crate) async fn dispatch(state: &Arc<AppState>, tag: &str, payload: Value) -
                 Err(error) => return error,
             };
             blocking(move || service.impact(&input)).await
+        }
+        "architecture.imports" => {
+            let input = match parse_payload::<ArchitectureImportsInput>(payload) {
+                Ok(value) => value,
+                Err(error) => return error,
+            };
+            blocking(move || service.imports(&input)).await
         }
         "architecture.source" => {
             let input = match parse_payload::<ArchitectureSourceInput>(payload) {

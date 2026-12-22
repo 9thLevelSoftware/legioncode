@@ -2,11 +2,43 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use legion_architecture::ArchitectureSnapshot;
 
-use crate::architecture_service::ArchitectureRequestError;
+use crate::architecture_service::{ArchitectureImportsResult, ArchitectureRequestError};
+
+const MAX_EDGES: usize = 2_000;
+
+pub(crate) fn node_imports(
+    snapshot: &ArchitectureSnapshot,
+    node_id: &str,
+) -> ArchitectureImportsResult {
+    let folder = node_id.strip_prefix("component:");
+    let inside = |id: &str| {
+        id == node_id
+            || folder.is_some_and(|folder| {
+                id.strip_prefix("file:")
+                    .and_then(|path| path.strip_prefix(folder))
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+    };
+    let mut edges: Vec<_> = snapshot
+        .edges
+        .iter()
+        .filter(|edge| {
+            edge.kind == "imports"
+                && edge.confidence != "unresolved"
+                && inside(&edge.source) != inside(&edge.target)
+        })
+        .take(MAX_EDGES + 1)
+        .cloned()
+        .collect();
+    let limited = edges.len() > MAX_EDGES;
+    edges.truncate(MAX_EDGES);
+    ArchitectureImportsResult { edges, limited }
+}
 
 pub(crate) fn project_snapshot(
     snapshot: &ArchitectureSnapshot,
     scope: Option<&str>,
+    nodes_only: bool,
 ) -> Result<ArchitectureSnapshot, ArchitectureRequestError> {
     let root = scope.map_or_else(
         || "project".to_owned(),
@@ -63,7 +95,7 @@ pub(crate) fn project_snapshot(
         None
     };
     let mut edges = BTreeMap::new();
-    for edge in &snapshot.edges {
+    for edge in snapshot.edges.iter().filter(|_| !nodes_only) {
         let Some(source) = nearest(&edge.source) else {
             continue;
         };
@@ -92,7 +124,7 @@ pub(crate) fn project_snapshot(
             edge
         });
     }
-    if edges.len() > 2_000 {
+    if edges.len() > MAX_EDGES {
         coverage.limited = true;
     }
     Ok(ArchitectureSnapshot {
@@ -105,6 +137,6 @@ pub(crate) fn project_snapshot(
             .filter(|node| visible.contains(&node.id))
             .cloned()
             .collect(),
-        edges: edges.into_values().take(2_000).collect(),
+        edges: edges.into_values().take(MAX_EDGES).collect(),
     })
 }

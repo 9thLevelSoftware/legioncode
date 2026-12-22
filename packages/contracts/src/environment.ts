@@ -229,6 +229,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Serves `workflowBoard.*` Project Workflow Board RPCs and subscriptions. */
   projectWorkflowBoard: Schema.optionalKey(Schema.Boolean),
   nativeArchitecture: Schema.optionalKey(Schema.Boolean),
+  /** Accepts `threadId` in architecture snapshots and serves `architecture.imports`. */
+  threadCodeMap: Schema.optionalKey(Schema.Boolean),
   nativeTileAssistant: Schema.optionalKey(Schema.Boolean),
   /** Serves `workbench.*` Four-Layer Harness & Loop Workbench RPCs. */
   harnessWorkbench: Schema.optionalKey(Schema.Boolean),

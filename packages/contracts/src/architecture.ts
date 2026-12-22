@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { WorkflowCardId } from "./workflowBoard.ts";
 const ArchitectureRelativePath = TrimmedNonEmptyString.check(
   Schema.makeFilter(
@@ -96,8 +102,21 @@ export type ArchitectureImpact = typeof ArchitectureImpact.Type;
 export const ArchitectureSnapshotInput = Schema.Struct({
   projectId: ProjectId,
   cardId: Schema.optionalKey(WorkflowCardId),
+  /** Reads the thread's own folder, which is its worktree when it has one. */
+  threadId: Schema.optionalKey(ThreadId),
   scope: Schema.optionalKey(ArchitectureRelativePath),
+  nodesOnly: Schema.optionalKey(Schema.Boolean),
 });
+export const ArchitectureImportsInput = Schema.Struct({
+  projectId: ProjectId,
+  threadId: Schema.optionalKey(ThreadId),
+  nodeId: TrimmedNonEmptyString,
+});
+export const ArchitectureImports = Schema.Struct({
+  edges: Schema.Array(ArchitectureEdge),
+  limited: Schema.Boolean,
+});
+export type ArchitectureImports = typeof ArchitectureImports.Type;
 export const ArchitectureImpactInput = Schema.Struct({
   projectId: ProjectId,
   cardId: Schema.optionalKey(WorkflowCardId),
@@ -110,6 +129,7 @@ export const ArchitectureSourceInput = Schema.Struct({
   nodeId: TrimmedNonEmptyString,
 });
 export type ArchitectureSnapshotInput = typeof ArchitectureSnapshotInput.Type;
+export type ArchitectureImportsInput = typeof ArchitectureImportsInput.Type;
 export type ArchitectureImpactInput = typeof ArchitectureImpactInput.Type;
 export type ArchitectureSourceInput = typeof ArchitectureSourceInput.Type;
 

@@ -202,6 +202,8 @@ impl CrashServer {
         status: &str,
     ) -> TestResult<()> {
         let journal_id = next_id("wj");
+        // The server journals canonical paths; a short Windows TEMP (`RUNNER~1`) is not one.
+        let card_dir = card_dir.canonicalize()?;
         let tmp = card_dir.join(format!("spec.md.{journal_id}.tmp"));
         fs::write(&tmp, "orphaned partial write")?;
         drop(self.server.take());

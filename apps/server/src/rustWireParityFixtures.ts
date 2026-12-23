@@ -633,7 +633,7 @@ export function buildWsRpcFixtures(ctx: ParityFixtureContext): Record<string, Rp
     "pullRequests.setLabels": { payload: { ...prBase, labels: ["bug"], applied: true } },
     "sourceControl.lookupRepository": {
       payload: { provider: "github", repository: "octocat/Hello-World", cwd: ctx.cwd },
-      allowFailureTags: ["SourceControlError"],
+      allowFailureTags: ["SourceControlRepositoryError", "SourceControlError"],
     },
     "sourceControl.cloneRepository": {
       payload: {

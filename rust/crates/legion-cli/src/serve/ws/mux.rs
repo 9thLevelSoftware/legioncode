@@ -309,19 +309,18 @@ fn spawn_request(
 
     let req_id = id.clone();
     let task_active = Arc::clone(active);
+    // Held until the insert below: a task that finds no entry treats itself as interrupted.
+    let mut active_requests = active.lock().ok();
     let handle = tokio::spawn(async move {
         let exit = dispatch_socket_request(ctx, &tag, payload).await;
 
-        let still_active = if let Ok(mut map) = task_active.lock() {
-            if map.get(&req_id).is_some_and(|e| e.token == token) {
+        let still_active = task_active.lock().is_ok_and(|mut map| {
+            let registered = map.get(&req_id).is_some_and(|e| e.token == token);
+            if registered {
                 map.remove(&req_id);
-                true
-            } else {
-                false
             }
-        } else {
-            false
-        };
+            registered
+        });
 
         if let Ok(mut windows) = state.output_windows.lock() {
             let _ = windows.on_send_exit(client_id, &req_id);
@@ -334,7 +333,7 @@ fn spawn_request(
         }
     });
 
-    if let Ok(mut map) = active.lock() {
+    if let Some(map) = active_requests.as_mut() {
         map.insert(
             id,
             ActiveRequest {

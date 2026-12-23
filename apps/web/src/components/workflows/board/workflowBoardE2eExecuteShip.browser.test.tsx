@@ -307,6 +307,16 @@ function answerSourceControlDiscovery() {
   );
 }
 
+/** An unanswered refresh holds the folder's serial git queue, which outlives the test. */
+function answerVcsStatusRefresh(snap: ReturnType<typeof makeVcsSnapshot>) {
+  return answerRpc(WS_METHODS.vcsRefreshStatus, () =>
+    Effect.succeed({
+      ...snap.local,
+      ...(snap.remote ?? { hasUpstream: false, aheadCount: 0, behindCount: 0, pr: null }),
+    }),
+  );
+}
+
 function installVcsThreadHandlers(options?: {
   readonly local?: Partial<VcsStatusLocalResult>;
   readonly remote?: Partial<VcsStatusRemoteResult> | null;
@@ -320,12 +330,7 @@ function installVcsThreadHandlers(options?: {
   };
   const disposables = [
     answerRpc(WS_METHODS.subscribeVcsStatus, () => Stream.concat(Stream.make(snap), Stream.never)),
-    answerRpc(WS_METHODS.vcsRefreshStatus, () =>
-      Effect.succeed({
-        ...snap.local,
-        ...(snap.remote ?? { hasUpstream: false, aheadCount: 0, behindCount: 0, pr: null }),
-      }),
-    ),
+    answerVcsStatusRefresh(snap),
     answerRpc(WS_METHODS.gitRunStackedAction, (input: Record<string, unknown>) => {
       stackedActionCalls.push(input);
       const action = String(input.action ?? "commit");
@@ -1142,6 +1147,7 @@ function createStatefulExecuteShipEnv(
     };
   });
 
+  const statusRefresh = answerVcsStatusRefresh(makeVcsSnapshot());
   const gitActions = answerRpc(WS_METHODS.gitRunStackedAction, (input: Record<string, unknown>) => {
     stackedActionCalls.push(input);
     return Stream.empty;
@@ -1153,6 +1159,7 @@ function createStatefulExecuteShipEnv(
     stackedActionCalls,
     [Symbol.dispose]() {
       gitActions[Symbol.dispose]();
+      statusRefresh[Symbol.dispose]();
       stub[Symbol.dispose]();
       envDisposable[Symbol.dispose]();
     },

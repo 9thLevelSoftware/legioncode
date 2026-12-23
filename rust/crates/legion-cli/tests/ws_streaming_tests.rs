@@ -267,6 +267,50 @@ async fn ws_multiplexes_concurrent_streams_and_interrupt() -> TestResult {
     Ok(())
 }
 
+async fn count_unanswered(
+    addr: std::net::SocketAddr,
+    requests: usize,
+) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+    let to_send = |err: Box<dyn std::error::Error>| err.to_string();
+    let mut ws = WsTestClient::connect(addr, "/ws?orchestrationProtocol=2")
+        .await
+        .map_err(to_send)?;
+    let mut unanswered = std::collections::HashSet::new();
+    for index in 0..requests {
+        let id = format!("immediate-{index}");
+        send_req(&mut ws, &id, "workflowBoard.updatePlan", json!({}))
+            .await
+            .map_err(to_send)?;
+        unanswered.insert(RpcId::from(id.as_str()));
+    }
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while !unanswered.is_empty() {
+            for frame in recv_frames(&mut ws).await.map_err(to_send)? {
+                if let ServerRpcFrame::Exit { request_id, .. } = frame {
+                    unanswered.remove(&request_id);
+                }
+            }
+        }
+        Ok::<_, String>(())
+    })
+    .await;
+    Ok(unanswered.len())
+}
+
+/// A handler on another worker thread can finish before the reader registers its request.
+#[tokio::test(flavor = "multi_thread")]
+async fn ws_replies_to_requests_that_finish_immediately() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let server = spawn_srv(&temp.path().join("ws-immediate")).await?;
+    let addr = server.addr();
+    let counts = futures_util::future::join_all((0..8).map(|_| count_unanswered(addr, 4_000)));
+    for unanswered in counts.await {
+        assert_eq!(unanswered.map_err(|err| err.to_string())?, 0);
+    }
+    server.shutdown().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn ws_frame_parts_splits_oversized_outbound_chunks() -> TestResult {
     let temp = tempfile::tempdir()?;

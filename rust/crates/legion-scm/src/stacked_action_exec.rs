@@ -268,11 +268,10 @@ pub(crate) async fn resolve_base_branch(cwd: &Path, remote: &str) -> String {
     "main".to_owned()
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::resolve_program;
 
-    #[cfg(windows)]
     #[test]
     fn resolve_program_prefers_pathext_over_extensionless_on_windows()
     -> Result<(), Box<dyn std::error::Error>> {

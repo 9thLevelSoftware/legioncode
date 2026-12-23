@@ -360,10 +360,15 @@ describe("CommandPalette open intents", () => {
 
     // Narrow to the top row so virtualization keeps it inside the popup viewport,
     // then revoke permission before clicking to verify the runtime guard blocks dispatch.
+    // Both happen in one task: any render after the revocation removes the option.
     await userEvent.fill(page.getByRole("combobox"), ">Restart");
-    await expect.element(page.getByRole("option", { name: "Restart agent session" })).toBeVisible();
-    entities.deniedScope = AuthOrchestrationOperateScope;
-    await page.getByRole("option", { name: "Restart agent session" }).click();
+    const restart = page.getByRole("option", { name: "Restart agent session" });
+    await expect.element(restart).toBeVisible();
+    const restartOption = restart.element() as HTMLElement;
+    await act(() => {
+      entities.deniedScope = AuthOrchestrationOperateScope;
+      restartOption.click();
+    });
     expect(entities.commands).toEqual([]);
 
     await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();

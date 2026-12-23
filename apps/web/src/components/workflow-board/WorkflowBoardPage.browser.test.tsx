@@ -1236,6 +1236,15 @@ async function proveObjectiveOwningCardNavigation(screen: Awaited<ReturnType<typ
   expect(state.calls).toHaveLength(mutations);
 }
 
+/** A worker lays the canvas out before it draws, which can outlast `vi.waitFor`'s one second. */
+async function expectLayeredCanvas(): Promise<void> {
+  await expect
+    .element(browserPage.elementLocator(document.body))
+    .toSatisfy(
+      (body: Element) => body.querySelector('[data-stage-arrangement="layered"]') !== null,
+    );
+}
+
 async function proveNativeReviewRemediation(
   screen: Awaited<ReturnType<typeof render>>,
   original: WorkflowCardDetail,
@@ -1362,6 +1371,8 @@ async function proveNativeReviewRemediation(
 }
 
 function setup(overrides: Partial<typeof state> = {}) {
+  // The spatial board saves its viewport and tile layout here.
+  localStorage.clear();
   state.search = {};
   state.connected = true;
   state.multiCheckout = false;
@@ -3110,11 +3121,7 @@ describe("WorkflowBoardPage", () => {
     setupInvitationPlan(CARD_1);
     await using _desktop = await desktop();
     await using screen = await render(<WorkflowBoardPage spatialDefault />);
-    await vi.waitFor(() =>
-      expect(
-        document.querySelector("[data-stage-arrangement]")?.getAttribute("data-stage-arrangement"),
-      ).toBe("layered"),
-    );
+    await expectLayeredCanvas();
     await screen.getByRole("button", { name: "Fit view", exact: true }).click();
     const first = screen.getByText("Issue invitation link").element().getBoundingClientRect();
     const second = screen.getByText("Accept invitation").element().getBoundingClientRect();
@@ -3122,6 +3129,14 @@ describe("WorkflowBoardPage", () => {
     await vi.waitFor(() =>
       expect(screen.container.querySelectorAll(".react-flow__edge-path").length).toBe(7),
     );
+
+    // Selecting a tile draws the canvas again, which must leave every connection in place.
+    const edges = [...document.querySelectorAll(".react-flow__edge-path")];
+    await screen.getByText("Issue invitation link").click();
+    await vi.waitFor(() =>
+      expect(document.querySelector(".react-flow__node.selected")).not.toBeNull(),
+    );
+    expect(edges.filter((edge) => !edge.isConnected)).toEqual([]);
   });
 
   it("connects a release to its acceptance checks and folds them without changing the release", async () => {
@@ -3884,7 +3899,7 @@ describe("WorkflowBoardPage", () => {
     });
   });
 
-  it("supports M2 Spec exploration, sandboxed wireframe preview, non-UI clear, and bounded challenge fallback", async () => {
+  function setupSpecExploration() {
     const createdAt = IsoDateTime.make("2026-11-24T00:01:00.000Z");
     const specRunId = WorkflowBoardStageRunId.make("spec-run");
     const specThreadId = ThreadId.make("spec-thread");
@@ -4012,6 +4027,11 @@ describe("WorkflowBoardPage", () => {
         updatedAt: IsoDateTime.make("2026-11-24T00:01:00.000Z"),
       },
     });
+    return { wireframeDetail, specRunId, specThreadId };
+  }
+
+  it("delegates a Spec recommendation and records its investigated follow-up", async () => {
+    const { specRunId } = setupSpecExploration();
     await using _desktop = await desktop();
     await using screen = await render(<WorkflowBoardPage />);
 
@@ -4092,6 +4112,12 @@ describe("WorkflowBoardPage", () => {
     await expect
       .element(screen.getByRole("textbox", { name: "Recorded investigation observation" }))
       .toHaveValue("Both layouts were operable; spacious had fewer missed touches.");
+  });
+
+  it("supports M2 Spec exploration, sandboxed wireframe preview, and non-UI clear", async () => {
+    const { wireframeDetail } = setupSpecExploration();
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage />);
 
     // Brownfield intake scan rendered
     await expect.element(screen.getByText("Brownfield intake scan")).toBeVisible();
@@ -4148,6 +4174,12 @@ describe("WorkflowBoardPage", () => {
       expect(skipCall).toBeDefined();
       expect(skipCall![1]).toMatchObject({ wireframesIndex: null });
     });
+  });
+
+  it("resolves Spec challenge concerns and gates the bounded manual fallback", async () => {
+    const { wireframeDetail } = setupSpecExploration();
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage />);
 
     // Challenge response
     await screen.getByRole("combobox", { name: "Disposition for CON-1" }).click();
@@ -4207,7 +4239,7 @@ describe("WorkflowBoardPage", () => {
     });
   });
 
-  it("supports Plan authoring (6 lenses, 2 alternatives, strategy, DAG, AC mapper), stale badges, and drag/button/keyboard transition parity", async () => {
+  function setupPlanAuthoring() {
     const spec = makeDetail().spec;
     const applicability = "The selected checkout has no board feature.";
     const planDetail = makeDetail({
@@ -4305,6 +4337,25 @@ describe("WorkflowBoardPage", () => {
       },
       cardDetail: planDetail,
     });
+    const authoredMapping: NonNullable<WorkflowBoardUpdatePlanInput["acMappings"]>[number] = {
+      criterionId: "AC-1",
+      method: "automated",
+      checkIds: ["CHK-01"],
+      acceptanceProcedure: {
+        id: "PROC-1",
+        procedure: "Run the core test suite",
+        expectedObservation: { kind: "stdoutEquals", text: "ready\ncomplete\n" },
+        phase: "preDelivery",
+        boundary: "real",
+        fixtures: [],
+        applicabilityCondition: applicability,
+      },
+    };
+    return { applicability, authoredMapping, planDetail };
+  }
+
+  it("authors Plan acceptance procedures and ordered test evidence against the current revision", async () => {
+    const { applicability, authoredMapping, planDetail } = setupPlanAuthoring();
     await using _desktop = await desktop();
     await using screen = await render(<WorkflowBoardPage />);
 
@@ -4392,34 +4443,20 @@ describe("WorkflowBoardPage", () => {
             requiredOutputs: [{ path: "src/core.ts", change: "newOrChanged", content: "nonempty" }],
           }),
         ],
-        acMappings: [
-          {
-            criterionId: "AC-1",
-            method: "automated",
-            checkIds: ["CHK-01"],
-            acceptanceProcedure: {
-              id: "PROC-1",
-              procedure: "Run the core test suite",
-              expectedObservation: { kind: "stdoutEquals", text: "ready\ncomplete\n" },
-              phase: "preDelivery",
-              boundary: "real",
-              fixtures: [],
-              applicabilityCondition: applicability,
-            },
-          },
-        ],
+        acMappings: [authoredMapping],
       });
     });
+  });
 
-    const savedPlanInput = state.calls.find(
-      ([label]) => label === "workflow board update plan",
-    )?.[1] as WorkflowBoardUpdatePlanInput;
+  it("moves an acceptance procedure into the method catalog before approving the Plan", async () => {
+    const { authoredMapping, planDetail } = setupPlanAuthoring();
     state.cardDetail = {
-      ...state.cardDetail!,
-      plan: { ...state.cardDetail!.plan!, acMappings: savedPlanInput.acMappings ?? [] },
+      ...planDetail,
+      plan: { ...planDetail.plan!, acMappings: [authoredMapping] },
     };
     state.projectProductWorkflowVersion = 25;
-    await screen.rerender(<WorkflowBoardPage />);
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage />);
     await screen.getByRole("button", { name: "Use method catalog" }).click();
     await screen.getByLabelText("Method ID", { exact: true }).fill("automated-core");
     await screen.getByRole("checkbox", { name: "TSK-01: Implement core" }).click();
@@ -4464,9 +4501,11 @@ describe("WorkflowBoardPage", () => {
     await vi.waitFor(() => {
       expect(state.calls.some(([label]) => label === "workflow board approve plan")).toBe(true);
     });
+  });
 
+  it("saves single-field external evidence and a renamed alternative, and rejects an empty check ID", async () => {
+    const { planDetail } = setupPlanAuthoring();
     // Single-field external AC mappings (externalRef-only and externalSource-only), renamed selected alternative ID, and empty check.id guard
-    state.calls = [];
     const twoCriteriaPlanDetail = makeDetail({
       ...planDetail,
       spec: {
@@ -4485,7 +4524,9 @@ describe("WorkflowBoardPage", () => {
       },
     });
     state.cardDetail = twoCriteriaPlanDetail;
-    await screen.rerender(<WorkflowBoardPage />);
+    state.projectProductWorkflowVersion = 25;
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage />);
 
     await screen.getByLabelText("Evidence method for AC-1").click();
     await browserPage.getByRole("option", { name: "External" }).click();
@@ -4526,10 +4567,12 @@ describe("WorkflowBoardPage", () => {
       expect("externalSource" in payload.acMappings[0]!).toBe(false);
       expect("externalRef" in payload.acMappings[1]!).toBe(false);
     });
+  });
 
+  it("moves a Plan card by button, keyboard, and drag", async () => {
+    setupPlanAuthoring();
     // Overview button, keyboard, and pointer drag parity
     state.search = {};
-    state.calls = [];
     state.snapshot = {
       projectId: PROJECT_ID,
       revision: NonNegativeInt.make(5),
@@ -4543,7 +4586,8 @@ describe("WorkflowBoardPage", () => {
       ],
       generatedAt: IsoDateTime.make("2026-11-24T00:04:00.000Z"),
     };
-    await screen.rerender(<WorkflowBoardPage />);
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage />);
 
     // Button parity: Return opens TransitionDialog and submits returnForRevision
     await screen.getByRole("button", { name: "Return Feature A for revision" }).click();
@@ -5352,7 +5396,7 @@ describe("WorkflowBoardPage", () => {
       .toHaveValue("Unrelated legacy draft");
   });
 
-  it("supports M3 Execute DAG tasks, unexpected-edit amendment, recovery, planned checks, fresh-thread review, and finding dispositions", async () => {
+  function setupExecuteCard() {
     const executeDetail = makeDetail({
       revision: PositiveInt.make(6),
       stage: "execute",
@@ -5573,6 +5617,11 @@ describe("WorkflowBoardPage", () => {
       cardDetail: executeDetail,
       cardDiff: diffResult,
     });
+    return executeDetail;
+  }
+
+  it("supports M3 Execute assurance, planned checks, unexpected-edit amendment, and finding dispositions", async () => {
+    setupExecuteCard();
     await using _desktop = await desktop();
     await using screen = await render(<WorkflowBoardPage />);
 
@@ -5655,9 +5704,10 @@ describe("WorkflowBoardPage", () => {
         reason: "Checked upstream",
       });
     });
+  });
 
-    // .git/* unexpected file is rejected inline without unhandled rejection, and unchecking allows submission
-    state.calls = [];
+  it("rejects Git metadata in a plan amendment inline until it is unchecked", async () => {
+    const executeDetail = setupExecuteCard();
     state.cardDetail = {
       ...executeDetail,
       fileContractReports: [
@@ -5672,7 +5722,8 @@ describe("WorkflowBoardPage", () => {
         },
       ],
     };
-    await screen.rerender(<WorkflowBoardPage />);
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage />);
 
     const unhandledRejections: unknown[] = [];
     const onUnhandled = (event: PromiseRejectionEvent) => {
@@ -5737,9 +5788,11 @@ describe("WorkflowBoardPage", () => {
       });
       expect("tasks" in (amendCall![1] as Record<string, unknown>)).toBe(false);
     });
+  });
 
+  it("launches DAG-ready Execute tasks and fresh-thread review, then reconciles an interrupted card", async () => {
+    const executeDetail = setupExecuteCard();
     // Clean Execute card allows launching DAG-ready TSK-02 and fresh-thread review (no stableLaunchKey)
-    state.calls = [];
     state.cardDetail = {
       ...executeDetail,
       status: "active",
@@ -5747,7 +5800,8 @@ describe("WorkflowBoardPage", () => {
       fileContractReports: [],
       reviewReport: null,
     };
-    await screen.rerender(<WorkflowBoardPage />);
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage />);
 
     const task2El = screen.container.querySelector('[data-execute-task-id="TSK-02"]')!;
     const startTask2Btn = task2El.querySelector("button")!;
@@ -7160,7 +7214,7 @@ describe("WorkflowBoardPage", () => {
     await proveComponentAssuranceSetActions(screen, draft);
   });
 
-  it("previews CLI import with active lock refusal, applies with preserved/disambiguated ID, and gates Execute on policy ack and blocked TSK-0002", async () => {
+  function setupCliImport() {
     const importedCardId = WorkflowCardId.make("cli-spec-t3-code-1");
     const blockingPolicy = {
       key: "sandbox.requireHardened",
@@ -7321,7 +7375,6 @@ describe("WorkflowBoardPage", () => {
       },
     });
 
-    // 1. Active CLI run lock refusal disables Apply import
     setup({
       previewCliImportResult: {
         projectId: PROJECT_ID,
@@ -7767,6 +7820,11 @@ describe("WorkflowBoardPage", () => {
         warnings: [],
       },
     });
+    return { importedCardId, blockingPolicy, missingLogNote, histReceipt, importedDetail };
+  }
+
+  it("previews CLI import evidence while an active lock refuses takeover", async () => {
+    setupCliImport();
     await using _desktop = await desktop();
     await using screen = await render(<WorkflowBoardPage />);
 
@@ -8026,7 +8084,10 @@ describe("WorkflowBoardPage", () => {
     await expect
       .element(browserPage.getByRole("button", { name: "Preview import" }))
       .toBeDisabled();
+  });
 
+  it("reviews a CLI source that changed after native edits without applying it", async () => {
+    const { importedCardId } = setupCliImport();
     state.previewCliImportResult = {
       ...state.previewCliImportResult!,
       existingCardId: importedCardId,
@@ -8099,6 +8160,9 @@ describe("WorkflowBoardPage", () => {
         },
       },
     };
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage />);
+    await screen.getByRole("button", { name: "Import CLI project" }).click();
     await browserPage.getByLabelText("CLI directory (relative to workspace)").fill(".legion-cli");
     await browserPage.getByRole("button", { name: "Preview import" }).click();
     await expect
@@ -8130,8 +8194,11 @@ describe("WorkflowBoardPage", () => {
       .element(browserPage.getByText("Showing 1 of 2 captured files.", { exact: true }))
       .toBeVisible();
     expect(state.calls.some(([label]) => label === "workflow board apply CLI import")).toBe(false);
+  });
 
-    // 2. Clean preview with stale lock, blocked TSK-0002, unsupported policies, and Apply -> selects returned cardId
+  it("applies a clean CLI import and opens the returned card", async () => {
+    const { importedCardId, blockingPolicy, missingLogNote, histReceipt, importedDetail } =
+      setupCliImport();
     state.previewCliImportResult = {
       projectId: PROJECT_ID,
       sourcePath: WorkflowBoardArtifactKey.make(".legion-cli"),
@@ -8198,6 +8265,9 @@ describe("WorkflowBoardPage", () => {
       card: importedDetail,
     };
 
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage />);
+    await screen.getByRole("button", { name: "Import CLI project" }).click();
     await browserPage.getByLabelText("CLI directory (relative to workspace)").fill(".legion-cli");
     await browserPage.getByRole("button", { name: "Preview import" }).click();
     await browserPage.getByText("Historical integration execution", { exact: true }).click();
@@ -8234,8 +8304,10 @@ describe("WorkflowBoardPage", () => {
       expect(state.search.card).toBe(importedCardId);
       expect(state.search.stage).toBe("execute");
     });
+  });
 
-    // 3. Render imported card workspace: provenance badges, Execute policy ack gate, blocked TSK-0002, and Review Historical badge
+  it("gates Execute for an imported card on policy acknowledgement and the blocked TSK-0002", async () => {
+    const { importedCardId, blockingPolicy, importedDetail } = setupCliImport();
     state.snapshot = {
       projectId: PROJECT_ID,
       revision: NonNegativeInt.make(2),
@@ -8254,8 +8326,9 @@ describe("WorkflowBoardPage", () => {
       generatedAt: IsoDateTime.make("2026-11-27T00:00:00.000Z"),
     };
     state.cardDetail = importedDetail;
-    state.calls = [];
-    await screen.rerender(<WorkflowBoardPage />);
+    state.search = { card: importedCardId, stage: "execute" };
+    await using _desktop = await desktop();
+    await using screen = await render(<WorkflowBoardPage />);
 
     await expect.element(screen.getByText("Imported from .legion-cli")).toBeVisible();
     await screen.getByText("CLI import provenance (spec-t3-code)", { exact: true }).click();
@@ -9011,7 +9084,7 @@ describe("WorkflowBoardPage", () => {
     await proveIntegrationRefControls(screen, snapshot);
   });
 
-  it("creates a release candidate and records integrated evidence for its exact identity", async () => {
+  function setupReleaseCandidate() {
     const finishCondition = "Owners can complete membership setup";
     const sourceCommit = "a".repeat(40);
     const sourceIdentity = `commit:${sourceCommit}`;
@@ -9218,6 +9291,11 @@ describe("WorkflowBoardPage", () => {
         return state.releaseSnapshot ?? initial;
       },
     });
+    return { finishCondition, sourceCommit, sourceIdentity };
+  }
+
+  it("traces requirements and past candidates before a release candidate is recorded", async () => {
+    setupReleaseCandidate();
     await using screen = await render(<WorkflowBoardPage />);
     expect(state.requestedQueryKinds.has("release")).toBe(false);
     await screen.getByRole("tab", { name: "Verification & Release" }).click();
@@ -9266,6 +9344,13 @@ describe("WorkflowBoardPage", () => {
     await expect.element(screen.getByRole("button", { name: "Next requirements" })).toBeDisabled();
     await screen.getByRole("button", { name: "Previous requirements" }).click();
     await expect.element(screen.getByText("REQ-MEMBER · cap-members")).toBeVisible();
+  });
+
+  it("creates a release candidate and records integrated evidence for its exact identity", async () => {
+    const { finishCondition, sourceCommit, sourceIdentity } = setupReleaseCandidate();
+    await using screen = await render(<WorkflowBoardPage />);
+    await screen.getByRole("tab", { name: "Verification & Release" }).click();
+    await screen.rerender(<WorkflowBoardPage />);
     await screen.getByRole("button", { name: "New release candidate" }).click();
     await screen.getByLabelText("Candidate name").fill("Membership preview");
     await screen.getByLabelText("Delivery destination").fill("staging");
@@ -10446,7 +10531,7 @@ describe("WorkflowBoardPage", () => {
     state.designCommandError = null;
     await screen.rerender(<WorkflowBoardPage />);
   }
-  it("authors and accepts a product target, reports unlinked scope, and links a legacy card", async () => {
+  function setupProductTarget() {
     const productCard = makeSummary({ cardId: CARD_1, title: "Accounts" });
     const reportingCard = makeSummary({ cardId: CARD_2, title: "Archived reporting rollout" });
     const acceptedTarget: ProductTargetContent = {
@@ -10579,7 +10664,11 @@ describe("WorkflowBoardPage", () => {
       state.productTargetSnapshot = next;
       return { _tag: "Success", value: next };
     };
+    return { acceptedTarget, initial, reportingCard };
+  }
 
+  it("keeps local product edits across a revision conflict and a pending save", async () => {
+    const { initial } = setupProductTarget();
     await using screen = await render(<WorkflowBoardPage />);
     await expect.element(screen.getByRole("tab", { name: "Product" })).toBeVisible();
     await screen.getByRole("tab", { name: "Product" }).click();
@@ -10587,6 +10676,15 @@ describe("WorkflowBoardPage", () => {
     await expect.element(screen.getByRole("heading", { name: "Product target" })).toBeVisible();
     await proveProductDraftRetention(screen, initial);
     await proveProductPendingSave(screen, initial);
+  });
+
+  it("keeps product fields mounted while their IDs are edited", async () => {
+    setupProductTarget();
+    await using screen = await render(<WorkflowBoardPage />);
+    await expect.element(screen.getByRole("tab", { name: "Product" })).toBeVisible();
+    await screen.getByRole("tab", { name: "Product" }).click();
+    await screen.rerender(<WorkflowBoardPage />);
+    await expect.element(screen.getByRole("heading", { name: "Product target" })).toBeVisible();
     const capabilityId = screen.getByLabelText("Capability ID", { exact: true }).first();
     const capabilityIdNode = capabilityId.element();
     const outcomeNode = screen.getByLabelText("Observable outcome").first().element();
@@ -10597,19 +10695,6 @@ describe("WorkflowBoardPage", () => {
     expect(document.activeElement).toBe(capabilityIdNode);
     expect(screen.getByLabelText("Observable outcome").first().element()).toBe(outcomeNode);
     await userEvent.keyboard("{Control>}a{/Control}cap-accounts");
-
-    await screen.getByLabelText("Product name").fill("Accounts product");
-    await screen.getByLabelText("Purpose").fill("Let teams manage accounts.");
-    await screen.getByLabelText("Finish conditions").fill("Account changes are retained");
-    await screen.getByLabelText("Exclusions").fill("Support archived reports");
-    await screen
-      .getByLabelText("Expected observation", { exact: true })
-      .fill("Saved changes reappear after reload");
-    await screen.getByLabelText("Capability").first().fill("Manage accounts");
-    await screen
-      .getByLabelText("Observable outcome")
-      .first()
-      .fill("Users can create and update accounts.");
     await screen.getByRole("button", { name: "Remove" }).nth(1).click();
     async function proveStableProductId(label: string, index = 0) {
       const control = screen.getByLabelText(label, { exact: true }).nth(index);
@@ -10637,11 +10722,34 @@ describe("WorkflowBoardPage", () => {
     await screen.getByRole("button", { name: "Remove", exact: true }).nth(1).click();
     await screen.getByRole("button", { name: "Add milestone" }).click();
     await proveStableProductId("Milestone ID");
-    await screen.getByLabelText("Milestone").fill("Account management v1");
-    await screen.getByRole("checkbox", { name: "Manage accounts" }).click();
     await screen.getByRole("button", { name: "Add journey" }).click();
     await proveStableProductId("Journey ID");
     await screen.getByRole("button", { name: "Remove journey", exact: true }).click();
+  });
+
+  it("authors and accepts a product target, reports unlinked scope, and links a legacy card", async () => {
+    const { acceptedTarget, reportingCard } = setupProductTarget();
+    await using screen = await render(<WorkflowBoardPage />);
+    await expect.element(screen.getByRole("tab", { name: "Product" })).toBeVisible();
+    await screen.getByRole("tab", { name: "Product" }).click();
+    await screen.rerender(<WorkflowBoardPage />);
+    await expect.element(screen.getByRole("heading", { name: "Product target" })).toBeVisible();
+    await screen.getByLabelText("Product name").fill("Accounts product");
+    await screen.getByLabelText("Purpose").fill("Let teams manage accounts.");
+    await screen.getByLabelText("Finish conditions").fill("Account changes are retained");
+    await screen.getByLabelText("Exclusions").fill("Support archived reports");
+    await screen
+      .getByLabelText("Expected observation", { exact: true })
+      .fill("Saved changes reappear after reload");
+    await screen.getByLabelText("Capability").first().fill("Manage accounts");
+    await screen
+      .getByLabelText("Observable outcome")
+      .first()
+      .fill("Users can create and update accounts.");
+    await screen.getByRole("button", { name: "Remove" }).nth(1).click();
+    await screen.getByRole("button", { name: "Add milestone" }).click();
+    await screen.getByLabelText("Milestone").fill("Account management v1");
+    await screen.getByRole("checkbox", { name: "Manage accounts" }).click();
     expect(state.decisionsRequests).toHaveLength(0);
     await screen.getByRole("button", { name: "Link a decision" }).click();
     const chooser = screen.getByRole("dialog", { name: "Link a decision" });

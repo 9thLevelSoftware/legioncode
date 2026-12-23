@@ -292,6 +292,7 @@ vi.mock("../../state/environments", () => ({
 
 vi.mock("../../state/entities", () => ({
   useProjects: () => mocks.projects,
+  useThreadShell: () => null,
 }));
 
 vi.mock("../../state/threads", () => ({
@@ -2974,9 +2975,6 @@ describe("WorkflowBoard mobile screens", () => {
       />
     );
     act(() => root.render(view()));
-    expect(mocks.stageDraftAuthorization).not.toHaveBeenCalled();
-    expect(container.textContent).not.toContain("Authorize draft proposals");
-    clickButton("Inspect draft authorization");
     expect(mocks.stageDraftAuthorization).toHaveBeenLastCalledWith({ environmentId: ENV_1, input });
     mocks.commandMocks.authorizeStageDraft.mockResolvedValue({ _tag: "Success", value: {} });
     await act(async () => {
@@ -2995,10 +2993,11 @@ describe("WorkflowBoard mobile screens", () => {
     };
     act(() => root.render(view()));
     expect(container.textContent).toContain(
-      "Draft proposals are authorized. Start a fresh turn in the linked Spec thread.",
+      "The linked Spec thread can save drafts until its turn ends.",
     );
     clickButton("Open Spec thread");
     expect(open).toHaveBeenCalledWith(run.threadId);
+    mocks.refreshDraftAuthorization.mockClear();
     mocks.commandMocks.revokeStageDraftAuthorization.mockResolvedValue({
       _tag: "Success",
       value: {},
@@ -3010,27 +3009,27 @@ describe("WorkflowBoard mobile screens", () => {
       environmentId: ENV_1,
       input,
     });
-    expect(mocks.refreshDraftAuthorization).toHaveBeenCalledTimes(2);
+    expect(mocks.refreshDraftAuthorization).toHaveBeenCalled();
     mocks.draftAuthorizationData = {
       ...mocks.draftAuthorizationData,
       threadId: ThreadId.make("wrong-thread"),
     };
     act(() => root.render(view()));
-    expect(container.textContent).not.toContain("Draft proposals are authorized.");
-    expect(
+    expect(container.textContent).not.toContain("can save drafts until its turn ends");
+    const authorizeButton = () =>
       [...container.querySelectorAll("button")].find(
         (button) => button.textContent === "Authorize draft proposals",
-      )?.disabled,
-    ).toBe(true);
+      );
+    expect(authorizeButton()?.disabled).toBe(true);
     mocks.canOperate = false;
     act(() => root.render(view()));
-    expect(container.textContent).not.toContain("Authorize draft proposals");
+    expect(authorizeButton()?.disabled).toBe(true);
     mocks.canOperate = true;
     act(() => root.render(view()));
-    expect(container.textContent).not.toContain("Authorize draft proposals");
+    expect(authorizeButton()?.disabled).toBe(true);
     card = { ...card, revision: PositiveInt.make(card.revision + 1) };
     act(() => root.render(view()));
-    expect(container.textContent).not.toContain("Authorize draft proposals");
+    expect(authorizeButton()?.disabled).toBe(true);
     mocks.canReadBoard = false;
     mocks.stageDraftAuthorization.mockClear();
     act(() => root.render(view()));
@@ -3099,7 +3098,6 @@ describe("WorkflowBoard mobile screens", () => {
     };
     act(() => root.render(planView()));
     expect(container.textContent).toContain("Plan draft authorization");
-    clickButton("Inspect draft authorization");
     expect(
       [...container.querySelectorAll("button")].find(
         (b) => b.textContent === "Authorize draft proposals",
@@ -3418,6 +3416,7 @@ describe("WorkflowBoard mobile screens", () => {
         busyAction={null}
         onOpenThread={vi.fn()}
         onRetryStep={vi.fn()}
+        onCompleteWithoutChanges={vi.fn()}
         onRecordDefect={vi.fn()}
         onResolveFinding={vi.fn()}
       />
@@ -4454,6 +4453,7 @@ describe("WorkflowBoard mobile screens", () => {
           startedAt: null,
           endedAt: null,
           lastError: "Assertion failed",
+          noChanges: true,
         },
       ],
       shipReadiness: {
@@ -4611,6 +4611,17 @@ describe("WorkflowBoard mobile screens", () => {
         expectedRevision: 2,
         stepKind: "task",
         targetId: "TSK-1",
+      },
+    });
+    await act(async () => clickButton("Complete without changes"));
+    expect(mocks.commandMocks.retryStep).toHaveBeenLastCalledWith({
+      environmentId: ENV_1,
+      input: {
+        cardId: CARD_1,
+        expectedRevision: 2,
+        stepKind: "task",
+        targetId: "TSK-1",
+        completeWithoutChanges: true,
       },
     });
     mocks.promptValue = "The task has an incorrect result";

@@ -491,6 +491,30 @@ function WorkflowCardBody(props: {
     });
   };
 
+  const handleCompleteWithoutChanges = (taskId: string) => {
+    void runGuarded(`complete:task:${taskId}`, async () => {
+      const result = await retryStep({
+        environmentId: props.environmentId,
+        input: {
+          cardId: card.cardId,
+          expectedRevision: PositiveInt.make(card.revision),
+          stepKind: "task",
+          targetId: taskId,
+          completeWithoutChanges: true,
+        },
+      });
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) return;
+        setActionError(
+          workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
+            gt("Could not complete task {taskId}.", { taskId }),
+        );
+        return;
+      }
+      setActionNotice(gt("Task {taskId} completed without changes.", { taskId }));
+    });
+  };
+
   const handleRecordDefect = (stepKind: "task" | "check", targetId: string) => {
     if (
       !props.changeDispositionAvailable ||
@@ -1016,6 +1040,7 @@ function WorkflowCardBody(props: {
           busyAction={busyAction}
           onOpenThread={handleThreadPress}
           onRetryStep={handleRetryStep}
+          onCompleteWithoutChanges={handleCompleteWithoutChanges}
           onRecordDefect={handleRecordDefect}
           onResolveFinding={handleResolveFinding}
         />

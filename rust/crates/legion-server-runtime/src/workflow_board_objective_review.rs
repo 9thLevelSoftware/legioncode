@@ -133,7 +133,7 @@ impl ProjectWorkflowBoardService {
         drop(project);
         drop(card);
         self.notify_project(&objective.project_id);
-        self.start_stage_internal(&launch).await?;
+        self.start_stage_internal(&launch, None).await?;
         Ok(())
     }
 }

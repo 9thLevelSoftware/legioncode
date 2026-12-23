@@ -396,7 +396,7 @@ export function WorkflowBoardExecutePanel(props: {
     );
   };
 
-  const handleRetryTask = async (taskId: string) => {
+  const handleRetryTask = async (taskId: string, completeWithoutChanges = false) => {
     if (!canRetryStep || busyAction !== null) return;
     setBusyAction(`retry-task:${taskId}`);
     props.onActionError(null);
@@ -409,17 +409,24 @@ export function WorkflowBoardExecutePanel(props: {
         expectedRevision: PositiveInt.make(card.revision),
         stepKind: "task",
         targetId: taskId,
+        ...(completeWithoutChanges ? { completeWithoutChanges } : {}),
       },
     });
     setBusyAction(null);
     if (result._tag === "Failure") {
       props.onActionError(
         workflowBoardErrorMessage(Cause.squash(result.cause), messages) ??
-          gt("Could not retry task {taskId}.", { taskId }),
+          (completeWithoutChanges
+            ? gt("Could not complete task {taskId}.", { taskId })
+            : gt("Could not retry task {taskId}.", { taskId })),
       );
       return;
     }
-    props.onActionNotice(gt("Task {taskId} reset to todo.", { taskId }));
+    props.onActionNotice(
+      completeWithoutChanges
+        ? gt("Task {taskId} completed without changes.", { taskId })
+        : gt("Task {taskId} reset to todo.", { taskId }),
+    );
   };
 
   const handleRunCheck = async (checkId: string) => {
@@ -1352,6 +1359,17 @@ export function WorkflowBoardExecutePanel(props: {
                           <T>Retry task</T>
                         </Button>
                       ) : null}
+                      {canRetryThisTask && exec?.noChanges === true ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={busyAction !== null}
+                          onClick={() => void handleRetryTask(task.taskId, true)}
+                        >
+                          <T>Complete without changes</T>
+                        </Button>
+                      ) : null}
                       <Button
                         type="button"
                         size="xs"
@@ -1465,6 +1483,8 @@ export function WorkflowBoardExecutePanel(props: {
               const historical = workspaceUnavailable && receipt.executedAt !== null;
               const stale = !historical && isCheckReceiptStale(receipt, currentSnapshotDigest);
               const isHighlighted = props.highlightedTargetId === receipt.checkId;
+              const failureReason = receipt.status === "failed" ? receipt.stderrExcerpt : null;
+              const outputStderr = failureReason ? null : receipt.stderrExcerpt;
 
               return (
                 <li
@@ -1604,8 +1624,20 @@ export function WorkflowBoardExecutePanel(props: {
                       </p>
                     ))}
 
-                  {receipt.stdoutExcerpt || receipt.stderrExcerpt ? (
-                    <details className="rounded border bg-muted/30 p-2">
+                  {failureReason ? (
+                    <pre
+                      data-check-failure={receipt.checkId}
+                      className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-2xs text-destructive-foreground"
+                    >
+                      {failureReason}
+                    </pre>
+                  ) : null}
+
+                  {receipt.stdoutExcerpt || outputStderr ? (
+                    <details
+                      open={receipt.status === "failed" && !failureReason}
+                      className="rounded border bg-muted/30 p-2"
+                    >
                       <summary className="cursor-pointer rounded-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                         <T>Check output</T>
                       </summary>
@@ -1614,9 +1646,9 @@ export function WorkflowBoardExecutePanel(props: {
                           {receipt.stdoutExcerpt}
                         </pre>
                       ) : null}
-                      {receipt.stderrExcerpt ? (
+                      {outputStderr ? (
                         <pre className="mt-1 max-h-40 overflow-auto font-mono text-2xs text-destructive-foreground">
-                          {receipt.stderrExcerpt}
+                          {outputStderr}
                         </pre>
                       ) : null}
                     </details>

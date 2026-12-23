@@ -136,9 +136,40 @@ pub fn resolve_safe_executable(program: &str, base_env: &[(String, String)]) -> 
     p.to_path_buf()
 }
 
-/// Discovers protected `verification.inputs` for `planning` in `ws_root`, excluding paths
-/// explicitly permitted by `allowed_patterns` unless explicitly listed in `verification.inputs`
-/// or `filesForbidden`.
+struct TaskFileScope {
+    allowed: Vec<String>,
+    forbidden: Vec<String>,
+}
+
+impl TaskFileScope {
+    fn permits(&self, rel: &str) -> bool {
+        matches_any(rel, &self.allowed) && !matches_any(rel, &self.forbidden)
+    }
+
+    fn names_exactly(&self, rel: &str) -> bool {
+        self.permits(rel) && self.allowed.iter().any(|pat| normalize_rel(pat) == rel)
+    }
+}
+
+fn matches_any(rel: &str, patterns: &[String]) -> bool {
+    patterns.iter().any(|pat| path_matches_pattern(rel, pat))
+}
+
+/// `filesForbidden` limits one task, so it does not protect a file another task may edit. A
+/// standing config that any task forbids is released only by a task that names it exactly.
+fn plan_permits(rel: &str, scopes: &[TaskFileScope]) -> bool {
+    if STANDING_VERIFICATION_CONFIGS.contains(&rel)
+        && scopes
+            .iter()
+            .any(|scope| matches_any(rel, &scope.forbidden))
+    {
+        return scopes.iter().any(|scope| scope.names_exactly(rel));
+    }
+    scopes.iter().any(|scope| scope.permits(rel))
+}
+
+/// Discovers protected `verification.inputs` for `planning` in `ws_root`, excluding paths a
+/// planned task may edit unless they are explicitly listed in `verification.inputs`.
 #[must_use]
 pub fn collect_protected_verification_inputs(
     ws_root: &Path,
@@ -146,8 +177,7 @@ pub fn collect_protected_verification_inputs(
     extra_declared: &[String],
 ) -> (Vec<String>, BTreeMap<String, Option<String>>) {
     let mut declared = BTreeSet::new();
-    let mut allowed_patterns = Vec::new();
-    let mut forbidden_patterns = Vec::new();
+    let mut scopes = Vec::new();
     let mut candidate_paths = BTreeSet::new();
 
     for raw in extra_declared {
@@ -167,21 +197,23 @@ pub fn collect_protected_verification_inputs(
             extract_json_verification_inputs(&pd.strategy_metadata_json, &mut declared);
         }
         for task in &plan.tasks {
-            if let Ok(allowed) = serde_json::from_str::<Vec<String>>(&task.files_allowed_json) {
-                allowed_patterns.extend(allowed);
-            }
-            if let Ok(forb) = serde_json::from_str::<Vec<String>>(&task.files_forbidden_json) {
-                for pat in forb {
-                    let norm = normalize_rel(&pat);
-                    if !norm.contains('*') && !norm.contains('?') && is_safe_rel(&norm) {
-                        declared.insert(norm.clone());
-                        candidate_paths.insert(norm.clone());
-                    }
-                    forbidden_patterns.push(pat);
-                }
-            }
+            let scope = TaskFileScope {
+                allowed: serde_json::from_str(&task.files_allowed_json).unwrap_or_default(),
+                forbidden: serde_json::from_str(&task.files_forbidden_json).unwrap_or_default(),
+            };
+            scopes.push(scope);
             if let Some(ref notes) = task.notes {
                 extract_json_verification_inputs(notes, &mut declared);
+            }
+        }
+        for pat in scopes.iter().flat_map(|scope| &scope.forbidden) {
+            let norm = normalize_rel(pat);
+            if !norm.contains('*')
+                && !norm.contains('?')
+                && is_safe_rel(&norm)
+                && !plan_permits(&norm, &scopes)
+            {
+                declared.insert(norm);
             }
         }
         for chk in &plan.planned_checks {
@@ -207,16 +239,7 @@ pub fn collect_protected_verification_inputs(
 
     let mut digests = BTreeMap::new();
     for rel in candidate_paths {
-        let explicitly_declared = declared.contains(&rel)
-            || forbidden_patterns
-                .iter()
-                .any(|pat| path_matches_pattern(&rel, pat));
-        let permitted_by_task = !explicitly_declared
-            && !allowed_patterns.is_empty()
-            && allowed_patterns
-                .iter()
-                .any(|pat| path_matches_pattern(&rel, pat));
-        if permitted_by_task {
+        if !declared.contains(&rel) && plan_permits(&rel, &scopes) {
             continue;
         }
         digests.insert(rel.clone(), read_worktree_file_digest(ws_root, &rel));

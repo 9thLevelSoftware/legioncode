@@ -11,11 +11,12 @@ use super::support_board::{
     setup_spec_approved_card, start_stage_settled,
 };
 use super::support_board_ship::{
-    await_card_stage_settled, setup_worktree_plan_card as f14_board_card,
+    await_card_stage_settled, confirm_unchanged_tasks, setup_worktree_plan_card as f14_board_card,
     setup_worktree_plan_card_t1 as f14_board_card_t1,
 };
 use super::support_m3_mocks::{
-    HttpGate, install_mock_providers, valid_plan_update_payload, valid_single_ready_tasks,
+    HttpGate, editor_model, install_editors, install_mock_providers, valid_plan_update_payload,
+    valid_single_ready_tasks,
 };
 use crate::workflow_board_e2e::TestResult;
 use crate::workflow_board_e2e::git_fixtures::create_worktree;
@@ -130,15 +131,38 @@ async fn f14_t1_3_in_contract_edits_pass_validation_and_unlock_next_task() -> Te
     let h = CrashableHarness::start(true)?;
     let (mut ws, wt, card_id, rev) =
         f14_board_card_t1(&h, "f14-t1-3", "proj-f14-3", "F14 OK Card").await?;
-    fs::create_dir_all(wt.join("src"))?;
-    fs::write(wt.join("src").join("ok.ts"), "export const ok = 1;\n")?;
-    let _ = start_stage_settled(&mut ws, &card_id, rev, "execute", Some("TSK-1")).await?;
+    install_editors(
+        &mut ws,
+        &[("edit-ok", "fs.mkdirSync('src', { recursive: true }); fs.writeFileSync('src/ok.ts', 'export const ok = 1;\\n');")],
+    )
+    .await?;
+    let started = ws
+        .call_ok(
+            &next_id("s1-ok"),
+            "workflowBoard.startStage",
+            json!({
+                "cardId": card_id, "expectedRevision": rev, "stage": "execute", "taskId": "TSK-1",
+                "modelSelection": editor_model("edit-ok"),
+            }),
+        )
+        .await?;
+    await_card_stage_settled(
+        &mut ws,
+        &card_id,
+        started["stageRunId"].as_str().ok_or("missing stageRunId")?,
+    )
+    .await?;
+    assert!(wt.join("src").join("ok.ts").is_file());
     let detail = get_card(&mut ws, &card_id).await?;
     let blockers = detail["shipReadiness"]["blockers"]
         .as_array()
         .ok_or("missing shipReadiness.blockers")?;
     assert!(!blockers.iter().any(|b| b["kind"] == "contract_violation"));
-    assert_eq!(detail["taskExecutions"][0]["status"], "completed");
+    assert_eq!(
+        detail["taskExecutions"][0]["status"], "completed",
+        "{}",
+        detail["taskExecutions"][0]
+    );
     let s2 = ws
         .call_ok(
             &next_id("s2-ok"),
@@ -190,7 +214,12 @@ async fn f14_t1_5_task_thread_streams_and_updates_card_task_results() -> TestRes
     )
     .await?;
     assert_eq!(card["taskExecutions"][0]["taskId"], "TSK-1");
-    assert_eq!(card["taskExecutions"][0]["status"], "completed");
+    assert_eq!(card["taskExecutions"][0]["status"], "blocked");
+    assert!(
+        card["taskExecutions"][0]["lastError"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("changed no allowed file"))
+    );
     Ok(())
 }
 
@@ -301,8 +330,19 @@ async fn f14_t2_4_empty_diff_turn_handled_deterministically() -> TestResult<()> 
     let (mut ws, _, card_id, rev) = f14_board_card(&h, "f14-t2-4", "proj-f14-8", "Empty Card")
         .await?
         .ok_or("required workflow board scenario setup")?;
-    let _ = start_stage_settled(&mut ws, &card_id, rev, "execute", Some("TSK-1")).await?;
-    let detail = get_card(&mut ws, &card_id).await?;
+    let started = ws
+        .call_ok(
+            &next_id("s1-empty"),
+            "workflowBoard.startStage",
+            json!({ "cardId": card_id, "expectedRevision": rev, "stage": "execute", "taskId": "TSK-1" }),
+        )
+        .await?;
+    let detail = await_card_stage_settled(
+        &mut ws,
+        &card_id,
+        started["stageRunId"].as_str().ok_or("missing stageRunId")?,
+    )
+    .await?;
     let diff = ws
         .call_ok(
             &next_id("diffe"),
@@ -320,11 +360,19 @@ async fn f14_t2_4_empty_diff_turn_handled_deterministically() -> TestResult<()> 
                     .any(|blocker| blocker["kind"] == "contract_violation")
             })
     );
-    assert!(detail["taskExecutions"].as_array().is_some_and(|tasks| {
-        tasks
-            .iter()
-            .any(|task| task["taskId"] == "TSK-1" && task["status"] == "completed")
-    }));
+    assert_eq!(detail["taskExecutions"][0]["taskId"], "TSK-1");
+    assert_eq!(detail["taskExecutions"][0]["status"], "blocked");
+    assert_eq!(detail["taskExecutions"][0]["noChanges"], true);
+    let err = expect_rpc_err_tag(
+        &mut ws,
+        "workflowBoard.startStage",
+        json!({ "cardId": card_id, "expectedRevision": detail["revision"], "stage": "execute", "taskId": "TSK-2" }),
+        "WorkflowBoardRequestError",
+    )
+    .await?;
+    assert_eq!(err["code"], "contract_conflict");
+    let confirmed = confirm_unchanged_tasks(&mut ws, detail).await?;
+    assert_eq!(confirmed["taskExecutions"][0]["status"], "completed");
     Ok(())
 }
 

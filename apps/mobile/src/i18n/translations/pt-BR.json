@@ -6471,16 +6471,10 @@
   "f44fd36664981ac6": "Devolver para revisão",
   "ba7dcf949d84c70f": "Não foi possível alterar a autorização do rascunho do Plano vinculado.",
   "33fb5486a1546dcc": "Não foi possível alterar a autorização do rascunho de Spec vinculado.",
-  "34319389967e8f1c": "Atualizar autorização de rascunhos",
-  "a3311263ff8814ef": "Inspecionar autorização de rascunhos",
   "eef81c6f8e542938": "Revogar autorização de rascunhos",
   "f3293fa804319971": "Autorizar propostas de rascunhos",
   "2a6cac2dbd93f7bf": "Autorização de rascunhos do Plano",
   "40ba2b2d97370075": "Autorização de rascunhos de Spec",
-  "88accd145d4bb2c5": "Permita que a conversa Codex vinculada proponha rascunhos do Plano para a Spec aceita no próximo turno. Revise e aprove as alterações do Plano no quadro.",
-  "ffb7f7b4b01f9bb3": "Permita que a conversa Codex vinculada proponha rascunhos de Spec e questione preocupações no próximo turno. Revise e aprove alterações de Spec no quadro.",
-  "c82e2ebd85a83d09": "As propostas de rascunho estão autorizadas. Inicie um novo turno na conversa do Plano vinculada.",
-  "9ae2e2c324ffcc88": "As propostas de rascunhos estão autorizadas. Inicie um novo turno na conversa Spec vinculada.",
   "27ef5fcc4adcea65": [
     "Expira em ",
     {
@@ -7137,5 +7131,13 @@
   "cf5589772ef03962": "Selecione uma funcionalidade para explorar seus requisitos, tarefas e evidências em todas as etapas.",
   "abaacba7b0f79fe8": "Redefinir",
   "8af70456de7a5441": "Redefinir zoom do mapa",
-  "9395aeb535d93415": "Arraste para explorar. Toque em um item para exibir suas ferramentas."
+  "9395aeb535d93415": "Arraste para explorar. Toque em um item para exibir suas ferramentas.",
+  "f08328d8d879f8c0": "Concluir sem alterações",
+  "4326329146127e90": "Não foi possível concluir a tarefa {taskId}.",
+  "eb513b71e44cb4f9": "Tarefa {taskId} concluída sem alterações.",
+  "52e5e06963c76ad1": "Ao iniciar o Plan, a conversa Codex vinculada pode salvar rascunhos de Plan durante o primeiro turno. Autorize outro turno aqui quando precisar. Você revisa e aprova cada alteração.",
+  "e81368ab9244daed": "Ao iniciar o Spec, a conversa Codex vinculada pode salvar rascunhos de Spec e levantar preocupações durante o primeiro turno. Autorize outro turno aqui quando precisar. Você revisa e aprova cada alteração.",
+  "b6524794e75bb9af": "A conversa de Plan vinculada pode salvar rascunhos até o turno terminar.",
+  "1995d6060ae64a71": "A conversa de Spec vinculada pode salvar rascunhos até o turno terminar.",
+  "b8627202c3203547": "Os rascunhos não estão autorizados no momento. Autorizar inicia um turno na conversa vinculada."
 }

@@ -16,7 +16,7 @@ pub(super) async fn accept_current_source(
             json!({"cardId":card,"expectedRevision":revision,"stage":"execute","taskId":"task"}),
         )?)
         .await?;
-    let completed = board
+    board
         .complete_task_from_stage(
             card.as_str(),
             execute.stage_run_id.as_str(),
@@ -25,6 +25,9 @@ pub(super) async fn accept_current_source(
             None,
         )
         .await?;
+    let completed =
+        crate::unchanged_support::confirm_unchanged_task(orch, board, card.as_str(), "task")
+            .await?;
     let review=board.start_stage(&serde_json::from_value(json!({"cardId":card,"expectedRevision":completed.summary.revision,"stage":WorkflowBoardStageRunStage::Review}))?).await?;
     let (reviewed, _) = board
         .record_review_from_stage(

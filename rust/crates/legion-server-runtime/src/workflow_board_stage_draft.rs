@@ -8,6 +8,59 @@ use legion_contracts::workflow_board::{
 };
 
 #[derive(Clone, Copy)]
+pub(crate) struct StageStarter<'a> {
+    pub actor: &'a str,
+    pub session: &'a str,
+    pub broker: &'a ManagedSpecMcp,
+}
+
+/// Best effort: a stage still starts for providers or sessions that cannot hold draft authority,
+/// and the card then shows that drafts are not authorized.
+pub(crate) fn authorize_started_stage(
+    env: &crate::workflow_board_stage_prep::StageLaunchEnv<'_>,
+    started: &legion_contracts::workflow_board::WorkflowBoardStartStageResult,
+    project_id: &str,
+    spec_digest: Option<&str>,
+) {
+    use legion_contracts::workflow_board::WorkflowBoardStageRunStage as RunStage;
+    let Some(launcher) = env.starter else {
+        return;
+    };
+    let (stage, expected_spec_digest) = match started.stage {
+        RunStage::Spec => (Stage::Spec, None),
+        RunStage::Plan => (Stage::Plan, spec_digest.map(str::to_owned)),
+        _ => return,
+    };
+    let Ok(project_id) = legion_contracts::ids::ProjectId::new(project_id) else {
+        return;
+    };
+    let input = Input {
+        stage,
+        expected_spec_digest,
+        project_id,
+        card_id: started.card_id.clone(),
+        stage_run_id: started.stage_run_id.as_str().to_owned(),
+        thread_id: started.thread_id.clone(),
+        expected_revision: started.revision,
+    };
+    let Ok(conn) = env.orchestrator.sink().db().lock() else {
+        return;
+    };
+    if require_codex_provider(
+        &conn,
+        &input,
+        env.settings_path.map(std::path::PathBuf::as_path),
+    )
+    .is_ok()
+    {
+        let _ = launcher
+            .broker
+            .drafts
+            .authorize(&conn, &input, launcher.actor, launcher.session);
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct DraftGuard<'a> {
     pub broker: &'a ManagedSpecMcp,
     pub authority: &'a NativeStageDraftAuthority,
@@ -108,17 +161,89 @@ impl ProjectWorkflowBoardService {
             input.card_id.as_str(),
         )
         .await;
-        let conn = self
-            .orchestrator_ref()
-            .sink()
-            .db()
-            .lock()
-            .map_err(|_| denied())?;
-        require_codex_provider(&conn, input, self.configured_settings_path())?;
-        broker
-            .drafts
-            .authorize(&conn, input, actor, session)
-            .map_err(|_| denied())
+        let (view, idle) = {
+            let conn = self
+                .orchestrator_ref()
+                .sink()
+                .db()
+                .lock()
+                .map_err(|_| denied())?;
+            require_codex_provider(&conn, input, self.configured_settings_path())?;
+            let view = broker
+                .drafts
+                .authorize(&conn, input, actor, session)
+                .map_err(|_| denied())?;
+            let idle =
+                !crate::native_stage_draft::thread_is_working(&conn, input.thread_id.as_str());
+            (view, idle)
+        };
+        if idle && let Err(error) = self.start_draft_turn(input).await {
+            let _ = self
+                .orchestrator_ref()
+                .sink()
+                .db()
+                .lock()
+                .map(|conn| broker.drafts.inspect(&conn, input, actor, session, true));
+            return Err(error);
+        }
+        Ok(view)
+    }
+
+    async fn start_draft_turn(&self, input: &Input) -> Result<(), Error> {
+        use legion_contracts::ids::{CommandId, MessageId};
+        use legion_contracts::orchestration::{
+            CreationSource, DispatchMode, MessageDispatchCommand, OrchestrationActor,
+            OrchestrationCommand,
+        };
+        let failed = |error: String| {
+            Error::new(
+                legion_contracts::workflow_board::WorkflowBoardRequestErrorCode::LaunchFailed,
+                format!("Could not start a turn in the linked thread: {error}"),
+            )
+        };
+        let stage = match input.stage {
+            Stage::Spec => "Spec",
+            Stage::Plan => "Plan",
+        };
+        let command = OrchestrationCommand::MessageDispatch(MessageDispatchCommand {
+            notification: None,
+            guest_message_id: None,
+            created_by: OrchestrationActor::User,
+            creation_source: CreationSource::Web,
+            scheduled_task_id: None,
+            sender_thread_id: None,
+            linked_sender: None,
+            idle_compaction: None,
+            fresh_context: None,
+            output_schema: None,
+            command_id: CommandId::new(format!("board-draft-{}", uuid::Uuid::new_v4()))
+                .map_err(|error| failed(error.to_string()))?,
+            thread_id: input.thread_id.clone(),
+            message_id: MessageId::new(format!("board-draft-{}", uuid::Uuid::new_v4()))
+                .map_err(|error| failed(error.to_string()))?,
+            text: format!(
+                "You can save {stage} drafts to the board during this turn. Read the current brief, then submit the {stage} draft from this conversation. The user reviews and approves it in the board."
+            ),
+            context: None,
+            attachments: Vec::new(),
+            title_seed: None,
+            model_selection: None,
+            source_plan_ref: None,
+            restart_continuation_of_run_id: None,
+            usage_limit_continuation_of_run_id: None,
+            manual_continuation_of_run_id: None,
+            steer_follow_up_of_run_id: None,
+            steer_follow_up_after_run_ordinal: None,
+            usage_limit_recovery_request_id: None,
+            delivery_intent: None,
+            delegated_completion: None,
+            dispatch_mode: DispatchMode::StartImmediately,
+        });
+        self.orchestrator_ref()
+            .dispatch_now(&command)
+            .await
+            .map_err(|error| failed(error.to_string()))?;
+        Ok(())
     }
     pub async fn get_stage_draft_authorization(
         &self,

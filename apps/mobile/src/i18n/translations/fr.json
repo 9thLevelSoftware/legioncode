@@ -6471,16 +6471,10 @@
   "f44fd36664981ac6": "Renvoyer pour révision",
   "ba7dcf949d84c70f": "Impossible de modifier l’autorisation du brouillon du Plan lié.",
   "33fb5486a1546dcc": "Impossible de modifier l’autorisation du brouillon Spec lié.",
-  "34319389967e8f1c": "Actualiser l’autorisation des brouillons",
-  "a3311263ff8814ef": "Inspecter l’autorisation des brouillons",
   "eef81c6f8e542938": "Révoquer l’autorisation des brouillons",
   "f3293fa804319971": "Autoriser les propositions de brouillons",
   "2a6cac2dbd93f7bf": "Autorisation des brouillons du Plan",
   "40ba2b2d97370075": "Autorisation des brouillons Spec",
-  "88accd145d4bb2c5": "Autorisez le fil Codex lié à proposer des brouillons du Plan pour la Spec acceptée à son prochain tour. Examinez et approuvez les modifications du Plan dans le tableau.",
-  "ffb7f7b4b01f9bb3": "Autorisez le fil Codex lié à proposer des brouillons Spec et à remettre en question les préoccupations lors de son prochain tour. Examinez et approuvez les modifications Spec dans le tableau.",
-  "c82e2ebd85a83d09": "Les propositions de brouillon sont autorisées. Lancez un nouveau tour dans le fil du Plan lié.",
-  "9ae2e2c324ffcc88": "Les propositions de brouillons sont autorisées. Démarrez un nouveau tour dans le fil Spec lié.",
   "27ef5fcc4adcea65": [
     "Expire à ",
     {
@@ -7137,5 +7131,13 @@
   "cf5589772ef03962": "Sélectionnez une fonctionnalité pour explorer ses exigences, tâches et preuves à chaque étape.",
   "abaacba7b0f79fe8": "Réinitialiser",
   "8af70456de7a5441": "Réinitialiser le zoom de la carte",
-  "9395aeb535d93415": "Faites glisser pour explorer. Touchez un élément pour afficher ses outils."
+  "9395aeb535d93415": "Faites glisser pour explorer. Touchez un élément pour afficher ses outils.",
+  "f08328d8d879f8c0": "Terminer sans modification",
+  "4326329146127e90": "Impossible de terminer la tâche {taskId}.",
+  "eb513b71e44cb4f9": "Tâche {taskId} terminée sans modification.",
+  "52e5e06963c76ad1": "Au démarrage de Plan, le fil Codex lié peut enregistrer des brouillons Plan pendant son premier tour. Autorisez un autre tour ici si nécessaire. Vous examinez et approuvez chaque modification.",
+  "e81368ab9244daed": "Au démarrage de Spec, le fil Codex lié peut enregistrer des brouillons Spec et soulever des préoccupations pendant son premier tour. Autorisez un autre tour ici si nécessaire. Vous examinez et approuvez chaque modification.",
+  "b6524794e75bb9af": "Le fil Plan lié peut enregistrer des brouillons jusqu’à la fin de son tour.",
+  "1995d6060ae64a71": "Le fil Spec lié peut enregistrer des brouillons jusqu’à la fin de son tour.",
+  "b8627202c3203547": "Les brouillons ne sont pas autorisés pour le moment. Les autoriser démarre un tour dans le fil lié."
 }

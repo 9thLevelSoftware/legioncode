@@ -176,6 +176,9 @@ pub struct WorkflowBoardRetryStepInput {
     /// Optional operator retry note.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Human confirmation that a stopped task needs no file change, which completes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complete_without_changes: Option<bool>,
 }
 
 impl<'de> Deserialize<'de> for WorkflowBoardRetryStepInput {
@@ -193,9 +196,19 @@ impl<'de> Deserialize<'de> for WorkflowBoardRetryStepInput {
             target_id: Option<String>,
             #[serde(default, deserialize_with = "deserialize_present_trimmed_non_empty")]
             reason: Option<String>,
+            #[serde(default, deserialize_with = "deserialize_present_some")]
+            complete_without_changes: Option<bool>,
         }
         let raw = Raw::deserialize(deserializer)?;
         validate_retry_step(raw.step_kind, raw.target_id.as_deref()).map_err(de::Error::custom)?;
+        if raw.complete_without_changes == Some(true)
+            && (raw.step_kind != WorkflowBoardRetryStepKind::Task
+                || raw.change_disposition.is_some())
+        {
+            return Err(de::Error::custom(
+                "`completeWithoutChanges` applies only to a `task` step without `changeDisposition`",
+            ));
+        }
         Ok(Self {
             card_id: raw.card_id,
             expected_revision: raw.expected_revision,
@@ -203,6 +216,7 @@ impl<'de> Deserialize<'de> for WorkflowBoardRetryStepInput {
             change_disposition: raw.change_disposition,
             target_id: raw.target_id,
             reason: raw.reason,
+            complete_without_changes: raw.complete_without_changes,
         })
     }
 }

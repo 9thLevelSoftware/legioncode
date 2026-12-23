@@ -26,7 +26,7 @@ use serde_json::json;
 use super::m3_support::{m3_task, setup_approved_m3_card};
 use super::workflow_board_m2_support::{TestResult, setup_m2_board};
 
-fn inject_assistant_review_reply(
+pub(super) fn inject_assistant_review_reply(
     orch: &legion_orchestrator::Orchestrator,
     thread_id: &str,
     reply_text: &str,
@@ -52,6 +52,7 @@ fn inject_assistant_review_reply(
 }
 
 async fn assert_post_claim_execute_catchup(
+    repo_dir: &Path,
     orch: &Arc<legion_orchestrator::Orchestrator>,
     board: &legion_server_runtime::ProjectWorkflowBoardService,
     worker: &legion_orchestrator::outbox::EffectOutboxWorker,
@@ -73,6 +74,8 @@ async fn assert_post_claim_execute_catchup(
             acknowledged_policies: None,
         })
         .await?;
+    fs::create_dir_all(repo_dir.join("src"))?;
+    fs::write(repo_dir.join("src/a.txt"), "draft\n")?;
     {
         let conn = orch.sink().db().lock().map_err(|_| "db lock")?;
         conn.execute(

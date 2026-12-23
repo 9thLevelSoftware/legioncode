@@ -203,6 +203,8 @@ export const WorkflowBoardTaskExecutionState = Schema.Struct({
   startedAt: Schema.NullOr(IsoDateTime),
   endedAt: Schema.NullOr(IsoDateTime),
   lastError: Schema.NullOr(Schema.String),
+  /** The stopped attempt changed no file, so a person may confirm that none was needed. */
+  noChanges: Schema.optionalKey(Schema.Boolean),
 });
 export type WorkflowBoardTaskExecutionState = typeof WorkflowBoardTaskExecutionState.Type;
 

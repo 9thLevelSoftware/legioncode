@@ -273,6 +273,28 @@ pub async fn setup_spec_approved_card(
     constraints: Vec<&str>,
     source_refs: Vec<&str>,
 ) -> TestResult<(String, i64)> {
+    let model = json!({ "instanceId": "devReplay", "model": "dev-replay" });
+    setup_spec_approved_card_with_model(
+        ws,
+        project_id,
+        wt_path,
+        title,
+        constraints,
+        source_refs,
+        model,
+    )
+    .await
+}
+
+pub async fn setup_spec_approved_card_with_model(
+    ws: &mut OpaqueWsClient,
+    project_id: &str,
+    wt_path: &Path,
+    title: &str,
+    constraints: Vec<&str>,
+    source_refs: Vec<&str>,
+    model: Value,
+) -> TestResult<(String, i64)> {
     let _ = wb(
         ws,
         "wb-enable-wf",
@@ -283,7 +305,7 @@ pub async fn setup_spec_approved_card(
     let created = wb(ws, "wb-create", "workflowBoard.createCard", json!({
         "projectId": project_id, "title": title,
         "workspaceStrategy": { "type": "existing_worktree", "worktreePath": wt_path.to_string_lossy() },
-        "modelSelection": { "instanceId": "devReplay", "model": "dev-replay" },
+        "modelSelection": model,
         "runtimeMode": "auto-accept-edits",
     })).await?;
     let card_id = created["cardId"]

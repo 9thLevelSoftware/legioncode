@@ -18,7 +18,7 @@ use legion_orchestrator::Orchestrator;
 use legion_persistence::workflow_board_repo::types::WriteJournalRow;
 use legion_persistence::workflow_board_repo::types_m3::CardExecutionDetail;
 use legion_persistence::workflow_board_repo::{
-    get_card_execution_detail, list_incomplete_journal_entries,
+    UNCHANGED_DIFF_DIGEST, get_card_execution_detail, list_incomplete_journal_entries,
 };
 use rusqlite::Connection;
 
@@ -189,6 +189,9 @@ fn hydrate_task_executions(
                 .last_error
                 .clone()
                 .or_else(|| sr.and_then(|r| r.last_error.clone())),
+            no_changes: (matches!(t.status.as_str(), "blocked" | "failed")
+                && t.last_diff_digest.as_deref() == Some(UNCHANGED_DIFF_DIGEST))
+            .then_some(true),
         });
     }
     Ok(out)

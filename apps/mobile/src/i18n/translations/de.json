@@ -6477,16 +6477,10 @@
   "f44fd36664981ac6": "Zur Überarbeitung zurückgeben",
   "ba7dcf949d84c70f": "Die Autorisierung für den verknüpften Plan-Entwurf konnte nicht geändert werden.",
   "33fb5486a1546dcc": "Die Autorisierung des verknüpften Spec-Entwurfs konnte nicht geändert werden.",
-  "34319389967e8f1c": "Entwurfsautorisierung aktualisieren",
-  "a3311263ff8814ef": "Entwurfsautorisierung prüfen",
   "eef81c6f8e542938": "Entwurfsautorisierung widerrufen",
   "f3293fa804319971": "Entwurfsvorschläge autorisieren",
   "2a6cac2dbd93f7bf": "Autorisierung von Plan-Entwürfen",
   "40ba2b2d97370075": "Autorisierung für Spec-Entwürfe",
-  "88accd145d4bb2c5": "Erlauben Sie dem verknüpften Codex-Thread, im nächsten Turn Plan-Entwürfe für die akzeptierte Spec vorzuschlagen. Prüfen und genehmigen Sie Plan-Änderungen im Board.",
-  "ffb7f7b4b01f9bb3": "Erlauben Sie dem verknüpften Codex-Thread, im nächsten Turn Spec-Entwürfe vorzuschlagen und Bedenken zu hinterfragen. Prüfen und genehmigen Sie Spec-Änderungen im Board.",
-  "c82e2ebd85a83d09": "Entwurfsvorschläge sind autorisiert. Starten Sie einen neuen Turn im verknüpften Plan-Thread.",
-  "9ae2e2c324ffcc88": "Entwurfsvorschläge sind autorisiert. Starten Sie einen neuen Turn im verknüpften Spec-Thread.",
   "27ef5fcc4adcea65": [
     "Läuft ab am ",
     {
@@ -7143,5 +7137,13 @@
   "cf5589772ef03962": "Wähle eine Funktion, um ihre Anforderungen, Aufgaben und Nachweise in allen Phasen zu erkunden.",
   "abaacba7b0f79fe8": "Zurücksetzen",
   "8af70456de7a5441": "Kartenzoom zurücksetzen",
-  "9395aeb535d93415": "Ziehe zum Erkunden. Tippe auf ein Element, um seine Werkzeuge anzuzeigen."
+  "9395aeb535d93415": "Ziehe zum Erkunden. Tippe auf ein Element, um seine Werkzeuge anzuzeigen.",
+  "f08328d8d879f8c0": "Ohne Änderungen abschließen",
+  "4326329146127e90": "Aufgabe {taskId} konnte nicht abgeschlossen werden.",
+  "eb513b71e44cb4f9": "Aufgabe {taskId} ohne Änderungen abgeschlossen.",
+  "52e5e06963c76ad1": "Beim Start von Plan kann der verknüpfte Codex-Thread in seinem ersten Turn Plan-Entwürfe speichern. Autorisieren Sie hier bei Bedarf einen weiteren Turn. Sie prüfen und genehmigen jede Änderung.",
+  "e81368ab9244daed": "Beim Start von Spec kann der verknüpfte Codex-Thread in seinem ersten Turn Spec-Entwürfe speichern und Bedenken vorbringen. Autorisieren Sie hier bei Bedarf einen weiteren Turn. Sie prüfen und genehmigen jede Änderung.",
+  "b6524794e75bb9af": "Der verknüpfte Plan-Thread kann Entwürfe speichern, bis sein Turn endet.",
+  "1995d6060ae64a71": "Der verknüpfte Spec-Thread kann Entwürfe speichern, bis sein Turn endet.",
+  "b8627202c3203547": "Entwürfe sind derzeit nicht autorisiert. Die Autorisierung startet einen Turn im verknüpften Thread."
 }

@@ -51,6 +51,7 @@ async fn prove(scenario: &str) -> TestResult {
             json!({"cardId":card,"expectedRevision":revision,"stage":"execute","taskId":"prior"}),
         )?)
         .await?;
+    std::fs::write(std::path::Path::new(&root).join("README.md"), "agent edit")?;
     let completed = board
         .complete_task_from_stage(
             card.as_str(),

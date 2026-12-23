@@ -6471,16 +6471,10 @@
   "f44fd36664981ac6": "Devolver para revisión",
   "ba7dcf949d84c70f": "No se pudo cambiar la autorización del borrador del Plan vinculado.",
   "33fb5486a1546dcc": "No se pudo cambiar la autorización del borrador de Spec vinculado.",
-  "34319389967e8f1c": "Actualizar autorización de borradores",
-  "a3311263ff8814ef": "Inspeccionar autorización de borradores",
   "eef81c6f8e542938": "Revocar autorización de borradores",
   "f3293fa804319971": "Autorizar propuestas de borradores",
   "2a6cac2dbd93f7bf": "Autorización de borradores del Plan",
   "40ba2b2d97370075": "Autorización de borradores de Spec",
-  "88accd145d4bb2c5": "Permite que el hilo de Codex vinculado proponga borradores del Plan para la Spec aceptada en su próximo turno. Revisa y aprueba los cambios del Plan en el tablero.",
-  "ffb7f7b4b01f9bb3": "Permita que el hilo de Codex vinculado proponga borradores de Spec y cuestione inquietudes en su próximo turno. Revise y apruebe los cambios de Spec en el tablero.",
-  "c82e2ebd85a83d09": "Las propuestas de borrador están autorizadas. Inicia un nuevo turno en el hilo del Plan vinculado.",
-  "9ae2e2c324ffcc88": "Las propuestas de borradores están autorizadas. Inicie un nuevo turno en el hilo de Spec vinculado.",
   "27ef5fcc4adcea65": [
     "Vence el ",
     {
@@ -7137,5 +7131,13 @@
   "cf5589772ef03962": "Selecciona una funcionalidad para explorar sus requisitos, tareas y evidencias en todas las etapas.",
   "abaacba7b0f79fe8": "Restablecer",
   "8af70456de7a5441": "Restablecer zoom del mapa",
-  "9395aeb535d93415": "Arrastra para explorar. Toca un elemento para ver sus herramientas."
+  "9395aeb535d93415": "Arrastra para explorar. Toca un elemento para ver sus herramientas.",
+  "f08328d8d879f8c0": "Completar sin cambios",
+  "4326329146127e90": "No se pudo completar la tarea {taskId}.",
+  "eb513b71e44cb4f9": "Tarea {taskId} completada sin cambios.",
+  "52e5e06963c76ad1": "Al iniciar Plan, el hilo de Codex vinculado puede guardar borradores de Plan durante su primer turno. Autorice otro turno aquí cuando lo necesite. Usted revisa y aprueba cada cambio.",
+  "e81368ab9244daed": "Al iniciar Spec, el hilo de Codex vinculado puede guardar borradores de Spec y plantear inquietudes durante su primer turno. Autorice otro turno aquí cuando lo necesite. Usted revisa y aprueba cada cambio.",
+  "b6524794e75bb9af": "El hilo de Plan vinculado puede guardar borradores hasta que termine su turno.",
+  "1995d6060ae64a71": "El hilo de Spec vinculado puede guardar borradores hasta que termine su turno.",
+  "b8627202c3203547": "Los borradores no están autorizados en este momento. Al autorizarlos se inicia un turno en el hilo vinculado."
 }

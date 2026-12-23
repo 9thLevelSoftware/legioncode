@@ -299,6 +299,9 @@ async fn manual_execute_admission_blocks_shared_checkout_until_settlement() -> T
     );
     board.start_stage(&independent).await?;
     assert_started(&orch, &cards[2], 1)?;
+    let source = std::path::Path::new(&root).join("src");
+    std::fs::create_dir_all(&source)?;
+    std::fs::write(source.join("work.txt"), "agent edit")?;
     let settled = board
         .complete_task_from_stage(
             &cards[0],

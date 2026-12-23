@@ -73,11 +73,44 @@ pub(super) fn tools(
         }
         schema["required"] = serde_json::json!(["stage", "kind", "expectedRevision"]);
         schema["additionalProperties"] = Value::Bool(false);
-        if let Some(rules) = schema["allOf"].as_array_mut() {
-            rules.retain(|rule| (rule["if"]["properties"]["kind"]["const"] == "challenge") != plan);
-        }
+        simplify(schema);
     }
     tools
+}
+/// Codex replaces a schema it cannot represent with an opaque input, which hides every field
+/// name from the model. The server still enforces the conditional rules removed here.
+fn simplify(schema: &mut Value) {
+    match schema {
+        Value::Object(map) => {
+            map.remove("allOf");
+            if let Some(kind) = map.get("type").and_then(Value::as_array).and_then(|types| {
+                types
+                    .iter()
+                    .find(|kind| kind.as_str() != Some("null"))
+                    .cloned()
+            }) {
+                map.insert("type".into(), kind);
+            }
+            map.values_mut().for_each(simplify);
+        }
+        Value::Array(items) => items.iter_mut().for_each(simplify),
+        _ => {}
+    }
+}
+/// Decodes a proposal and names the exact field that is missing or malformed.
+pub(super) fn decode<T: serde::de::DeserializeOwned>(
+    label: &str,
+    value: Value,
+) -> Result<T, String> {
+    serde_path_to_error::deserialize(value).map_err(|error| {
+        let path = error.path().to_string();
+        let detail = error.into_inner();
+        if path == "." {
+            format!("Invalid {label}: {detail}")
+        } else {
+            format!("Invalid {label} at `{path}`: {detail}")
+        }
+    })
 }
 pub(super) fn authenticate(
     state: &super::AppState,
@@ -108,20 +141,86 @@ pub(super) fn validate_request(
         legion_contracts::workflow_board::WorkflowBoardStageDraftStage::Spec => "spec",
         legion_contracts::workflow_board::WorkflowBoardStageDraftStage::Plan => "plan",
     };
-    if ctx.stage_run.stage != stage
-        || ctx.stage_run.status != "running"
-        || obj.get("stage").and_then(Value::as_str) != Some(stage)
-        || !obj
-            .get("kind")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| authority.allowed_proposal_kinds().contains(&kind))
-        || obj.contains_key("delegatedDecision")
-        || obj
-            .get("expectedRevision")
-            .and_then(Value::as_u64)
-            .is_none_or(|rev| rev == 0)
+    if ctx.stage_run.stage != stage || ctx.stage_run.status != "running" {
+        return Err(format!(
+            "This draft authorization covers a running {stage} stage, which is no longer active."
+        ));
+    }
+    if obj.get("stage").and_then(Value::as_str) != Some(stage) {
+        return Err(format!("`stage` must be \"{stage}\"."));
+    }
+    if !obj
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| authority.allowed_proposal_kinds().contains(&kind))
     {
-        return Err("Native draft proposals require exact authorized running stage scope, explicit permitted kind and current expectedRevision".into());
+        return Err(format!(
+            "`kind` must be one of: {}.",
+            authority.allowed_proposal_kinds().join(", ")
+        ));
+    }
+    if obj.contains_key("delegatedDecision") {
+        return Err("Remove `delegatedDecision`; a draft proposal cannot carry one.".into());
+    }
+    if obj
+        .get("expectedRevision")
+        .and_then(Value::as_u64)
+        .is_none_or(|rev| rev == 0)
+    {
+        return Err(format!(
+            "`expectedRevision` must be the card's current revision, {}.",
+            ctx.planning.card_detail.card.revision
+        ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use legion_contracts::workflow_board::WorkflowBoardUpdatePlanInput;
+    use serde_json::json;
+
+    #[test]
+    fn rejected_plan_fields_are_named_by_their_exact_path() {
+        for (section, path, detail) in [
+            (
+                json!({"acMappings": [{"method": "automated", "checkIds": ["C1"]}]}),
+                "acMappings[0]",
+                "criterionId",
+            ),
+            (json!({"granularity": "small"}), "granularity", "balanced"),
+            (
+                json!({"tasks": [{"taskId": "T1", "title": "One", "filesAllowed": ["a.js"], "testingMethod": "tdd"}]}),
+                "tasks[0]",
+                "test-first",
+            ),
+        ] {
+            let mut payload = section;
+            payload["cardId"] = json!("card");
+            payload["expectedRevision"] = json!(1);
+            let error = decode::<WorkflowBoardUpdatePlanInput>("Plan proposal", payload)
+                .expect_err("invalid section");
+            assert!(error.contains(path) && error.contains(detail), "{error}");
+        }
+    }
+
+    #[test]
+    fn draft_schema_keeps_field_names_without_conditional_rules() {
+        let tool = super::super::mcp_workflow_board::list_board_tools(&str::to_owned)
+            .into_iter()
+            .find(|tool| tool["name"] == "workflow_board_propose")
+            .expect("propose tool");
+        let mut schema = tool["inputSchema"].clone();
+        simplify(&mut schema);
+        assert!(!schema.to_string().contains("allOf"));
+        assert_eq!(
+            schema["properties"]["selectedAlternativeId"]["type"],
+            "string"
+        );
+        assert_eq!(
+            schema["properties"]["acMappings"]["items"]["required"],
+            json!(["criterionId", "method"])
+        );
+    }
 }

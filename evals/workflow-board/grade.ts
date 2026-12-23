@@ -727,6 +727,23 @@ const validateProposalCall = (
           }
         }
       }
+      if (entry.expect.forbidTestsAheadOfTheirCode) {
+        const tasks = decoded.tasks ?? [];
+        const commandsOf = (task: (typeof tasks)[number]) =>
+          (task.verificationCommands ?? []).map((argv) => argv.join("\0"));
+        for (const task of tasks) {
+          const testsOnly = task.filesAllowed.every((path) => /(^|\/)tests?\/|\.test\./.test(path));
+          const waiting = tasks.filter((other) =>
+            [...(other.dependsOn ?? []), ...(other.blockedBy ?? [])].includes(task.taskId),
+          );
+          const shared = new Set(waiting.flatMap(commandsOf));
+          if (testsOnly && commandsOf(task).some((command) => shared.has(command))) {
+            reasons.push(
+              `task \`${task.taskId}\` only adds tests but must pass a check that needs a later task`,
+            );
+          }
+        }
+      }
       if (isFullPlan || entry.expect.requirePlannedChecks) {
         const checks = decoded.checks ?? [];
         if (checks.length === 0) {

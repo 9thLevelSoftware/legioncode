@@ -73,7 +73,17 @@ pub(crate) async fn start_stage_impl(
     }
 
     let stable_launch_key = select_launch_key(input, &ctx, card_id);
-    execute_fresh_stage_launch(env, &mut ctx, card_id, &stable_launch_key, &notify_project).await
+    let started =
+        execute_fresh_stage_launch(env, &mut ctx, card_id, &stable_launch_key, &notify_project)
+            .await?;
+    // The turn waits for the card lock before it looks for draft authority.
+    crate::workflow_board_stage_draft::authorize_started_stage(
+        env,
+        &started,
+        &ctx.planning.card_detail.card.project_id,
+        ctx.spec_digest.as_deref(),
+    );
+    Ok(started)
 }
 
 async fn prepare_stage_workspace(

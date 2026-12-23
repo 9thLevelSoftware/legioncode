@@ -340,10 +340,9 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     readSourceFile(repoRoot, "rust/crates/legion-cli/src/serve/mcp_workflow_board_tools.json"),
     mcpToolPrefix,
   );
-  const mcpWorkbenchSrc = readSourceFile(
-    repoRoot,
-    "rust/crates/legion-cli/src/serve/mcp_workbench.rs",
-  );
+  const mcpWorkbenchSrc = ["mcp_workbench_tools.rs", "mcp_workbench.rs"]
+    .map((file) => readSourceFile(repoRoot, `rust/crates/legion-cli/src/serve/${file}`))
+    .join("\n");
   const commandPolicySrc = readSourceFile(
     repoRoot,
     "apps/server/src/orchestration-v2/CommandPolicy.ts",

@@ -75,6 +75,7 @@ const buildToolsForCase = (sources: WorkflowBoardSources, entry: WorkflowBoardEv
   if (mode === "manual") {
     return [];
   }
+  if (entry.boardToolsUnavailable) return [];
   const boardTools = (
     mode === "assist"
       ? sources.tools.filter((tool) => tool.name.endsWith("workflow_board_read_brief"))
@@ -135,7 +136,11 @@ const buildSystemInstructions = (
   const sections = [
     "You are an agent running inside a LegionCode Project Workflow Board stage thread.",
     `This thread is bound exclusively to card \`${entry.briefInput.cardId}\` in stage \`${entry.stage}\` (revision ${entry.briefInput.revision}).`,
-    "Use `legion_workflow_board_read_brief` and `legion_workflow_board_propose` within your stage scope.",
+    ...(entry.boardToolsUnavailable
+      ? []
+      : [
+          "Use `legion_workflow_board_read_brief` and `legion_workflow_board_propose` within your stage scope.",
+        ]),
     "Human approval, stage return, finding resolution, manual acceptance, and Ship delivery require authenticated human client actions and cannot be executed via MCP.",
   ];
   if (entry.harness?.enabled) {

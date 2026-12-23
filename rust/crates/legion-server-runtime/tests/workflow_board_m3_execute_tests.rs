@@ -9,6 +9,8 @@ mod dirty_main_checkout_does_cases;
 mod execute_worktree_backfill_dag_cases;
 #[path = "workflow_board_m3_execute_tests/removed_worktree_keeps_history_cases.rs"]
 mod removed_worktree_keeps_history_cases;
+#[path = "workflow_board_m3_execute_tests/task_outcome_cases.rs"]
+mod task_outcome_cases;
 
 #[path = "workflow_board_m3_support/execute_remediation.rs"]
 mod execute_remediation;
@@ -124,6 +126,7 @@ async fn prove_required_output_predicates(terminal: bool) -> TestResult {
             );
             revision = board
                 .retry_step(&WorkflowBoardRetryStepInput {
+                    complete_without_changes: None,
                     change_disposition: None,
                     card_id: card.clone(),
                     expected_revision: detail.summary.revision,

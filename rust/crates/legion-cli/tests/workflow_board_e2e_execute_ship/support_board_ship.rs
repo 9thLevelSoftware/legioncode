@@ -139,6 +139,29 @@ pub async fn await_card_stage_settled(
     }
 }
 
+/// The Replay agent never edits files, so its tasks stay open until a person confirms that they
+/// need no change.
+pub async fn confirm_unchanged_tasks(ws: &mut OpaqueWsClient, card: Value) -> TestResult<Value> {
+    let Some(task) = card["taskExecutions"]
+        .as_array()
+        .and_then(|tasks| tasks.iter().find(|task| task["noChanges"] == true))
+    else {
+        return Ok(card);
+    };
+    assert_eq!(task["status"], "blocked", "{task}");
+    let confirmed = wb(
+        ws,
+        "unchanged",
+        "workflowBoard.retryStep",
+        json!({
+            "cardId": card["cardId"], "expectedRevision": card["revision"],
+            "stepKind": "task", "targetId": task["taskId"], "completeWithoutChanges": true,
+        }),
+    )
+    .await?;
+    Ok(confirmed["card"].clone())
+}
+
 pub async fn start_stage_settled_with_model(
     ws: &mut OpaqueWsClient,
     card_id: &str,
@@ -156,7 +179,10 @@ pub async fn start_stage_settled_with_model(
     }
     let mut res = wb(ws, "st", "workflowBoard.startStage", payload).await?;
     let run_id = res["stageRunId"].as_str().ok_or("missing stageRunId")?;
-    let card = await_card_stage_settled(ws, card_id, run_id).await?;
+    let mut card = await_card_stage_settled(ws, card_id, run_id).await?;
+    if stage == "execute" {
+        card = confirm_unchanged_tasks(ws, card).await?;
+    }
     if let Some(post_rev) = card["revision"].as_i64() {
         res["revision"] = json!(post_rev);
     }

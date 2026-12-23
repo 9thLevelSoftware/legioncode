@@ -100,6 +100,10 @@ pub fn build_execute_brief(input: &ExecuteBriefInput) -> AssembledExecuteBrief {
 
 /// Deterministically builds an Execute or Repair brief embedding structured sensor fix prompts.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One ordered output contract per stage"
+)]
 pub fn build_execute_brief_with_sensors(
     input: &ExecuteBriefInput,
     sensor_failures: &[SensorFailureLog],
@@ -193,7 +197,15 @@ pub fn build_execute_brief_with_sensors(
     );
     let _ = writeln!(
         md,
-        "- Use `legion_workflow_board_propose` (`stage: \"execute\"`, `kind: \"check\"` or `\"execute\"`) to run planned checks or submit task completion."
+        "- If `legion_workflow_board_propose` is among your tools, use it (`stage: \"execute\"`, `kind: \"check\"` or `\"execute\"`) to run planned checks or submit task completion."
+    );
+    let _ = writeln!(
+        md,
+        "- Otherwise do the work and finish your reply with exactly one JSON object in a `json` code block: `{{ \"stage\": \"execute\", \"kind\": \"execute\", \"taskId\": \"<Task ID above>\", \"outcomeStatus\": \"completed\" | \"blocked\" | \"failed\", \"summary\": \"<what changed, or why you stopped>\" }}`. The board reads the outcome from it and the user runs planned checks from the board. A missing board tool is not a reason to stop."
+    );
+    let _ = writeln!(
+        md,
+        "- Report `completed` only when the task's work is in the worktree. Report `blocked` with the reason when you could not finish it. If the approved work already holds and no allowed file needs to change, say so in `summary`; the user decides whether to complete the task without changes."
     );
     let _ = writeln!(
         md,
@@ -209,6 +221,10 @@ pub fn build_execute_brief_with_sensors(
 
 /// Deterministically builds the Independent Review brief markdown and SHA-256 digest.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One ordered output contract per stage"
+)]
 pub fn build_review_brief(input: &ReviewBriefInput) -> AssembledReviewBrief {
     let mut md = String::new();
     let _ = writeln!(
@@ -302,7 +318,15 @@ pub fn build_review_brief(input: &ReviewBriefInput) -> AssembledReviewBrief {
     );
     let _ = writeln!(
         md,
-        "- Submit structured output via `legion_workflow_board_propose` (`stage: \"review\"`, `kind: \"review\"`, `verdict: \"pass\" | \"findings\" | \"failed\"`, `summary`, `findings: [{{ id, severity, criterionId, file, line, message }}]`)."
+        "- If `legion_workflow_board_propose` is among your tools, submit the review with it (`stage: \"review\"`, `kind: \"review\"`, `verdict: \"pass\" | \"findings\" | \"failed\"`, `summary`, `findings: [{{ id, severity, criterionId, file, line, message }}]`)."
+    );
+    let _ = writeln!(
+        md,
+        "- Otherwise finish your reply with exactly one JSON object in a `json` code block that has those same fields. The board reads the verdict from it, so do not include a second object with a `verdict`. A missing board tool is not a reason to stop or to report `failed`."
+    );
+    let _ = writeln!(
+        md,
+        "- Use `pass` when you found no problem and `findings` when you list any. Use `failed` only when you could not carry out the review."
     );
     let _ = writeln!(
         md,

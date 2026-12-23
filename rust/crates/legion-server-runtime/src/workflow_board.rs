@@ -399,22 +399,38 @@ impl ProjectWorkflowBoardService {
         &self,
         input: &WorkflowBoardStartStageInput,
     ) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
-        if input.stable_launch_key.as_deref().is_some_and(|key| {
-            legion_contracts::workflow_board::objective::is_objective_launch_key(key)
-        }) {
-            return Err(WorkflowBoardRequestError::new(
-                WorkflowBoardRequestErrorCode::InvalidStageTransition,
-                "Objective launch keys are reserved for Continue approved work; inspect or resume the objective to dispatch its frozen scope.",
-            ));
-        }
-        self.start_stage_internal(input).await
+        reject_objective_launch_key(input)?;
+        self.start_stage_internal(input, None).await
+    }
+
+    /// Starts a stage for a signed-in person. A fresh Codex Spec or Plan start also lets its
+    /// first turn save drafts, so the person does not have to authorize the turn separately.
+    pub async fn start_stage_authenticated(
+        &self,
+        input: &WorkflowBoardStartStageInput,
+        actor: &str,
+        session: &str,
+        broker: &crate::ManagedSpecMcp,
+    ) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
+        reject_objective_launch_key(input)?;
+        self.start_stage_internal(
+            input,
+            Some(crate::workflow_board_stage_draft::StageStarter {
+                actor,
+                session,
+                broker,
+            }),
+        )
+        .await
     }
 
     async fn start_stage_internal(
         &self,
         input: &WorkflowBoardStartStageInput,
+        starter: Option<crate::workflow_board_stage_draft::StageStarter<'_>>,
     ) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
         let env = StageLaunchEnv {
+            starter,
             orchestrator: &self.orchestrator,
             worktrees_dir: &self.worktrees_dir,
             settings_path: self.settings_path.as_ref(),
@@ -447,4 +463,20 @@ impl ProjectWorkflowBoardService {
     pub(crate) fn notify_project_change(&self, project_id: &str) {
         self.notify_project(project_id);
     }
+}
+
+fn reject_objective_launch_key(
+    input: &WorkflowBoardStartStageInput,
+) -> Result<(), WorkflowBoardRequestError> {
+    if input
+        .stable_launch_key
+        .as_deref()
+        .is_some_and(legion_contracts::workflow_board::objective::is_objective_launch_key)
+    {
+        return Err(WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::InvalidStageTransition,
+            "Objective launch keys are reserved for Continue approved work; inspect or resume the objective to dispatch its frozen scope.",
+        ));
+    }
+    Ok(())
 }

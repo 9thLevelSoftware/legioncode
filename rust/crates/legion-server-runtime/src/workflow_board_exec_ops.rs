@@ -204,9 +204,34 @@ pub(crate) async fn resume_card_impl(
     })
 }
 
+fn require_active_human<'a>(
+    conn: &rusqlite::Connection,
+    human: Option<(&'a str, &str)>,
+) -> Result<&'a str, WorkflowBoardRequestError> {
+    human
+        .filter(|(actor, session)| {
+            legion_persistence::auth_records::active_human_session_grants(
+                conn,
+                actor,
+                session,
+                legion_contracts::permissions::EnvironmentScope::OrchestrationOperate,
+                crate::http_auth::now_unix_ms(),
+            )
+            .unwrap_or(false)
+        })
+        .map(|(actor, _)| actor)
+        .ok_or_else(|| {
+            WorkflowBoardRequestError::new(
+                WorkflowBoardRequestErrorCode::InvalidStageTransition,
+                "Only a signed-in person can complete a task without changes.",
+            )
+        })
+}
+
 pub(crate) async fn retry_step_impl(
     orchestrator: &Arc<Orchestrator>,
     input: &WorkflowBoardRetryStepInput,
+    human: Option<(&str, &str)>,
     notify_project: impl Fn(&str),
 ) -> Result<WorkflowBoardRetryStepResult, WorkflowBoardRequestError> {
     let card_id = validate_safe_card_id(input.card_id.as_str())?;
@@ -240,21 +265,33 @@ pub(crate) async fn retry_step_impl(
             crate::workflow_board_execute_admission::check_checkout_is_unfenced(&conn, &checkout)?;
         }
         let card_dir = ensure_confined_card_dir(&ws_root, card_id)?;
-        let rev_id = format!("rev-{}", Uuid::new_v4().simple());
-        let updated = retry_step(
-            &conn,
-            &RetryStepInput {
-                change_disposition: change_disposition.as_deref(),
+        let updated = if input.complete_without_changes == Some(true) {
+            let confirmed_by = require_active_human(&conn, human)?;
+            crate::workflow_board_task_settlement::complete_without_changes(
+                &conn,
                 card_id,
-                revision_id: &rev_id,
-                expected_revision: expected_rev_i64,
-                step_kind: &step_str,
-                target_id: input.target_id.as_deref(),
-                reason: input.reason.as_deref(),
-            },
-            &now_iso,
-        )
-        .map_err(map_repo_err)?;
+                expected_rev_i64,
+                input.target_id.as_deref().unwrap_or(""),
+                confirmed_by,
+                &now_iso,
+            )?
+        } else {
+            let rev_id = format!("rev-{}", Uuid::new_v4().simple());
+            retry_step(
+                &conn,
+                &RetryStepInput {
+                    change_disposition: change_disposition.as_deref(),
+                    card_id,
+                    revision_id: &rev_id,
+                    expected_revision: expected_rev_i64,
+                    step_kind: &step_str,
+                    target_id: input.target_id.as_deref(),
+                    reason: input.reason.as_deref(),
+                },
+                &now_iso,
+            )
+            .map_err(map_repo_err)?
+        };
         sync_card_json_file(&card_dir, &updated.planning.card_detail.card)?;
         (ws_root, updated.planning.card_detail.card.project_id)
     };

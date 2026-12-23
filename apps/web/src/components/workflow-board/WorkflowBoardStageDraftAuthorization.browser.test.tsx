@@ -16,6 +16,8 @@ import { WorkflowBoardStageDraftAuthorization } from "./WorkflowBoardStageDraftA
 const state = vi.hoisted(() => ({
   operator: true,
   grant: null as Grant | null,
+  activeRunId: "run" as string | null,
+  refresh: vi.fn(),
   read: vi.fn(),
   authorize: vi.fn(),
   revoke: vi.fn(),
@@ -54,7 +56,13 @@ vi.mock("../../state/query", () => ({
     isSuccess: query != null,
     isPending: false,
     error: null,
-    refresh: () => undefined,
+    refresh: state.refresh,
+  }),
+}));
+vi.mock("../../state/entities", () => ({
+  useThreadShell: () => ({
+    latestRun: { runId: "run" },
+    runtime: { activeRunId: state.activeRunId },
   }),
 }));
 vi.mock("../../state/use-atom-command", () => ({
@@ -82,6 +90,8 @@ function setup(stage: "spec" | "plan" = "spec") {
     requiresFreshTurn: true,
   } as const;
   state.operator = true;
+  state.activeRunId = "run";
+  state.refresh.mockReset();
   state.grant = {
     ...scope,
     status: "unavailable",
@@ -113,19 +123,22 @@ function setup(stage: "spec" | "plan" = "spec") {
 it("authorizes and revokes draft proposals only for the inspected Spec stage", async () => {
   const props = setup();
   await using screen = await render(<WorkflowBoardStageDraftAuthorization {...props} />);
-  expect(state.read).not.toHaveBeenCalled();
-
-  await screen.getByRole("button", { name: "Inspect draft authorization" }).click();
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent(
+      "Drafts are not authorized right now. Authorizing starts a turn in the linked thread.",
+    );
   expect(state.read).toHaveBeenCalledWith(props);
   await screen.getByRole("button", { name: "Authorize draft proposals" }).click();
   expect(state.authorize).toHaveBeenCalledExactlyOnceWith(props);
   await expect
-    .element(
-      screen.getByText(
-        "Draft proposals are authorized. Start a fresh turn in the linked Spec thread.",
-      ),
-    )
+    .element(screen.getByText("The linked Spec thread can save drafts until its turn ends."))
     .toBeVisible();
+
+  state.refresh.mockClear();
+  state.activeRunId = null;
+  await screen.rerender(<WorkflowBoardStageDraftAuthorization {...props} />);
+  await vi.waitFor(() => expect(state.refresh).toHaveBeenCalledOnce());
 
   const authorized = state.grant;
   if (authorized == null) throw new Error("expected authorized scope");
@@ -157,7 +170,6 @@ it("requires the exact accepted Spec epoch before authorizing Plan draft proposa
   state.grant = { ...exact, specApprovalId: WorkflowBoardApprovalId.make("accepted-spec-v1") };
   await using screen = await render(<WorkflowBoardStageDraftAuthorization {...props} />);
 
-  await screen.getByRole("button", { name: "Inspect draft authorization" }).click();
   const authorize = screen.getByRole("button", { name: "Authorize draft proposals" });
   await expect.element(authorize).toBeDisabled();
   state.grant = { ...exact, specDigest: "sha256:changed-spec" };
@@ -173,10 +185,6 @@ it("requires the exact accepted Spec epoch before authorizing Plan draft proposa
     input: props.input,
   });
   await expect
-    .element(
-      screen.getByText(
-        "Draft proposals are authorized. Start a fresh turn in the linked Plan thread.",
-      ),
-    )
+    .element(screen.getByText("The linked Plan thread can save drafts until its turn ends."))
     .toBeVisible();
 });

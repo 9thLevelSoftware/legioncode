@@ -11,7 +11,10 @@ mod provider;
 use serde_json::{Value, json};
 
 use super::support::{CrashableHarness, next_id};
-use super::support_board::{create_project, setup_approved_plan_card};
+use super::support_board::{create_project, setup_spec_approved_card_with_model};
+use super::support_m3_mocks::{
+    editor_model, install_editors, valid_plan_tasks, valid_plan_update_payload,
+};
 use crate::workflow_board_e2e::TestResult;
 use crate::workflow_board_e2e::git_fixtures::create_worktree;
 use crate::workflow_board_e2e::ws_rpc::OpaqueWsClient;
@@ -20,6 +23,7 @@ const PROJECT: &str = "objective-restart";
 const OBJECTIVE: &str = "restart-bounded-objective";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(clippy::too_many_lines, reason = "One continuous restart scenario")]
 async fn saved_objective_restart_preserves_real_dispatch_and_requires_explicit_next_action()
 -> TestResult {
     let mut host = CrashableHarness::start(true)?;
@@ -28,8 +32,40 @@ async fn saved_objective_restart_preserves_real_dispatch_and_requires_explicit_n
     let token = host.pair_client("objective-owner", None).await?;
     let mut ws = host.connect_ws(&token).await?;
     create_project(&mut ws, PROJECT, "Objective restart", host.workspace_dir()).await?;
-    let (card, _) =
-        setup_approved_plan_card(&mut ws, PROJECT, &worktree, "Bounded real Replay", None).await?;
+    install_editors(
+        &mut ws,
+        &[(
+            "edit-objective",
+            "fs.mkdirSync('src', { recursive: true }); fs.writeFileSync('src/ok.ts', 'agent');",
+        )],
+    )
+    .await?;
+    let (card, revision) = setup_spec_approved_card_with_model(
+        &mut ws,
+        PROJECT,
+        &worktree,
+        "Bounded scripted run",
+        vec![],
+        vec![],
+        editor_model("edit-objective"),
+    )
+    .await?;
+    let plan = valid_plan_update_payload(
+        &card,
+        revision,
+        valid_plan_tasks(),
+        json!([]),
+        json!([{"criterionId":"AC-1","method":"manual","procedure":"Inspect local fixture"},{"criterionId":"AC-2","method":"manual","procedure":"Inspect local fixture"}]),
+    );
+    let plan = ws
+        .call_ok(&next_id("plan"), "workflowBoard.updatePlan", plan)
+        .await?;
+    ws.call_ok(
+        &next_id("approve"),
+        "workflowBoard.approvePlan",
+        json!({"cardId":card,"expectedRevision":plan["revision"]}),
+    )
+    .await?;
     let stream = subscribe_board(&mut ws).await?;
     let authorized=ws.call_ok(&next_id("authorize"),"workflowBoard.applyExecutionObjectiveCommand",json!({"projectId":PROJECT,"action":{"type":"authorize","objectiveId":OBJECTIVE,"cardIds":[card],"maxDispatches":1}})).await?;
     assert_eq!(authorized["status"], "running");
@@ -51,11 +87,13 @@ async fn saved_objective_restart_preserves_real_dispatch_and_requires_explicit_n
             .is_some_and(|value| !value.is_empty())
     );
     let projection = thread_projection(&mut ws, &persisted["threadId"]).await?;
-    let runs = projection["runs"].as_array().ok_or("actual Replay runs")?;
+    let runs = projection["runs"]
+        .as_array()
+        .ok_or("actual provider runs")?;
     assert_eq!(
         runs.len(),
         1,
-        "one real Replay provider turn must have been accepted"
+        "one real provider turn must have been accepted"
     );
     assert!(matches!(
         runs[0]["status"].as_str(),

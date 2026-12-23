@@ -269,7 +269,8 @@
                   "items": {
                     "type": "string"
                   }
-                }
+                },
+                "description": "Checks this task must pass before it finishes, each as an argv array matching a planned check. Tasks that wait for this one stay locked until they pass, so list only checks that can pass with this task's files and earlier tasks' work."
               },
               "testingMethod": {
                 "type": "string",

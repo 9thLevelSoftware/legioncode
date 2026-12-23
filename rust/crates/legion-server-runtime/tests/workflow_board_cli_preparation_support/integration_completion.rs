@@ -389,6 +389,7 @@ async fn settle_integration_task(
     );
     worker.drain().await?;
     board.process_settled_turns().await;
+    crate::unchanged_support::confirm_unchanged_task(orch, board, card.as_str(), "task").await?;
     Ok(())
 }
 

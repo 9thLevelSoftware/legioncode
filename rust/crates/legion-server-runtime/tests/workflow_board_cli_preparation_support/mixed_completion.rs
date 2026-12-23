@@ -154,6 +154,7 @@ async fn author_and_confirm(
         .await?;
     Box::pin(select_check_and_observe(board, orch, &approved.card, actor)).await
 }
+#[expect(clippy::too_many_lines, reason = "One continuous adoption scenario")]
 async fn select_check_and_observe(
     board: &legion_server_runtime::ProjectWorkflowBoardService,
     orch: &Arc<legion_orchestrator::Orchestrator>,
@@ -221,6 +222,13 @@ async fn select_check_and_observe(
     );
     worker.drain().await?;
     board.process_settled_turns().await;
+    crate::unchanged_support::confirm_unchanged_task(
+        orch,
+        board,
+        card.summary.card_id.as_str(),
+        "task",
+    )
+    .await?;
     let current = board.get_card_detail(&serde_json::from_value(
         json!({"cardId":card.summary.card_id}),
     )?)?;

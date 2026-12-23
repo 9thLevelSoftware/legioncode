@@ -277,6 +277,62 @@ async fn protected_verification_inputs_fail_closed_on_candidate_tampering() -> T
 }
 
 #[tokio::test]
+async fn sibling_task_edits_are_not_tampering_but_unassigned_files_stay_protected() -> TestResult {
+    let (_tmp, _orch, board, repo_str) = setup_m2_board()?;
+    let repo_dir = Path::new(&repo_str);
+    fs::create_dir_all(repo_dir.join("src"))?;
+    fs::write(repo_dir.join("verify_guard.mjs"), "process.exit(0);\n")?;
+    for file in ["src/a.js", "src/b.js", "LICENSE.txt", "oxlint.json"] {
+        fs::write(repo_dir.join(file), "original\n")?;
+    }
+    let checks = vec![WorkflowBoardPlannedCheck {
+        owner_task_id: None,
+        id: "chk-guard".to_owned(),
+        argv: vec!["node".to_owned(), "verify_guard.mjs".to_owned()],
+        criterion_id: Some("AC-01".to_owned()),
+        description: None,
+    }];
+    let (cid, _) = Box::pin(setup_approved_m3_card(
+        &board,
+        Some(WorkspaceStrategy::Root { branch: None }),
+        vec![
+            m3_task(
+                "TSK-1",
+                vec!["src/a.js"],
+                vec!["src/b.js", "LICENSE.txt"],
+                &[],
+            ),
+            m3_task("TSK-2", vec!["src/b.js"], vec!["src/a.js"], &["TSK-1"]),
+        ],
+        checks,
+        ac_mapping(Some("chk-guard")),
+    ))
+    .await?;
+
+    fs::write(repo_dir.join("src/a.js"), "task one\n")?;
+    fs::write(repo_dir.join("src/b.js"), "task two\n")?;
+    let passed = board
+        .run_planned_check(cid.as_str(), "chk-guard", None)
+        .await?;
+    assert_eq!(
+        passed.check_receipts[0].status,
+        WorkflowBoardCheckStatus::Passed
+    );
+
+    for file in ["LICENSE.txt", "oxlint.json"] {
+        fs::write(repo_dir.join(file), "changed\n")?;
+        let refused = board
+            .run_planned_check(cid.as_str(), "chk-guard", None)
+            .await
+            .expect_err("files no task may change stay protected");
+        assert!(refused.message.contains(file), "{}", refused.message);
+        assert!(!refused.message.contains("src/"), "{}", refused.message);
+        fs::write(repo_dir.join(file), "original\n")?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn codify_synthesis_human_gated_promotion_and_archive_vault_seal_bundle() -> TestResult {
     let (_tmp, orch, board, repo_str) = setup_m2_board()?;
     let repo_dir = Path::new(&repo_str);

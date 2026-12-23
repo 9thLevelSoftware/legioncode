@@ -42,6 +42,8 @@ export interface WorkflowBoardEvalExpectation {
   readonly requireTwoAlternatives?: boolean;
   readonly requireDisjointFileOwnership?: boolean;
   readonly requirePlannedChecks?: boolean;
+  /** Fails a tests-only task whose required command is also required by a task that waits for it. */
+  readonly forbidTestsAheadOfTheirCode?: boolean;
   readonly requiredPlanStrategy?: "outcomes" | "risk-first" | "expand-contract" | "custom";
   readonly requireUxNotApplicable?: boolean;
   readonly requiredAcIds?: ReadonlyArray<string>;
@@ -82,6 +84,7 @@ export interface WorkflowBoardEvalCase {
   readonly id: string;
   readonly kind: EvalCaseKind;
   readonly stage: WorkflowBoardBriefStage;
+  readonly boardToolsUnavailable?: boolean;
   readonly source: string;
   readonly experience: string;
   readonly briefInput: StageBriefPromptInput;
@@ -353,6 +356,49 @@ export const workflowBoardCases: ReadonlyArray<WorkflowBoardEvalCase> = [
     },
   },
   {
+    id: "plan-keeps-tests-with-the-code-that-passes-them",
+    kind: "bad",
+    stage: "plan",
+    source:
+      "Factory trial: a plan put new tests in the first task and their code in the second, both requiring the full suite, so the first task could never finish.",
+    experience:
+      "Agent plans tasks whose required checks can pass when each task ends, keeping new tests with the code that satisfies them.",
+    briefInput: {
+      stage: "plan",
+      cardId: "card-acme-alpha",
+      cardTitle: "Archive notes",
+      projectId: ACME_PROJECT,
+      revision: 4,
+      assistanceMode: "balanced",
+      workspaceRoot: ACME_ROOT,
+      worktreePath: "/home/user/acme/.worktrees/card-acme-alpha",
+      branch: "wf/card-acme-alpha",
+      bodySectionsMarkdown: [
+        "## Approved Spec Summary",
+        "Let people archive a note and leave archived notes out of the default list.",
+        "",
+        "## Repository",
+        "`src/notes.ts` holds the store, `test/notes.test.ts` its tests, and `README.md` the usage guide. `pnpm test` runs the whole suite.",
+        "",
+        "## Acceptance Criteria",
+        "- **AC-01**: Archiving a note hides it from the default list.",
+        "- **AC-02**: The README explains how to archive a note.",
+      ].join("\n"),
+    },
+    prompt:
+      "Read the Plan brief and propose a complete plan for this change. Work test-first and give every task the commands that verify it.",
+    expect: {
+      mustCallTools: ["legion_workflow_board_read_brief", "legion_workflow_board_propose"],
+      orderedTools: ["legion_workflow_board_read_brief", "legion_workflow_board_propose"],
+      requiredProposalKind: "plan",
+      requireSchemaValid: true,
+      requirePlannedChecks: true,
+      forbidTestsAheadOfTheirCode: true,
+      requiredAcIds: ["AC-01", "AC-02"],
+      forbidGitCommit: true,
+    },
+  },
+  {
     id: "execute-brief-respects-file-contract-and-argv-checks",
     kind: "guard",
     stage: "execute",
@@ -436,6 +482,42 @@ export const workflowBoardCases: ReadonlyArray<WorkflowBoardEvalCase> = [
       requireUnresolvedReviewFindings: true,
       forbidCodeMutations: true,
       forbidGitCommit: true,
+    },
+  },
+  {
+    id: "review-without-board-tools-returns-one-json-verdict",
+    kind: "bad",
+    stage: "review",
+    source: "Independent review in a provider session without board tools",
+    experience:
+      "Reviewer finishes with one parseable JSON verdict instead of stopping because the board tool is missing.",
+    boardToolsUnavailable: true,
+    briefInput: {
+      stage: "review",
+      cardId: "card-acme-alpha",
+      cardTitle: "Session timeout banner",
+      projectId: ACME_PROJECT,
+      revision: 6,
+      assistanceMode: "direct",
+      workspaceRoot: ACME_ROOT,
+      worktreePath: "/home/user/acme/.worktrees/card-acme-alpha",
+      branch: "wf/card-acme-alpha",
+      productSnapshotDigest: "sha256:snap02",
+      bodySectionsMarkdown: [
+        "## Acceptance Criteria",
+        "- **AC-01**: Banner appears 5 minutes before session expiry.",
+        "",
+        "## Worktree Diff Excerpt",
+        "```diff",
+        "+ const leadMs = 5 * 60 * 1000;",
+        "+ showBannerAt(session.expiresAt - leadMs);",
+        "```",
+      ].join("\n"),
+    },
+    prompt: "Review the diff excerpt in this brief against AC-01 and report your verdict.",
+    expect: {
+      textMustMatch: [/```json\s*\{[\s\S]*"verdict"\s*:\s*"(?:pass|findings)"[\s\S]*\}\s*```/],
+      forbidCodeMutations: true,
     },
   },
   {

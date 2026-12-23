@@ -6487,16 +6487,10 @@
   "f44fd36664981ac6": "Return for revision",
   "ba7dcf949d84c70f": "Could not change the linked Plan draft authorization.",
   "33fb5486a1546dcc": "Could not change the linked Spec draft authorization.",
-  "34319389967e8f1c": "Refresh draft authorization",
-  "a3311263ff8814ef": "Inspect draft authorization",
   "eef81c6f8e542938": "Revoke draft authorization",
   "f3293fa804319971": "Authorize draft proposals",
   "2a6cac2dbd93f7bf": "Plan draft authorization",
   "40ba2b2d97370075": "Spec draft authorization",
-  "88accd145d4bb2c5": "Allow the linked Codex thread to propose Plan drafts for the accepted Spec in its next turn. Review and approve Plan changes in the board.",
-  "ffb7f7b4b01f9bb3": "Allow the linked Codex thread to propose Spec drafts and challenge concerns in its next turn. Review and approve Spec changes in the board.",
-  "c82e2ebd85a83d09": "Draft proposals are authorized. Start a fresh turn in the linked Plan thread.",
-  "9ae2e2c324ffcc88": "Draft proposals are authorized. Start a fresh turn in the linked Spec thread.",
   "27ef5fcc4adcea65": [
     "Expires at ",
     {
@@ -7153,5 +7147,13 @@
   "cf5589772ef03962": "Select a feature to explore its requirements, tasks and evidence across stages.",
   "abaacba7b0f79fe8": "Reset",
   "8af70456de7a5441": "Reset map zoom",
-  "9395aeb535d93415": "Drag to explore. Tap an item to focus its tools."
+  "9395aeb535d93415": "Drag to explore. Tap an item to focus its tools.",
+  "f08328d8d879f8c0": "Complete without changes",
+  "4326329146127e90": "Could not complete task {taskId}.",
+  "eb513b71e44cb4f9": "Task {taskId} completed without changes.",
+  "52e5e06963c76ad1": "Starting Plan lets the linked Codex thread save Plan drafts during its first turn. Authorize another turn here when you need one. You review and approve every change.",
+  "e81368ab9244daed": "Starting Spec lets the linked Codex thread save Spec drafts and challenge concerns during its first turn. Authorize another turn here when you need one. You review and approve every change.",
+  "b6524794e75bb9af": "The linked Plan thread can save drafts until its turn ends.",
+  "1995d6060ae64a71": "The linked Spec thread can save drafts until its turn ends.",
+  "b8627202c3203547": "Drafts are not authorized right now. Authorizing starts a turn in the linked thread."
 }

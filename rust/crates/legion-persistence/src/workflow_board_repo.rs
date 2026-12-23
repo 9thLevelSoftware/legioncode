@@ -84,7 +84,10 @@ pub use execution_lifecycle::{pause_card, resume_card, retry_step};
 pub use execution_queries::get_card_execution_detail;
 pub use execution_review::record_review_run;
 pub use execution_review_resolve::resolve_finding;
-pub use execution_task_complete::complete_task;
+pub use execution_task_complete::{
+    UNCHANGED_DIFF_DIGEST, attempt_held_by_check, complete_task, complete_unchanged_task,
+    mark_attempt_held_by_check, settle_held_task,
+};
 pub use execution_tasks::{
     claim_or_start_task, effective_execute_plan_approval, verify_task_claim_preconditions,
 };

@@ -3,8 +3,9 @@ use serde_json::json;
 
 #[tokio::test]
 async fn saved_task_result_before_wakeup_cold_restart_advances_once() -> TestResult {
-    let (tmp, orch, board, _) = setup_m2_board()?;
+    let (tmp, orch, board, root) = setup_m2_board()?;
     let card = Box::pin(prepare_scope(&board, &orch)).await?;
+    std::fs::write(std::path::Path::new(&root).join("first.txt"), "agent edit")?;
     let (stage, workflow) = saved_stage(&orch, card.as_str())?;
     {
         let conn = orch.sink().db().lock().map_err(|_| "lock")?;

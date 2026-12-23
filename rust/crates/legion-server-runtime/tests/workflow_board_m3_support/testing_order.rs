@@ -139,6 +139,7 @@ pub(super) async fn prove_ordered_checks(terminal: bool) -> TestResult {
             );
             revision = board
                 .retry_step(&WorkflowBoardRetryStepInput {
+                    complete_without_changes: None,
                     change_disposition: None,
                     card_id: card.clone(),
                     expected_revision: detail.summary.revision,

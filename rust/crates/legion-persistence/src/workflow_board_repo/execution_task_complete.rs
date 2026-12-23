@@ -12,6 +12,10 @@ use super::invalidation::{RevisionWrite, insert_revision_ledger};
 use super::types_m3::{CardExecutionDetail, CompleteTaskInput};
 use super::{WorkflowBoardRepoError, WriteTx, require_non_empty};
 
+/// Digest `complete_task` stores for an attempt that changed no files (SHA-256 of nothing).
+pub const UNCHANGED_DIFF_DIGEST: &str =
+    "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
 /// Records task completion/failure or post-turn file-contract violation (`preserved_in_worktree = 1`).
 pub fn complete_task(
     conn: &Connection,
@@ -118,6 +122,55 @@ pub fn complete_task(
     )?;
 
     let detail = load_card_execution_detail_inner(conn, card_id)?;
+    tx.commit()?;
+    Ok(detail)
+}
+
+/// Completes a stopped task whose last attempt changed nothing, on a person's confirmation.
+pub fn complete_unchanged_task(
+    conn: &Connection,
+    input: &CompleteTaskInput<'_>,
+    confirmed_by: &str,
+    now_iso: &str,
+) -> Result<CardExecutionDetail, WorkflowBoardRepoError> {
+    let tx = WriteTx::begin(conn)?;
+    let reopened = conn
+        .execute(
+            "UPDATE workflow_board_tasks SET status = 'in_progress'
+             WHERE card_id = ?1 AND task_id = ?2 AND status IN ('blocked', 'failed')
+               AND last_diff_digest = ?3
+               AND NOT EXISTS (
+                 SELECT 1 FROM workflow_board_contract_violations
+                 WHERE card_id = ?1 AND task_id = ?2 AND status = 'violation_pending')",
+            params![input.card_id, input.task_id, UNCHANGED_DIFF_DIGEST],
+        )
+        .map_err(|source| WorkflowBoardRepoError::Sqlite {
+            operation: "reopen_unchanged_task",
+            source,
+        })?;
+    if reopened != 1 {
+        return Err(WorkflowBoardRepoError::InvalidStateTransition(format!(
+            "task `{}` can complete without changes only after an attempt that changed no files",
+            input.task_id
+        )));
+    }
+    complete_task(conn, input, now_iso)?;
+    conn.execute(
+        "UPDATE workflow_board_revisions
+         SET summary = ?2,
+             payload_json = json_set(payload_json, '$.withoutChanges', json('true'), '$.confirmedBy', ?3)
+         WHERE id = ?1",
+        params![
+            input.revision_id,
+            format!("Task {} -> completed without changes", input.task_id),
+            confirmed_by
+        ],
+    )
+    .map_err(|source| WorkflowBoardRepoError::Sqlite {
+        operation: "record_unchanged_task_confirmation",
+        source,
+    })?;
+    let detail = load_card_execution_detail_inner(conn, input.card_id)?;
     tx.commit()?;
     Ok(detail)
 }

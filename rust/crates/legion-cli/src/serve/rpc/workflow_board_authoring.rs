@@ -88,6 +88,30 @@ pub(in crate::serve) async fn dispatch_manual_acceptance(
     )
 }
 
+pub(in crate::serve) async fn dispatch_retry_step(
+    state: &AppState,
+    actor: &str,
+    session: &str,
+    payload: Value,
+) -> RpcExit {
+    let request: legion_contracts::workflow_board::WorkflowBoardRetryStepInput =
+        match parse_payload(payload) {
+            Ok(input) => input,
+            Err(exit) => return exit,
+        };
+    let Some(board) = &state.runtime_http.workflow_board else {
+        return board_err(&WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::InternalError,
+            "Workflow board service is unavailable.",
+        ));
+    };
+    to_rpc_result(
+        board
+            .retry_step_authenticated(&request, actor, session)
+            .await,
+    )
+}
+
 pub(super) fn handle_get_card(board: &ProjectWorkflowBoardService, payload: Value) -> RpcExit {
     let req: WorkflowBoardGetCardInput = match parse_payload(payload) {
         Ok(p) => p,

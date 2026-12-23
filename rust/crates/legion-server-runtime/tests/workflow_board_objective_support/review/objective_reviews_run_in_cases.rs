@@ -103,7 +103,7 @@ async fn objective_review_blocks_findings_drift_revocation_budget_and_uncertain_
 #[tokio::test]
 async fn objective_review_revalidates_exact_check_on_an_independent_checkout() -> TestResult {
     for replace in [false, true] {
-        prove_review_check_binding(replace).await?;
+        Box::pin(prove_review_check_binding(replace)).await?;
     }
     Ok(())
 }

@@ -109,6 +109,11 @@ async fn prove_observations(
     ] {
         let current = board.get_card_detail(&serde_json::from_value(json!({"cardId":card}))?)?;
         let stage=board.start_stage(&serde_json::from_value(json!({"cardId":card,"expectedRevision":current.summary.revision,"stage":"execute","taskId":task}))?).await?;
+        std::fs::create_dir_all(std::path::Path::new(root).join("src"))?;
+        std::fs::write(
+            std::path::Path::new(root).join(format!("src/{task}.txt")),
+            task,
+        )?;
         board.run_planned_check(card.as_str(), check, None).await?;
         board
             .complete_task_from_stage(

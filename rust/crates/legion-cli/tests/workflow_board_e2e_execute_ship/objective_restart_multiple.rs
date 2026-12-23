@@ -1,7 +1,7 @@
 use super::super::{
     support::{CrashableHarness, next_id},
-    support_board::{create_project, get_card, setup_spec_approved_card},
-    support_m3_mocks::valid_plan_update_payload,
+    support_board::{create_project, get_card, setup_spec_approved_card_with_model},
+    support_m3_mocks::{editor_model, install_editors, valid_plan_update_payload},
 };
 use super::{
     OBJECTIVE, PROJECT, await_blocker, provider_run_identity, subscribe_board, thread_projection,
@@ -15,6 +15,10 @@ use std::{collections::BTreeSet, fs, path::Path};
 const OUTPUT: &str = "src/required-output.txt";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One continuous restart and repair scenario"
+)]
 async fn saved_objective_restart_repairs_missing_output_and_finishes_original_multiple_cards()
 -> TestResult {
     let mut host = CrashableHarness::start(true)?;
@@ -31,6 +35,20 @@ async fn saved_objective_restart_repairs_missing_output_and_finishes_original_mu
     let second_root = host.temp_root().join("objective-second");
     create_worktree(host.workspace_dir(), &first_root, "test/objective-first")?;
     create_worktree(host.workspace_dir(), &second_root, "test/objective-second")?;
+    install_editors(
+        &mut ws,
+        &[
+            (
+                "edit-first",
+                "if (fs.existsSync('src/required-output.txt')) fs.appendFileSync('src/required-output.txt', 'agent');",
+            ),
+            (
+                "edit-second",
+                "fs.mkdirSync('src', { recursive: true }); fs.writeFileSync('src/second.txt', 'agent');",
+            ),
+        ],
+    )
+    .await?;
     let first = approve_single_task(&mut ws, &first_root, "TSK-A", Some(OUTPUT)).await?;
     let second = approve_single_task(&mut ws, &second_root, "TSK-B", None).await?;
     let stream = subscribe_board(&mut ws).await?;
@@ -106,7 +124,7 @@ async fn saved_objective_restart_repairs_missing_output_and_finishes_original_mu
     );
     assert_cards_complete_not_delivered(&mut ws, &[&first, &second]).await?;
     eprintln!(
-        "MULTI_OBJECTIVE_RESTART_PROOF objective={} cards=[{},{}] intendedReservations=3 originalRun={} status=executionComplete; human-authored missing-output repair, free Replay completion, no semantic model review/Product linkage",
+        "MULTI_OBJECTIVE_RESTART_PROOF objective={} cards=[{},{}] intendedReservations=3 originalRun={} status=executionComplete; human-authored missing-output repair, scripted completion, no semantic model review/Product linkage",
         OBJECTIVE, first, second, first_attempt["stageRunId"]
     );
     ws.interrupt(&stream).await?;
@@ -175,9 +193,14 @@ async fn approve_single_task(
     task: &str,
     output: Option<&str>,
 ) -> TestResult<String> {
+    let model = editor_model(if output.is_some() {
+        "edit-first"
+    } else {
+        "edit-second"
+    });
     let (card, revision) =
-        setup_spec_approved_card(ws, PROJECT, root, task, vec![], vec![]).await?;
-    let mut definition = json!({"taskId":task,"title":"Bounded inert Replay task","filesAllowed":[output.unwrap_or("src/second.txt")],"testingMethod":"existing-checks"});
+        setup_spec_approved_card_with_model(ws, PROJECT, root, task, vec![], vec![], model).await?;
+    let mut definition = json!({"taskId":task,"title":"Bounded inert scripted task","filesAllowed":[output.unwrap_or("src/second.txt")],"testingMethod":"existing-checks"});
     if let Some(output) = output {
         definition["expectedArtifacts"] = json!([output]);
     }
@@ -245,7 +268,7 @@ async fn assert_real_dispatches(ws: &mut OpaqueWsClient, rows: &[Value]) -> Test
         assert_eq!(
             runs.len(),
             1,
-            "each intended reservation has exactly one real free Replay turn"
+            "each intended reservation has exactly one real scripted turn"
         );
         assert!(matches!(
             runs[0]["status"].as_str(),

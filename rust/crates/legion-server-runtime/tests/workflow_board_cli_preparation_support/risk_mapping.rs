@@ -246,6 +246,7 @@ async fn prove_probe_gate(
     );
     worker.drain().await?;
     board.process_settled_turns().await;
+    crate::unchanged_support::confirm_unchanged_task(orch, board, card.as_str(), "task").await?;
     let completed = board.get_card_detail(&serde_json::from_value(json!({"cardId":card}))?)?;
     assert!(
         completed

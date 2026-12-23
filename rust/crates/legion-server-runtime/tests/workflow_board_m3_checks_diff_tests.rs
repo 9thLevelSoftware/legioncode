@@ -164,6 +164,7 @@ async fn verify_journal_resume_and_missing_retry_errors(
     ] {
         let missing_err = board
             .retry_step(&WorkflowBoardRetryStepInput {
+                complete_without_changes: None,
                 change_disposition: None,
                 card_id: cid.clone(),
                 expected_revision: resumed2.revision,

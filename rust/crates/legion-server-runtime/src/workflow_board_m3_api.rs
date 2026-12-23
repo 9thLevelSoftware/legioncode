@@ -74,9 +74,25 @@ impl ProjectWorkflowBoardService {
         &self,
         input: &WorkflowBoardRetryStepInput,
     ) -> Result<WorkflowBoardRetryStepResult, WorkflowBoardRequestError> {
-        retry_step_impl(self.orchestrator_ref(), input, |pid| {
+        retry_step_impl(self.orchestrator_ref(), input, None, |pid| {
             self.notify_project_change(pid);
         })
+        .await
+    }
+
+    /// Retries a step for an authenticated caller, who may also confirm a task needs no change.
+    pub async fn retry_step_authenticated(
+        &self,
+        input: &WorkflowBoardRetryStepInput,
+        actor: &str,
+        session: &str,
+    ) -> Result<WorkflowBoardRetryStepResult, WorkflowBoardRequestError> {
+        retry_step_impl(
+            self.orchestrator_ref(),
+            input,
+            Some((actor, session)),
+            |pid| self.notify_project_change(pid),
+        )
         .await
     }
 

@@ -47,6 +47,8 @@ async fn exact_resources_block_distinct_projects_until_native_settlement_and_ret
             retry_delay_ms: 0,
         },
     );
+    edit_owned_output(&orch, &a, first.stage_run_id.as_str())?;
+    edit_owned_output(&orch, &c, independent.stage_run_id.as_str())?;
     worker.drain().await?;
     board.process_settled_turns().await;
     assert_completed(&board, &a, first.stage_run_id.as_str())?;
@@ -70,6 +72,7 @@ async fn exact_resources_block_distinct_projects_until_native_settlement_and_ret
     worker.drain().await?;
     board.process_settled_turns().await;
     let next = board.start_stage(&launch(&board, &d)?).await?;
+    edit_owned_output(&orch, &d, next.stage_run_id.as_str())?;
     let current = board.get_card_detail(&get(&b))?;
     board.retry_step(&serde_json::from_value(json!({"cardId":b,"expectedRevision":current.summary.revision,"stepKind":"task","targetId":"work"}))?).await?;
     assert_conflict(&board, &b).await?;
@@ -86,6 +89,7 @@ async fn exact_resources_block_distinct_projects_until_native_settlement_and_ret
         .find(|row| row.id == retry.stage_run_id)
         .ok_or("retry stage missing")?;
     assert_eq!(attempt.attempt, Some(2));
+    edit_owned_output(&orch, &b, retry.stage_run_id.as_str())?;
     worker.drain().await?;
     board.process_settled_turns().await;
     assert_completed(&board, &b, retry.stage_run_id.as_str())?;
@@ -221,6 +225,15 @@ fn get(card: &WorkflowCardId) -> WorkflowBoardGetCardInput {
         card_id: card.clone(),
         project_id: None,
     }
+}
+/// Stands in for the agent, whose Replay turn never edits files.
+fn edit_owned_output(orch: &Orchestrator, card: &WorkflowCardId, stage: &str) -> TestResult {
+    let output = Path::new(&checkout(orch, card, stage)?).join("work.txt");
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(output, stage)?;
+    Ok(())
 }
 fn checkout(
     orch: &Orchestrator,

@@ -137,6 +137,7 @@ mod workflow_board_diff_glob;
 mod workflow_board_dispatch_packet;
 mod workflow_board_exec_ops;
 mod workflow_board_execute_admission;
+mod workflow_board_execute_outcome;
 mod workflow_board_explore_challenge;
 mod workflow_board_fs;
 mod workflow_board_hydration;

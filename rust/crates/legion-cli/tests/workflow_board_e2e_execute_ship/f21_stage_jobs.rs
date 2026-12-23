@@ -389,6 +389,17 @@ async fn f21_t2_5_cancelling_stage_job_keeps_card_resumable() -> TestResult<()> 
     assert_eq!(wf["run"]["status"], "cancelled");
     let stage_run = s1["stageRunId"].as_str().ok_or("missing stage run")?;
     let card = await_card_stage_settled(&mut ws, &card_id, stage_run).await?;
+    let card = ws
+        .call_ok(
+            &next_id("retry"),
+            "workflowBoard.retryStep",
+            json!({
+                "cardId": card_id, "expectedRevision": card["revision"],
+                "stepKind": "task", "targetId": card["taskExecutions"][0]["taskId"],
+            }),
+        )
+        .await?["card"]
+        .clone();
     let s2 = ws
         .call_ok(
             &next_id("s2"),

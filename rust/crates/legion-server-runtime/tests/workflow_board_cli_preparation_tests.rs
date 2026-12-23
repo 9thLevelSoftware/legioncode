@@ -41,6 +41,8 @@ mod decision_mapping_support;
 
 #[path = "workflow_board_m2_support/mod.rs"]
 mod support;
+#[path = "workflow_board_unchanged_support/mod.rs"]
+mod unchanged_support;
 use legion_contracts::workflow_board::{
     WorkflowBoardApplyCliImportInput, WorkflowBoardPreviewCliImportInput,
 };

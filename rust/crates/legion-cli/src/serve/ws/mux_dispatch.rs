@@ -8,6 +8,10 @@ use super::super::{dispatch_stream_rpc, is_streaming_rpc};
 use crate::serve::rpc;
 use crate::serve::ws_mcp::dispatch_unary_ws_rpc;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "One flat table of authenticated socket methods"
+)]
 pub(super) async fn dispatch_socket_request(
     ctx: StreamContext,
     tag: &str,
@@ -29,6 +33,7 @@ pub(super) async fn dispatch_socket_request(
         "workflowBoard.recordManualAcceptance" => {
             rpc::dispatch_manual_acceptance(state, actor, session, payload).await
         }
+        "workflowBoard.retryStep" => rpc::dispatch_retry_step(state, actor, session, payload).await,
         "workflowBoard.applyExecutionObjectiveCommand" => {
             rpc::dispatch_execution_objective_command(state, actor, session, payload).await
         }

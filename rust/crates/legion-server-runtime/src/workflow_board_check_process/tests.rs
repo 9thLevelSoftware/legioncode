@@ -128,7 +128,7 @@ async fn unix_fixture(
     let script = temp.path().join("owned-check.cjs");
     std::fs::write(
         &script,
-        r#"
+        r"
 const {spawn}=require('node:child_process');
 const net=require('node:net');
 if(process.argv[2]==='descendant') {
@@ -146,7 +146,7 @@ if(process.argv[2]==='descendant') {
     }));
   });
 }
-"#,
+",
     )?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let mut command = tokio::process::Command::new("node");

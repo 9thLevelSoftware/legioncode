@@ -11,7 +11,9 @@ use legion_persistence::{
     sqlite::SqliteStore,
     workflow_board_repo::{self as repo, CliImportRow},
 };
-use legion_server_runtime::{ProjectWorkflowBoardService, reconcile_incomplete_write_journal};
+use legion_server_runtime::ProjectWorkflowBoardService;
+#[cfg(windows)]
+use legion_server_runtime::reconcile_incomplete_write_journal;
 use serde_json::json;
 use std::{
     collections::BTreeMap,

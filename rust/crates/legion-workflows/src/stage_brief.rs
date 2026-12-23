@@ -246,6 +246,10 @@ fn append_expected_contract(md: &mut String, custom: &str) {
     );
     let _ = writeln!(
         md,
+        "- A task finishes only when every planned check listed in its `verificationCommands` passes, and tasks that wait for it cannot start before then. List only checks that can pass using this task's own files plus the work of earlier tasks. Put new tests in the same task as the code that makes them pass; a task that only adds tests for later work must use a check that passes on its own."
+    );
+    let _ = writeln!(
+        md,
         "- List exact workspace-relative file paths with slash separators in `filesAllowed` and `filesForbidden`, such as `src/session.ts`."
     );
     let _ = writeln!(

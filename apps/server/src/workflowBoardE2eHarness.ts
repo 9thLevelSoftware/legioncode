@@ -435,6 +435,18 @@ export async function installWorkflowBoardTestProvider(
   return { instanceId, model: "claude-sonnet-4-5" };
 }
 
+/** Agent script that waits for its prompt, then edits one file so its task counts as changed. */
+export function workflowBoardTestEditScript(path: string): string {
+  return [
+    "await new Promise((resolve) => process.stdin.on('data', (chunk) => { if (chunk.includes(10)) resolve(); }));",
+    "const fs = await import('node:fs');",
+    "const path = await import('node:path');",
+    `const target = ${JSON.stringify(path)};`,
+    "fs.mkdirSync(path.dirname(target), { recursive: true });",
+    "fs.appendFileSync(target, 'export const edited = true;\\n');",
+  ].join("\n");
+}
+
 export function resolveWorkflowBoardRepoRoot(): string {
   return NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "../../..");
 }

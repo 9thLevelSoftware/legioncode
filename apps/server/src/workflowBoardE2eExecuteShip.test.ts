@@ -20,6 +20,7 @@ import { resolveRustCliBinary } from "./rustCutover.ts";
 import {
   resolveWorkflowBoardRepoRoot,
   startWorkflowBoardE2eHarness,
+  workflowBoardTestEditScript,
   WorkflowBoardRpcClient,
   type WorkflowBoardE2eHarness,
 } from "./workflowBoardE2eHarness.ts";
@@ -364,6 +365,8 @@ interface CardDetail {
     readonly taskId: string;
     readonly status: string;
     readonly threadId: string | null;
+    readonly noChanges?: boolean;
+    readonly lastError?: string | null;
   }>;
   readonly checkReceipts?: ReadonlyArray<CheckReceipt>;
   readonly fileContractReports?: ReadonlyArray<{
@@ -432,6 +435,22 @@ async function startStageSettled(
   return { started, card };
 }
 
+/** The Replay agent never edits files, so a person has to confirm that its task needs no change. */
+async function completeWithoutChanges(
+  rpc: WorkflowBoardRpcClient,
+  card: CardDetail,
+  taskId: string,
+): Promise<CardDetail> {
+  const result = await rpc.callUnary<{ readonly card: CardDetail }>("workflowBoard.retryStep", {
+    cardId: card.cardId,
+    expectedRevision: card.revision,
+    stepKind: "task",
+    targetId: taskId,
+    completeWithoutChanges: true,
+  });
+  return result.card;
+}
+
 async function retryCheck(
   rpc: WorkflowBoardRpcClient,
   cardId: string,
@@ -457,6 +476,16 @@ async function retryCheck(
 }
 
 const MOCK_CLAUDE_MODEL = "claude-sonnet-4-5";
+
+/** The one file each task of `setupApprovedPlanCard` may change by default. */
+const TASK_FILES: Record<string, string> = {
+  "TSK-1": "src/ok.ts",
+  "TSK-2": "src/followup.ts",
+};
+
+function taskEditorModel(taskId: string) {
+  return { instanceId: `mock-edit-${taskId.toLowerCase()}`, model: MOCK_CLAUDE_MODEL };
+}
 
 interface HttpGate {
   readonly port: number;
@@ -527,7 +556,7 @@ const MOCK_PROVIDER_DIR = NodePath.join(NodeOS.tmpdir(), `legion-e2e-m3-mocks-${
 
 /**
  * Registers deterministic `claudeAgent` provider instances: structured PASS / findings
- * reviewers, plus an HTTP-gated executor when `gatePort` is given.
+ * reviewers, one editor per planned task, plus an HTTP-gated executor when `gatePort` is given.
  */
 async function installMockProviders(
   harness: WorkflowBoardE2eHarness,
@@ -568,6 +597,26 @@ async function installMockProviders(
       },
     },
   };
+  for (const [taskId, file] of Object.entries(TASK_FILES)) {
+    const { instanceId } = taskEditorModel(taskId);
+    instances[instanceId] = {
+      driver: "claudeAgent",
+      enabled: true,
+      config: {
+        binaryPath: writeClaudeShim(
+          MOCK_PROVIDER_DIR,
+          instanceId,
+          claudeStreamJs(
+            "claude-edit",
+            "msg-edit",
+            "'Edited the task file.'",
+            workflowBoardTestEditScript(file),
+          ),
+          windows,
+        ),
+      },
+    };
+  }
   if (gatePort !== undefined) {
     const gatePre = [
       "const http = await import('node:http');",
@@ -614,6 +663,7 @@ async function runExecuteAndReviewForShip(
       expectedRevision: revision,
       stage: "execute",
       taskId: task.taskId,
+      modelSelection: taskEditorModel(task.taskId),
     });
     revision = card.revision;
   }
@@ -1195,11 +1245,13 @@ it.live(
         ["dependency", "WorkflowBoardRequestError"],
       );
 
+      await installMockProviders(harness);
       const { card: detail } = await startStageSettled(harness.rpc, {
         cardId: card.cardId,
         expectedRevision: card.revision,
         stage: "execute",
         taskId: "TSK-1",
+        modelSelection: taskEditorModel("TSK-1"),
       });
       assert.strictEqual(statusOf(detail, "TSK-1"), "completed");
       assert.strictEqual(statusOf(detail, "TSK-2"), "todo");
@@ -1209,6 +1261,7 @@ it.live(
         expectedRevision: detail.revision,
         stage: "execute",
         taskId: "TSK-2",
+        modelSelection: taskEditorModel("TSK-2"),
       });
       assert.strictEqual(started2.taskId, "TSK-2");
       assert.strictEqual(statusOf(afterTsk2, "TSK-2"), "completed");
@@ -1266,17 +1319,17 @@ it.live(
         filesAllowed: ["src/ok.ts"],
       });
 
-      const okAbs = NodePath.join(wtPath, "src", "ok.ts");
       const unexpectedAbs = NodePath.join(wtPath, "src", "unexpected.ts");
       NodeFS.mkdirSync(NodePath.dirname(unexpectedAbs), { recursive: true });
-      NodeFS.writeFileSync(okAbs, "export const ok = 1;\n", "utf8");
       NodeFS.writeFileSync(unexpectedAbs, "export const preserved = true;\n", "utf8");
 
+      await installMockProviders(harness);
       const { card: detail } = await startStageSettled(harness.rpc, {
         cardId: card.cardId,
         expectedRevision: card.revision,
         stage: "execute",
         taskId: "TSK-1",
+        modelSelection: taskEditorModel("TSK-1"),
       });
 
       assert.isTrue(NodeFS.existsSync(unexpectedAbs));
@@ -1378,10 +1431,10 @@ it.live(
       assert.isFalse(
         detail.shipReadiness?.blockers.some((blocker) => blocker.kind === "contract_violation"),
       );
-      assert.strictEqual(
-        detail.taskExecutions?.find((task) => task.taskId === "TSK-1")?.status,
-        "completed",
-      );
+      const task = detail.taskExecutions?.find((entry) => entry.taskId === "TSK-1");
+      assert.strictEqual(task?.status, "blocked");
+      assert.isTrue(task?.noChanges);
+      assert.include(task?.lastError ?? "", "changed no allowed file");
     }),
 );
 
@@ -1436,11 +1489,13 @@ it.live(
       await createProject(harness.rpc, counter, "proj-f15", "F15 Project", harness.workspaceDir);
       const card = await setupApprovedPlanCard(harness.rpc, counter, "proj-f15", wtPath);
 
+      await installMockProviders(harness);
       const { card: prePause } = await startStageSettled(harness.rpc, {
         cardId: card.cardId,
         expectedRevision: card.revision,
         stage: "execute",
         taskId: "TSK-1",
+        modelSelection: taskEditorModel("TSK-1"),
       });
 
       const paused = (await harness.rpc.callUnary("workflowBoard.pauseCard", {
@@ -2196,17 +2251,20 @@ it.live(
       });
 
       // Complete every task first so the failed check is the gate that reports.
+      await installMockProviders(harness);
       const { card: afterTsk1 } = await startStageSettled(harness.rpc, {
         cardId: card.cardId,
         expectedRevision: card.revision,
         stage: "execute",
         taskId: "TSK-1",
+        modelSelection: taskEditorModel("TSK-1"),
       });
       const { card: afterTsk2 } = await startStageSettled(harness.rpc, {
         cardId: card.cardId,
         expectedRevision: afterTsk1.revision,
         stage: "execute",
         taskId: "TSK-2",
+        modelSelection: taskEditorModel("TSK-2"),
       });
       await retryCheck(harness.rpc, card.cardId, afterTsk2.revision, "CHK-1");
 
@@ -2935,13 +2993,14 @@ it.live(
       const card = await setupApprovedPlanCard(harness.rpc, counter, "proj-f21-sw", wtPath);
 
       await installMockProviders(harness);
-      const { started: s1, card: after1 } = await startStageSettled(harness.rpc, {
+      const { started: s1, card: unchanged } = await startStageSettled(harness.rpc, {
         cardId: card.cardId,
         expectedRevision: card.revision,
         stage: "execute",
         taskId: "TSK-1",
         modelSelection: { instanceId: "devReplay", model: "dev-replay" },
       });
+      const after1 = await completeWithoutChanges(harness.rpc, unchanged, "TSK-1");
       assert.strictEqual(
         after1.taskExecutions?.find((task) => task.taskId === "TSK-1")?.status,
         "completed",
@@ -3006,10 +3065,12 @@ it.live(
       const wtPath = harness.git!.createWorktree("feat/f21-return");
       await createProject(harness.rpc, counter, "proj-f21-ret", "F21 Return", harness.workspaceDir);
       const card = await setupApprovedPlanCard(harness.rpc, counter, "proj-f21-ret", wtPath);
+      await installMockProviders(harness);
       const { started: firstExec, card: preRet } = await startStageSettled(harness.rpc, {
         cardId: card.cardId,
         expectedRevision: card.revision,
         stage: "execute",
+        modelSelection: taskEditorModel("TSK-1"),
       });
 
       const returned = (await harness.rpc.callUnary("workflowBoard.returnForRevision", {

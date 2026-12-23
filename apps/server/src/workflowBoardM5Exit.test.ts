@@ -961,12 +961,22 @@ it.live(
             const c = snap.cards.find((entry) => entry.cardId === cardId);
             return c !== undefined && c.revision > tsk1Started.revision;
           });
-          const afterTsk1 = decodeCardDetail(
+          const unchangedTsk1 = decodeCardDetail(
             await desktopClient.callUnary("get-after-tsk1", WS_METHODS.workflowBoardGetCard, {
               cardId,
               projectId,
             }),
           );
+          // The Replay agent never edits files, so a person confirms that the task needs no change.
+          const afterTsk1 = decodeRetryStepResult(
+            await desktopClient.callUnary("confirm-tsk-01", WS_METHODS.workflowBoardRetryStep, {
+              cardId,
+              expectedRevision: unchangedTsk1.revision,
+              stepKind: "task",
+              targetId: "TSK-01",
+              completeWithoutChanges: true,
+            }),
+          ).card;
           assert.strictEqual(
             afterTsk1.taskExecutions?.find((t) => t.taskId === "TSK-01")?.status,
             "completed",

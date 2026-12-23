@@ -1237,8 +1237,12 @@ async function proveObjectiveOwningCardNavigation(screen: Awaited<ReturnType<typ
 }
 
 /** A worker lays the canvas out before it draws, which can outlast `vi.waitFor`'s one second. */
-async function expectCanvas(ready: (body: Element) => boolean): Promise<void> {
-  await expect.element(browserPage.elementLocator(document.body)).toSatisfy(ready);
+async function expectLayeredCanvas(): Promise<void> {
+  await expect
+    .element(browserPage.elementLocator(document.body))
+    .toSatisfy(
+      (body: Element) => body.querySelector('[data-stage-arrangement="layered"]') !== null,
+    );
 }
 
 async function proveNativeReviewRemediation(
@@ -3105,7 +3109,9 @@ describe("WorkflowBoardPage", () => {
     await screen.getByRole("textbox", { name: "File path" }).fill("server/cleanup.ts");
     await screen.getByRole("button", { name: "Apply", exact: true }).click();
     await expect.element(screen.getByText("Affected work · 2")).toBeVisible();
-    await expectCanvas((body) => body.querySelectorAll(".react-flow__edge").length >= 9);
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll(".react-flow__edge").length).toBeGreaterThanOrEqual(9),
+    );
     await screen.getByText("Affected work · 2").click();
     await expect.element(screen.getByText("File · cleanup.ts")).toBeVisible();
     expect(state.calls).toEqual([]);
@@ -3115,17 +3121,21 @@ describe("WorkflowBoardPage", () => {
     setupInvitationPlan(CARD_1);
     await using _desktop = await desktop();
     await using screen = await render(<WorkflowBoardPage spatialDefault />);
-    await expectCanvas((body) => body.querySelector('[data-stage-arrangement="layered"]') !== null);
+    await expectLayeredCanvas();
     await screen.getByRole("button", { name: "Fit view", exact: true }).click();
     const first = screen.getByText("Issue invitation link").element().getBoundingClientRect();
     const second = screen.getByText("Accept invitation").element().getBoundingClientRect();
     expect(first.right).toBeLessThan(second.left);
-    await expectCanvas((body) => body.querySelectorAll(".react-flow__edge-path").length === 7);
+    await vi.waitFor(() =>
+      expect(screen.container.querySelectorAll(".react-flow__edge-path").length).toBe(7),
+    );
 
     // Selecting a tile draws the canvas again, which must leave every connection in place.
     const edges = [...document.querySelectorAll(".react-flow__edge-path")];
     await screen.getByText("Issue invitation link").click();
-    await expectCanvas((body) => body.querySelector(".react-flow__node.selected") !== null);
+    await vi.waitFor(() =>
+      expect(document.querySelector(".react-flow__node.selected")).not.toBeNull(),
+    );
     expect(edges.filter((edge) => !edge.isConnected)).toEqual([]);
   });
 
@@ -3179,7 +3189,7 @@ describe("WorkflowBoardPage", () => {
     await using screen = await render(<WorkflowBoardPage spatialDefault />);
     const check = screen.getByText("Members reach their dashboard");
     await expect.element(check).toBeVisible();
-    await expectCanvas((body) => body.querySelectorAll(".react-flow__edge").length === 2);
+    await vi.waitFor(() => expect(document.querySelectorAll(".react-flow__edge").length).toBe(2));
     await screen.getByRole("button", { name: "Collapse", exact: true }).click();
     await expect.element(check).not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Expand", exact: true }).click();

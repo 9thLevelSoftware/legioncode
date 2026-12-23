@@ -43,7 +43,11 @@ async fn custom_wireframe_recovery_orphan_tasks_and_external_task_edits() -> Tes
         PatchValue::Set("mockups/main.html".to_owned()),
     ))
     .await?;
-    let card_dir = repo_dir.join(".legion/workflows").join(cid.as_str());
+    // The server journals canonical paths; a short Windows TEMP (`RUNNER~1`) is not one.
+    let card_dir = repo_dir
+        .join(".legion/workflows")
+        .join(cid.as_str())
+        .canonicalize()?;
     let custom_wf = card_dir.join("mockups/main.html");
     let wf_bytes = fs::read(&custom_wf)?;
     let wf_digest = sha256_prefixed(&wf_bytes);

@@ -88,6 +88,32 @@ pub(in crate::serve) async fn dispatch_manual_acceptance(
     )
 }
 
+pub(in crate::serve) async fn dispatch_start_stage(
+    state: &AppState,
+    actor: &str,
+    session: &str,
+    payload: Value,
+) -> RpcExit {
+    let Some(board) = &state.runtime_http.workflow_board else {
+        return board_err(&WorkflowBoardRequestError::new(
+            WorkflowBoardRequestErrorCode::InternalError,
+            "Workflow board service is unavailable.",
+        ));
+    };
+    let Some(broker) = state.managed_spec_mcp.as_deref() else {
+        return handle_start_stage(board, payload).await;
+    };
+    let request: WorkflowBoardStartStageInput = match parse_payload(payload) {
+        Ok(input) => input,
+        Err(exit) => return exit,
+    };
+    to_rpc_result(
+        board
+            .start_stage_authenticated(&request, actor, session, broker)
+            .await,
+    )
+}
+
 pub(in crate::serve) async fn dispatch_retry_step(
     state: &AppState,
     actor: &str,

@@ -134,11 +134,11 @@ pub(super) async fn call_tool(
         Err(denied)
     } else if caller.draft_authority.is_some() && !allowed_draft_action {
         Err(
-            "Native draft authorization permits only the bound stage's explicit draft proposal kinds."
+            "This draft authorization covers only reading the brief and proposing drafts. `kind` must name a proposal kind listed in `allowedProposalKinds`."
                 .to_owned(),
         )
     } else if caller.managed_stage_run_id.is_some() && !allowed_managed_action {
-        Err("Managed Spec authorization is limited to reading this brief and applying an exact delegated decision.".to_owned())
+        Err("This turn can read the brief and apply an exact delegated decision, but it cannot save Spec drafts. Put the complete draft in your reply and tell the user to choose Authorize draft proposals on the card.".to_owned())
     } else {
         match canonical {
             "architecture_read" => super::mcp_architecture::read(state, caller, args).await,

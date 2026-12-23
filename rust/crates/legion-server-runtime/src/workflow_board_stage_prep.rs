@@ -32,6 +32,7 @@ pub(crate) struct StageLaunchEnv<'a> {
     pub settings_path: Option<&'a PathBuf>,
     pub environment_id: &'a str,
     pub workflow_manager: Option<&'a Arc<WorkflowDefinitionsManager>>,
+    pub starter: Option<crate::workflow_board_stage_draft::StageStarter<'a>>,
 }
 
 pub(crate) struct ResolvedLaunchConfig {

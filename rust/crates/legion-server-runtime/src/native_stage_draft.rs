@@ -129,9 +129,10 @@ impl NativeStageDraftMcp {
             .filter(|g| same_scope(&g.authority.input, input));
         let available = grant.filter(|g| {
             live(conn, &g.authority, now)
-                && g.lease
-                    .as_ref()
-                    .is_none_or(|lease| lease_live(conn, lease, now))
+                && g.lease.as_ref().is_none_or(|lease| {
+                    lease_live(conn, lease, now)
+                        && thread_is_working(conn, &lease.identity.thread_id)
+                })
         });
         let result = view(
             input,
@@ -247,6 +248,16 @@ fn live(conn: &Connection, a: &NativeStageDraftAuthority, now: i64) -> bool {
         && require_human(conn, &a.actor, &a.session, now).is_ok()
         && require_scope(conn, &a.input, None).is_ok()
         && validation::spec_subject(conn, &a.input).is_ok_and(|current| current == a.spec)
+}
+/// A leased grant belongs to one turn, so it is used up once the thread stops working.
+pub(crate) fn thread_is_working(conn: &Connection, thread: &str) -> bool {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1
+         AND status IN ('preparing','queued','starting','running','waiting'))",
+        [thread],
+        |row| row.get(0),
+    )
+    .unwrap_or(false)
 }
 fn same_scope(a: &Input, b: &Input) -> bool {
     a.project_id == b.project_id

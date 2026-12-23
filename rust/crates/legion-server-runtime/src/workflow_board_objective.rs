@@ -212,19 +212,22 @@ impl ProjectWorkflowBoardService {
             return;
         };
         let result = self
-            .start_stage_internal(&WorkflowBoardStartStageInput {
-                card_id,
-                expected_revision,
-                stage: WorkflowBoardStageRunStage::Execute,
-                task_id: Some(prepared.task_id),
-                stable_launch_key: Some(prepared.stable_launch_key),
-                model_selection: None,
-                runtime_mode: None,
-                interaction_mode: None,
-                workspace_strategy: None,
-                acknowledge_unsupported_policies: None,
-                acknowledged_policies: None,
-            })
+            .start_stage_internal(
+                &WorkflowBoardStartStageInput {
+                    card_id,
+                    expected_revision,
+                    stage: WorkflowBoardStageRunStage::Execute,
+                    task_id: Some(prepared.task_id),
+                    stable_launch_key: Some(prepared.stable_launch_key),
+                    model_selection: None,
+                    runtime_mode: None,
+                    interaction_mode: None,
+                    workspace_strategy: None,
+                    acknowledge_unsupported_policies: None,
+                    acknowledged_policies: None,
+                },
+                None,
+            )
             .await;
         if let Err(error) = result
             && let Ok(conn) = self.orchestrator.sink().db().lock()

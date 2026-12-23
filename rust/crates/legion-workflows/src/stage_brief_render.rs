@@ -178,6 +178,22 @@ fn append_spec_output_contract(md: &mut String, custom: &str) {
     );
     let _ = writeln!(
         md,
+        "- A minimal Spec proposal looks like this; replace every value with your own: `{{ \"stage\": \"spec\", \"kind\": \"spec\", \"expectedRevision\": 3, \"title\": \"...\", \"brief\": \"...\", \"acceptanceCriteria\": [{{ \"id\": \"AC-01\", \"text\": \"...\" }}], \"constraints\": [\"...\"] }}`."
+    );
+    let _ = writeln!(
+        md,
+        "- When a proposal is rejected, the error names the field to correct. Fix that field and propose again in the same turn; the authorization lasts until the turn ends."
+    );
+    let _ = writeln!(
+        md,
+        "- If `legion_workflow_board_propose` is missing or does not allow kind `spec` in this turn, put the complete draft in your reply and tell the user to choose **Authorize draft proposals** on the card, which starts another turn here."
+    );
+    let _ = writeln!(
+        md,
+        "- Save a reviewable draft in this turn even when a product question stays open. Record the assumption you made in `constraints` and ask the question in your reply."
+    );
+    let _ = writeln!(
+        md,
         "- To raise a challenge concern, send a separate `challenge` proposal with `action` set to `start` and new concerns marked `unresolved`. Use the current revision after each accepted proposal."
     );
     let _ = writeln!(

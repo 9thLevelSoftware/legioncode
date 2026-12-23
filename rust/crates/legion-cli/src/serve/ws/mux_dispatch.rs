@@ -33,6 +33,9 @@ pub(super) async fn dispatch_socket_request(
         "workflowBoard.recordManualAcceptance" => {
             rpc::dispatch_manual_acceptance(state, actor, session, payload).await
         }
+        "workflowBoard.startStage" => {
+            rpc::dispatch_start_stage(state, actor, session, payload).await
+        }
         "workflowBoard.retryStep" => rpc::dispatch_retry_step(state, actor, session, payload).await,
         "workflowBoard.applyExecutionObjectiveCommand" => {
             rpc::dispatch_execution_objective_command(state, actor, session, payload).await

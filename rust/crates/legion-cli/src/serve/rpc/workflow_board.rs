@@ -15,7 +15,8 @@ pub(in crate::serve) use decisions::dispatch_authenticated_board_action;
 #[path = "workflow_board_authoring.rs"]
 mod authoring;
 pub(in crate::serve) use authoring::{
-    dispatch_manual_acceptance, dispatch_retry_step, dispatch_workflow_approval,
+    dispatch_manual_acceptance, dispatch_retry_step, dispatch_start_stage,
+    dispatch_workflow_approval,
 };
 use authoring::{
     handle_challenge_step, handle_create_card, handle_explore_step, handle_get_artifact,

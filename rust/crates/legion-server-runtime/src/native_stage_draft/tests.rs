@@ -252,6 +252,23 @@ fn direct_child_lease_revocation_blocks_authentication_and_final_commit() -> Res
     let lease = broker
         .lease_for_codex_thread(conn, "thread")?
         .ok_or("lease")?;
+    conn.execute_batch("INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json) VALUES('run','thread',1,'codex','running','now','{}')")?;
+    for (run_status, shown) in [
+        ("running", Status::Authorized),
+        ("completed", Status::Unavailable),
+    ] {
+        conn.execute(
+            "UPDATE orchestration_v2_projection_runs SET status=?1",
+            [run_status],
+        )?;
+        assert_eq!(
+            broker
+                .drafts
+                .inspect(conn, &input, "draft-owner", &session, false)?
+                .status,
+            shown
+        );
+    }
     let authority = broker
         .draft_authority(conn, &lease.bearer)?
         .ok_or("authority")?;

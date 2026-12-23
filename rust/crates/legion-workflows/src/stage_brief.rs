@@ -222,7 +222,7 @@ fn append_expected_contract(md: &mut String, custom: &str) {
     );
     let _ = writeln!(
         md,
-        "- If bound Plan tools are unavailable, keep the draft in your reply and ask the operator to authorize this Plan thread and start a fresh turn. Local CLI planning applies only to a separately identified CLI-owned workflow; do not substitute it or direct native metadata edits for this card's bound proposal."
+        "- If the bound Plan tools are unavailable in this turn, put the complete draft in your reply and tell the user to choose **Authorize draft proposals** on the card, which starts another turn here. Local CLI planning applies only to a separately identified CLI-owned workflow; do not substitute it or direct native metadata edits for this card's bound proposal."
     );
     let _ = writeln!(
         md,
@@ -238,7 +238,7 @@ fn append_expected_contract(md: &mut String, custom: &str) {
     );
     let _ = writeln!(
         md,
-        "- In a complete Plan proposal send `strategy`, `granularity`, `tasks`, `checks`, and `acMappings` together with the lenses and alternatives. Link each accepted `AC-*` in `acMappings` to its evidence method and, for automated evidence, its `checkIds`."
+        "- In a complete Plan proposal send `strategy`, `granularity`, `tasks`, `checks`, and `acMappings` together with the lenses and alternatives. Link each accepted `AC-*` in `acMappings` to its evidence method and, for automated evidence, its `checkIds`. Each item uses `criterionId` and `method` set to `automated`, `manual`, or `external`; `manual` also needs `procedure` and `external` needs `externalSource`. `granularity` is `coarse`, `balanced`, or `fine`."
     );
     let _ = writeln!(
         md,
@@ -247,6 +247,14 @@ fn append_expected_contract(md: &mut String, custom: &str) {
     let _ = writeln!(
         md,
         "- List exact workspace-relative file paths with slash separators in `filesAllowed` and `filesForbidden`, such as `src/session.ts`."
+    );
+    let _ = writeln!(
+        md,
+        "- A minimal complete proposal looks like this; replace every value with your own: `{{ \"stage\": \"plan\", \"kind\": \"plan\", \"expectedRevision\": 7, \"lenses\": [{{ \"lens\": \"ux\", \"applicable\": false, \"reason\": \"...\" }}, {{ \"lens\": \"functional\", \"applicable\": true, \"summary\": \"...\" }}], \"alternatives\": [{{ \"id\": \"a\", \"title\": \"...\", \"summary\": \"...\", \"tradeoffs\": \"...\" }}, {{ \"id\": \"b\", \"title\": \"...\", \"summary\": \"...\", \"tradeoffs\": \"...\" }}], \"selectedAlternativeId\": \"a\", \"selectionRationale\": \"...\", \"strategy\": \"outcomes\", \"granularity\": \"balanced\", \"tasks\": [{{ \"taskId\": \"T1\", \"title\": \"...\", \"blockedBy\": [], \"filesAllowed\": [\"src/a.ts\"], \"testingMethod\": \"test-first\" }}], \"checks\": [{{ \"id\": \"C1\", \"argv\": [\"npm\", \"test\"] }}], \"acMappings\": [{{ \"criterionId\": \"AC-01\", \"method\": \"automated\", \"checkIds\": [\"C1\"] }}] }}`. List all six lenses."
+    );
+    let _ = writeln!(
+        md,
+        "- When a proposal is rejected, the error names the field to correct. Fix that field and propose again in the same turn; the authorization lasts until the turn ends."
     );
     let _ = writeln!(
         md,

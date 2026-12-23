@@ -144,11 +144,11 @@ const extractMcpToolsFromRustFn = (
   mcpToolPrefix: string,
 ): ReadonlyArray<ExtractedMcpTool> => {
   const fnStart = rustSource.indexOf(fnMarker);
-  const fnEnd = rustSource.indexOf("\npub(super) fn ", fnStart + 1);
-  if (fnStart < 0 || fnEnd < 0) {
+  const bodyStart = rustSource.indexOf("{\n", fnStart);
+  if (fnStart < 0 || bodyStart < 0) {
     throw new Error(`Could not locate ${fnMarker} in Rust MCP source.`);
   }
-  const fnBody = rustSource.slice(fnStart, fnEnd);
+  const fnBody = extractBalancedBraces(rustSource, bodyStart);
   const tools: Array<ExtractedMcpTool> = [];
   let cursor = 0;
   while (cursor < fnBody.length) {
@@ -344,12 +344,16 @@ export const loadWorkflowBoardSources = (repoRoot = defaultRepoRoot()): Workflow
     repoRoot,
     "rust/crates/legion-cli/src/serve/mcp_workbench.rs",
   );
+  const mcpWorkbenchToolsSrc = readSourceFile(
+    repoRoot,
+    "rust/crates/legion-cli/src/serve/mcp_workbench_tools.rs",
+  );
   const commandPolicySrc = readSourceFile(
     repoRoot,
     "apps/server/src/orchestration-v2/CommandPolicy.ts",
   );
   const workbenchTools = extractMcpToolsFromRustFn(
-    mcpWorkbenchSrc,
+    mcpWorkbenchToolsSrc,
     "fn list_workbench_tools",
     mcpToolPrefix,
   );

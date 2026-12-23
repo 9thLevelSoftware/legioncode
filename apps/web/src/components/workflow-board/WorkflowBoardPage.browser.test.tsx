@@ -1362,6 +1362,8 @@ async function proveNativeReviewRemediation(
 }
 
 function setup(overrides: Partial<typeof state> = {}) {
+  // The spatial board saves its viewport and tile layout here.
+  localStorage.clear();
   state.search = {};
   state.connected = true;
   state.multiCheckout = false;

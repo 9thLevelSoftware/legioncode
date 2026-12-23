@@ -66,10 +66,12 @@ export function codeMapPanelLayout(input: {
   readonly panelOpen: boolean;
   /** Whether the user acted on this panel since the app started. */
   readonly panelTouched: boolean;
+  readonly panelMaximized: boolean;
 }): { readonly panelOpen: boolean; readonly asSheet: boolean } {
   const asSheet = input.placement !== "none" && input.room < 3;
-  // A panel left open last time must not come back on top of the map.
-  return { panelOpen: input.panelOpen && (!asSheet || input.panelTouched), asSheet };
+  // A sheet left open last time must not come back on top of the map.
+  const returns = !asSheet || input.panelTouched || input.panelMaximized;
+  return { panelOpen: input.panelOpen && returns, asSheet };
 }
 
 /** The chat view on screen that can show a map, for actions outside it. */

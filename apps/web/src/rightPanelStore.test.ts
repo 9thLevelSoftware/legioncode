@@ -504,8 +504,8 @@ describe("rightPanelStore", () => {
     expect(store.getUserActionRevision(refA)).toBe(revision);
   });
 
-  it("restores a saved maximized panel at its normal size, without the retired code map tab", () => {
-    const migrated = migratePersistedRightPanelState({
+  it("drops the retired code map tab, and a maximized size saved before the map was the main view", () => {
+    const saved = {
       byThreadKey: {
         "env-1:thread-A": {
           isOpen: true,
@@ -517,12 +517,30 @@ describe("rightPanelStore", () => {
           maximized: true,
         },
       },
-    });
-    expect(selectThreadRightPanelState(migrated.byThreadKey, refA)).toEqual({
+    };
+    const restored = {
       isOpen: true,
       activeSurfaceId: "browser:new",
       surfaces: [{ id: "browser:new", kind: "preview", resourceId: null }],
-    });
+    };
+    for (const [version, expected] of [
+      [17, restored],
+      [18, { ...restored, maximized: true }],
+    ] as const) {
+      const { byThreadKey } = migratePersistedRightPanelState(saved, version);
+      expect(selectThreadRightPanelState(byThreadKey, refA)).toEqual(expected);
+    }
+  });
+
+  it("saves a maximized panel for the next load", () => {
+    useRightPanelStore.getState().open(refA, "diff");
+    useRightPanelStore.getState().setMaximized(refA, true);
+    const { partialize } = useRightPanelStore.persist.getOptions();
+    const saved = partialize?.(useRightPanelStore.getState()) as Pick<
+      ReturnType<typeof useRightPanelStore.getState>,
+      "byThreadKey"
+    >;
+    expect(selectThreadRightPanelState(saved.byThreadKey, refA).maximized).toBe(true);
   });
 
   it("opens a linked thread once per thread and environment it is read through", () => {

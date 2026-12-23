@@ -386,7 +386,7 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { CodeMapColumn, DockedChatResizeHandle } from "./code-map/CodeMapColumn";
 import { CodeMapToggle } from "./code-map/CodeMapToggle";
-import { codeMapPanelLayout } from "./code-map/codeMapLayout";
+import { codeMapPanelLayout, useCodeMapLayoutStore } from "./code-map/codeMapLayout";
 import { useCodeMapLayout } from "./code-map/useCodeMapLayout";
 import { clampFileAttachmentUploadBytes } from "@legioncode/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -1162,7 +1162,6 @@ export default function ChatView(props: ChatViewProps) {
     environmentId,
     project: activeProject,
     threadKey: activeThreadKey,
-    serverThreadId: isServerThread ? threadId : null,
     worktreePath: activeThread?.worktreePath ?? null,
     capabilities: environmentById.get(environmentId)?.serverConfig?.environment.capabilities,
     connection: environmentById.get(environmentId)?.connection.phase,
@@ -1177,6 +1176,7 @@ export default function ChatView(props: ChatViewProps) {
     room: codeMap.room,
     panelOpen: rightPanelState.isOpen,
     panelTouched: rightPanelTouched,
+    panelMaximized: rightPanelState.maximized === true,
   });
   const diffOpen = rightPanelOpen && activeRightPanelKind === "diff";
   const shouldUsePlanSidebarSheet =
@@ -2944,6 +2944,11 @@ export default function ChatView(props: ChatViewProps) {
       ...terminalShortcuts,
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
+      "codeMap.toggle": ({ event }) => {
+        const { control, toggle } = useCodeMapLayoutStore.getState();
+        if (control === null) return false;
+        if (!event.repeat) toggle();
+      },
       "thread.copyReference": ({ event }) => {
         if (!event.repeat) copyActiveThreadReference();
       },
@@ -2990,7 +2995,8 @@ export default function ChatView(props: ChatViewProps) {
   useEffect(() => {
     if (embedded || backgroundThread) return;
     return window.desktopBridge?.onMenuAction((action) => {
-      if (action === "rightPanel.toggle") toggleRightPanelStable();
+      if (action === "codeMap.toggle") useCodeMapLayoutStore.getState().toggle();
+      else if (action === "rightPanel.toggle") toggleRightPanelStable();
       else if (action === "rightPanel.toggleMaximized") toggleRightPanelMaximizedStable();
       else if (action === "rightPanel.close") closeActiveRightPanelSurfaceStable();
     });

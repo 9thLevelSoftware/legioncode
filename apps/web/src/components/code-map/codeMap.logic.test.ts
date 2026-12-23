@@ -6,7 +6,6 @@ import {
   codeMapKeyMove,
   layoutCodeMap,
   pathToRoot,
-  scanIsStale,
   sortCodeMapChildren,
   visibleImports,
 } from "./codeMap.logic";
@@ -75,6 +74,32 @@ describe("code map layout", () => {
     expect(layout("component:src").map((cell) => cell.node.id)).toEqual(["project"]);
   });
 
+  it("ends an open folder with a cell for the children that are not loaded", () => {
+    const remaining = new Map([
+      ["component:api", 20],
+      ["component:src", 7],
+    ]);
+    const cells = layoutCodeMap(
+      root,
+      children,
+      new Set(["project", "component:api", "component:src/lib"]),
+      remaining,
+    );
+    expect(cells.map((cell) => cell.node.id)).toEqual([
+      "project",
+      "component:api",
+      "file:api/a.ts",
+      "file:api/b.ts",
+      "more:component:api",
+      "component:src",
+      "file:readme.md",
+    ]);
+    expect(cells[4]).toMatchObject({ parentId: "component:api", more: 20 });
+    expect(codeMapKeyMove(cells, "file:api/b.ts", "ArrowDown")).toEqual({
+      focus: "more:component:api",
+    });
+  });
+
   it("moves through cells with the arrow keys", () => {
     const cells = layout("project", "component:api");
     const move = (id: string, key: string) => codeMapKeyMove(cells, id, key);
@@ -140,22 +165,4 @@ describe("code map overlays", () => {
       "file:repo/lib/x.ts": "modified",
     });
   });
-
-  it.each([
-    ["never scanned", undefined, null, true],
-    ["scanned, with no turns", null, null, false],
-    ["the first turn finished", null, "2026-12-22T10:00:00.000Z", true],
-    ["a newer turn finished", "2026-12-22T10:00:00.000Z", "2026-12-22T10:00:01.000Z", true],
-    [
-      "another thread's turn is newer",
-      "2026-12-22T10:00:00.000Z",
-      "2026-12-22T09:00:00.000Z",
-      false,
-    ],
-  ] as const)(
-    "rescans only for turns the folder's map has not seen: %s",
-    (_, seen, turn, stale) => {
-      expect(scanIsStale(seen, turn)).toBe(stale);
-    },
-  );
 });

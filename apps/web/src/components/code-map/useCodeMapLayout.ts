@@ -1,14 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@legioncode/client-runtime/connection";
 import type { EnvironmentProject } from "@legioncode/client-runtime/state/shell";
-import type { ExecutionEnvironmentCapabilities, ThreadId } from "@legioncode/contracts";
-import { Atom } from "effect/reactivity";
+import type { ExecutionEnvironmentCapabilities } from "@legioncode/contracts";
 import { useEffect, useLayoutEffect, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { architecture } from "~/state/architecture";
 import { environmentSession } from "~/state/session";
-import { environmentThreadShells } from "~/state/threads";
 import {
   codeMapOffered,
   codeMapPlacement,
@@ -16,26 +14,6 @@ import {
   useCodeMapLayoutStore,
 } from "./codeMapLayout";
 import type { CodeMapSource } from "./useCodeMap";
-
-/** A listed thread working in a worktree: the server names a worktree by one of its threads. */
-const worktreeThreadIdAtom = Atom.family((key: string) => {
-  const [environmentId, projectId, worktreePath] = JSON.parse(key) as [
-    CodeMapSource["environmentId"],
-    CodeMapSource["projectId"],
-    string | null,
-  ];
-  return Atom.make((get): ThreadId | null => {
-    if (worktreePath === null) return null;
-    const threads = get(
-      environmentThreadShells.threadShellsForProjectRefsAtom([{ environmentId, projectId }]),
-    );
-    return (
-      threads
-        .flatMap((thread) => (thread.worktreePath === worktreePath ? [thread.id] : []))
-        .toSorted()[0] ?? null
-    );
-  });
-});
 
 /** Which folder's map the chat view shows, and where. */
 export function useCodeMapLayout(input: {
@@ -45,8 +23,6 @@ export function useCodeMapLayout(input: {
   readonly environmentId: CodeMapSource["environmentId"];
   readonly project: EnvironmentProject | null;
   readonly threadKey: string | null;
-  /** Null for a draft, which the server does not know yet. */
-  readonly serverThreadId: ThreadId | null;
   readonly worktreePath: string | null;
   readonly capabilities: ExecutionEnvironmentCapabilities | undefined;
   readonly connection: EnvironmentConnectionPhase | undefined;
@@ -54,7 +30,6 @@ export function useCodeMapLayout(input: {
 }) {
   const { environmentId, onScreen, project, row, threadKey, worktreePath } = input;
   const folderKey = JSON.stringify([environmentId, project?.id ?? null, worktreePath]);
-  const listedThreadId = useAtomValue(worktreeThreadIdAtom(folderKey));
   const permitted = useAtomValue(architecture.readPermissionAtom(environmentId));
   const sessionKnown = useAtomValue(
     environmentSession.sessionStateAtom(environmentId),
@@ -69,18 +44,12 @@ export function useCodeMapLayout(input: {
   useEffect(() => {
     if (answered) useCodeMapLayoutStore.getState().rememberMap(environmentId, offered);
   }, [answered, environmentId, offered]);
-  const worktreeThreadId =
-    worktreePath === null ? undefined : (listedThreadId ?? input.serverThreadId);
   const source: CodeMapSource | null =
-    input.enabled &&
-    offered &&
-    project !== null &&
-    project.isScratch !== true &&
-    worktreeThreadId !== null
+    input.enabled && offered && project !== null && project.isScratch !== true
       ? {
           environmentId,
           projectId: project.id,
-          ...(worktreeThreadId === undefined ? {} : { threadId: worktreeThreadId }),
+          ...(worktreePath === null ? {} : { worktreePath }),
         }
       : null;
   const available = source !== null;

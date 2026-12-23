@@ -392,13 +392,18 @@ files show the copy that was attached to the message.
 
 Projects open on a map of the folder the chat works in, with the chat beside it. Drag
 the edge between them to resize the chat. **Map** at the top of the chat hides the map
-and brings it back; your choice is remembered. In a narrow window, the same button
-switches between the chat and the map.
+and brings it back; your choice is remembered. So does `mod+alt+g`, which you can change
+in [Keybindings](./keybindings.md). In a narrow window, both switch between the chat and
+the map.
 
 Expand a folder or file to see what is inside it. Select a cell to mention its file or
 folder in your message; double-click a file to open it.
 Dashed lines show what the selected cell imports and what imports it. Files changed
 by this thread are marked **A** (added) or **M** (modified).
+
+The map checks for changed files when you open it, when a turn ends, and when you return
+to the window. Files another program changes while you keep looking at the map show up at
+the next of those, or when you select **Refresh**.
 
 The map is available on web and desktop when the environment's server supports it.
 

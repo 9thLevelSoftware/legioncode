@@ -1614,6 +1614,7 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: ["code map", "canvas", "file tree", "show", "hide", "toggle"],
       title: codeMapShown ? gt("Hide code map") : gt("Show code map"),
       icon: <NetworkIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "codeMap.toggle",
       run: async () => {
         useCodeMapLayoutStore.getState().toggle();
       },

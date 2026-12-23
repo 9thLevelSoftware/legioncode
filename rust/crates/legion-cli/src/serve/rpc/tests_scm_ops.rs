@@ -42,6 +42,21 @@ async fn vcs_git_and_review_operations_work_against_real_repo() {
             .expect("refName")
             .starts_with("legion/")
     );
+    let refs = assert_ok(
+        dispatch(&state, "vcs.listRefs", json!({ "cwd": repo_str })).await,
+        "vcs.listRefs",
+    );
+    let listed = refs["refs"]
+        .as_array()
+        .expect("refs")
+        .iter()
+        .find(|entry| entry["name"] == wt["worktree"]["refName"])
+        .and_then(|entry| entry["worktreePath"].as_str())
+        .expect("the worktree's branch names its folder");
+    assert_eq!(
+        std::fs::canonicalize(listed).expect("listed worktree"),
+        std::fs::canonicalize(&wt_path).expect("created worktree")
+    );
 
     let _ = assert_ok(
         dispatch(

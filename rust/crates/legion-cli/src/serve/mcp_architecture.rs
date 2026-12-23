@@ -68,9 +68,11 @@ pub(super) async fn read(
                 .snapshot(&ArchitectureSnapshotInput {
                     project_id,
                     card_id,
-                    thread_id: None,
+                    worktree_path: None,
                     scope,
                     nodes_only: false,
+                    offset: 0,
+                    only_if_changed: false,
                 })
                 .map_err(|error| error.message)?,
         )

@@ -6,6 +6,8 @@ import {
 import type { ArchitectureEdge, ArchitectureNode } from "@legioncode/contracts";
 
 export const CODE_MAP_ROOT_ID = "project";
+/** How many children the server returns at a time. */
+export const CODE_MAP_PAGE = 500;
 export const CELL_WIDTH = 236;
 const CELL_HEIGHT = 36;
 const ROOT_CELL_HEIGHT = 52;
@@ -16,6 +18,8 @@ export type CodeMapChildren = ReadonlyMap<string, readonly ArchitectureNode[]>;
 
 export interface CodeMapCell {
   readonly node: ArchitectureNode;
+  /** Set on the cell that loads the rest of its parent: how many children are not shown yet. */
+  readonly more?: number;
   readonly parentId: string | null;
   readonly expanded: boolean;
   readonly x: number;
@@ -46,10 +50,11 @@ export function layoutCodeMap(
   root: ArchitectureNode,
   children: CodeMapChildren,
   expanded: ReadonlySet<string>,
+  remaining: ReadonlyMap<string, number> = new Map(),
 ): readonly CodeMapCell[] {
   const cells: CodeMapCell[] = [];
   let row = 0;
-  const place = (node: ArchitectureNode, parentId: string | null, depth: number) => {
+  const place = (node: ArchitectureNode, parentId: string | null, depth: number, more?: number) => {
     const open = expanded.has(node.id);
     const height = parentId === null ? ROOT_CELL_HEIGHT : CELL_HEIGHT;
     cells.push({
@@ -60,9 +65,15 @@ export function layoutCodeMap(
       // Centers the taller root on its first child's row.
       y: row * ROW_HEIGHT - (height - CELL_HEIGHT) / 2,
       height,
+      ...(more === undefined ? {} : { more }),
     });
     const nested = open ? (children.get(node.id) ?? []) : [];
     for (const child of nested) place(child, node.id, depth + 1);
+    const unloaded = open ? (remaining.get(node.id) ?? 0) : 0;
+    if (unloaded > 0) {
+      const id = `more:${node.id}`;
+      place({ ...node, id, path: null, expandable: false }, node.id, depth + 1, unloaded);
+    }
     if (nested.length === 0) row += 1;
   };
   place(root, null, 0);
@@ -178,16 +189,4 @@ export function codeMapKeyMove(
     default:
       return null;
   }
-}
-
-/**
- * Whether a turn finished after the folder's last scan. `scannedAfter` is undefined before any
- * scan; times are the server's ISO strings, so threads sharing a folder compare directly.
- */
-export function scanIsStale(
-  scannedAfter: string | null | undefined,
-  lastTurn: string | null,
-): boolean {
-  if (scannedAfter === undefined) return true;
-  return lastTurn !== null && (scannedAfter === null || lastTurn > scannedAfter);
 }

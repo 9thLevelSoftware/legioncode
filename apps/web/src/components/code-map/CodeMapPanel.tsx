@@ -33,10 +33,11 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   CELL_WIDTH,
+  CODE_MAP_PAGE,
+  CODE_MAP_ROOT_ID,
   codeMapChanges,
   codeMapKeyMove,
   pathToRoot,
-  scanIsStale,
   type CodeMapCell,
   type CodeMapChange,
 } from "./codeMap.logic";
@@ -51,6 +52,7 @@ type CellNode = Node<
     readonly name: string;
     /** Second line of the root cell. */
     readonly detail: string | undefined;
+    readonly fileCount: string | undefined;
     readonly loading: boolean;
     readonly onToggle: () => void;
     /** `clicks` is the click count, 0 from the keyboard. */
@@ -60,7 +62,7 @@ type CellNode = Node<
     readonly onReveal: () => void;
     readonly register: (element: HTMLButtonElement | null) => void;
   },
-  "cell"
+  "cell" | "more"
 >;
 
 /** The longest pause between two clicks that systems count as a double-click by default. */
@@ -103,7 +105,7 @@ function ChangeBadge(props: { readonly change: CodeMapChange; readonly label: st
 }
 
 function Cell({ data, selected }: NodeProps<CellNode>) {
-  const { cell, change, loading, name, detail, register } = data;
+  const { cell, change, loading, name, detail, fileCount, register } = data;
   const { node, expanded } = cell;
   const gt = useGT();
   const { resolvedTheme } = useTheme();
@@ -185,6 +187,11 @@ function Cell({ data, selected }: NodeProps<CellNode>) {
                 <span className="block truncate text-2xs text-muted-foreground">{detail}</span>
               ) : null}
             </span>
+            {fileCount ? (
+              <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                {fileCount}
+              </span>
+            ) : null}
             {change ? <ChangeBadge change={change} label={changeLabel} /> : null}
           </TooltipTrigger>
           <TooltipPopup side="bottom">
@@ -224,6 +231,44 @@ function Cell({ data, selected }: NodeProps<CellNode>) {
   );
 }
 
+function MoreCell({ data }: NodeProps<CellNode>) {
+  const { cell, loading, register } = data;
+  const gt = useGT();
+  const count = Math.min(cell.more ?? 0, CODE_MAP_PAGE).toLocaleString();
+  const left = (cell.more ?? 0).toLocaleString();
+  return (
+    <div
+      data-code-map-cell={cell.node.id}
+      className="size-full rounded-lg bg-background text-foreground text-xs"
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (!data.onKey(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    >
+      <Handle
+        id={TREE_IN}
+        type="target"
+        position={Position.Left}
+        isConnectable={false}
+        className="invisible"
+      />
+      <button
+        ref={register}
+        type="button"
+        className="flex size-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-border border-dashed px-2.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        disabled={loading}
+        onClick={(event) => data.onSelect(event.detail)}
+        onFocus={data.onReveal}
+      >
+        {loading ? <Spinner size="xs" /> : null}
+        {gt("Show {count} more ({left} left)", { count, left })}
+      </button>
+    </div>
+  );
+}
+
 function ZoomLevel() {
   const percent = useViewportStore((state) => Math.round(state.transform[2] * 100));
   return (
@@ -233,7 +278,7 @@ function ZoomLevel() {
   );
 }
 
-const nodeTypes = { cell: Cell };
+const nodeTypes = { cell: Cell, more: MoreCell };
 
 const canvasTheme = {
   "--xy-background-color": "transparent",
@@ -261,18 +306,17 @@ export default function CodeMapPanel(props: {
   const turns = useThreadCheckpointSummaries(props.isServerThread ? threadRef : null);
   const lastTurn = turns.at(-1);
   const changes = codeMapChanges(turns);
-  const map = useCodeMap(source, view, lastTurn?.completedAt ?? null, (turn) =>
-    updateView(folderKey, ({ scannedAfter }) =>
-      scanIsStale(scannedAfter, turn) ? { scannedAfter: turn } : {},
-    ),
-  );
+  const map = useCodeMap(source, view, lastTurn?.completedAt ?? null);
+  const fileCount = (id: string) => {
+    const count = map.fileCounts.get(id);
+    if (count === undefined) return undefined;
+    return gt("{count, plural, one {{formattedCount} file} other {{formattedCount} files}}", {
+      count,
+      formattedCount: count.toLocaleString(),
+    });
+  };
   const selectedPath = pathToRoot(map.cells, view.selected);
-  const rootDetail = [
-    branch,
-    map.fileCount === null ? null : gt("{count} files", { count: map.fileCount.toLocaleString() }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const rootDetail = [branch, fileCount(CODE_MAP_ROOT_ID)].filter(Boolean).join(" · ");
   const composerRef = useComposerHandleContext();
   const surface = useRef<HTMLDivElement>(null);
   const flow = useRef<ReactFlowInstance<CellNode, BuiltInEdge> | null>(null);
@@ -319,6 +363,10 @@ export default function CodeMapPanel(props: {
   const toggle = (id: string) =>
     updateView(folderKey, ({ expanded }) => ({
       expanded: expanded.includes(id) ? expanded.filter((open) => open !== id) : [...expanded, id],
+    }));
+  const showMore = (folderId: string) =>
+    updateView(folderKey, ({ extraPages }) => ({
+      extraPages: { ...extraPages, [folderId]: (extraPages[folderId] ?? 0) + 1 },
     }));
   const reveal = (cell: CodeMapCell) => {
     const instance = flow.current;
@@ -367,12 +415,12 @@ export default function CodeMapPanel(props: {
     if (cell) reveal(cell);
   };
 
-  const nodes = map.cells.map((cell): CellNode => {
+  const nodes = map.cells.map((cell, index): CellNode => {
     const { id, kind, path, source: location } = cell.node;
     const opens = path !== null && path !== undefined && (kind === "file" || kind === "symbol");
     return {
       id,
-      type: "cell",
+      type: cell.more === undefined ? "cell" : "more",
       position: { x: cell.x, y: cell.y },
       width: CELL_WIDTH,
       height: cell.height,
@@ -388,9 +436,19 @@ export default function CodeMapPanel(props: {
         // A worktree's folder name is a hash.
         name: kind === "project" ? projectTitle : cell.node.name,
         detail: kind === "project" ? rootDetail : undefined,
+        fileCount: kind === "component" ? fileCount(id) : undefined,
         loading: map.loading.has(id),
         onToggle: () => toggle(id),
         onSelect: (clicks) => {
+          if (cell.more !== undefined) {
+            if (cell.parentId !== null) showMore(cell.parentId);
+            // The new cells follow the last one shown, so the arrow keys carry on from there.
+            const last = map.cells.findLast(
+              (entry, at) => at < index && entry.parentId === cell.parentId,
+            );
+            if (clicks === 0 && last) focusCell(last.node.id);
+            return;
+          }
           updateView(folderKey, () => ({ selected: id }));
           if (!path || clicks > 1) return;
           // Only a pointer click on a cell that opens can turn into a double-click.
@@ -490,11 +548,6 @@ export default function CodeMapPanel(props: {
       {map.error || map.refreshFailed ? (
         <FileSurfaceNotice>
           {map.error ?? gt("The code map couldn't be refreshed.")}
-        </FileSurfaceNotice>
-      ) : null}
-      {map.truncated ? (
-        <FileSurfaceNotice>
-          <T>Very large folders show their first 500 items.</T>
         </FileSurfaceNotice>
       ) : null}
       {map.importsLimited ? (

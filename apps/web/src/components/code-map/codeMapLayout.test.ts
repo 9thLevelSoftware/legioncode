@@ -62,14 +62,20 @@ describe("codeMapOffered", () => {
 });
 
 describe("codeMapPanelLayout", () => {
-  const savedOpen = { panelOpen: true, panelTouched: false } as const;
+  const savedOpen = { panelOpen: true, panelTouched: false, panelMaximized: false } as const;
 
   it.each([
     ["beside the map", { placement: "beside", room: 3, ...savedOpen }, true, false],
     ["restored without room", { placement: "beside", room: 2, ...savedOpen }, false, true],
     [
       "opened without room",
-      { placement: "beside", room: 2, panelOpen: true, panelTouched: true },
+      { placement: "beside", room: 2, ...savedOpen, panelTouched: true },
+      true,
+      true,
+    ],
+    [
+      "restored maximized without room",
+      { placement: "beside", room: 2, ...savedOpen, panelMaximized: true },
       true,
       true,
     ],

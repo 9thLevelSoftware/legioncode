@@ -7,13 +7,14 @@ export interface CodeMapView {
   readonly expanded: readonly string[];
   readonly selected: string | null;
   readonly viewport: Viewport;
-  /** When the last turn covered by a scan finished: null before any turn, undefined before any scan. */
-  readonly scannedAfter?: string | null;
+  /** Pages opened after the first one, by the folder they belong to. */
+  readonly extraPages: Readonly<Record<string, number>>;
 }
 
 export const INITIAL_CODE_MAP_VIEW: CodeMapView = {
   expanded: [CODE_MAP_ROOT_ID],
   selected: null,
+  extraPages: {},
   viewport: { x: 20, y: 72, zoom: 0.85 },
 };
 

@@ -1,12 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import {
-  NonNegativeInt,
-  PositiveInt,
-  ProjectId,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { WorkflowCardId } from "./workflowBoard.ts";
 const ArchitectureRelativePath = TrimmedNonEmptyString.check(
   Schema.makeFilter(
@@ -55,6 +49,10 @@ export type ArchitectureEdge = typeof ArchitectureEdge.Type;
 export const ArchitectureSnapshot = Schema.Struct({
   version: NonNegativeInt,
   workspaceRoot: Schema.optionalKey(Schema.String),
+  /** Files at any depth, by the id of the folder that holds them. */
+  fileCounts: Schema.optionalKey(Schema.Record(Schema.String, NonNegativeInt)),
+  /** Children after this page. */
+  remaining: Schema.optionalKey(NonNegativeInt),
   sourceRevision: TrimmedNonEmptyString,
   nodes: Schema.Array(ArchitectureNode),
   edges: Schema.Array(ArchitectureEdge),
@@ -102,14 +100,19 @@ export type ArchitectureImpact = typeof ArchitectureImpact.Type;
 export const ArchitectureSnapshotInput = Schema.Struct({
   projectId: ProjectId,
   cardId: Schema.optionalKey(WorkflowCardId),
-  /** Reads the thread's own folder, which is its worktree when it has one. */
-  threadId: Schema.optionalKey(ThreadId),
+  /** Reads this worktree instead of the project's folder; the server checks that it is one. */
+  worktreePath: Schema.optionalKey(TrimmedNonEmptyString),
   scope: Schema.optionalKey(ArchitectureRelativePath),
+  /** Returns one page of the scope's children with file counts, and no edges. */
   nodesOnly: Schema.optionalKey(Schema.Boolean),
+  /** Children to skip, with `nodesOnly`. */
+  offset: Schema.optionalKey(NonNegativeInt),
+  /** Lets a refresh keep the last scan when no file was added, removed or written since. */
+  onlyIfChanged: Schema.optionalKey(Schema.Boolean),
 });
 export const ArchitectureImportsInput = Schema.Struct({
   projectId: ProjectId,
-  threadId: Schema.optionalKey(ThreadId),
+  worktreePath: Schema.optionalKey(TrimmedNonEmptyString),
   nodeId: TrimmedNonEmptyString,
 });
 export const ArchitectureImports = Schema.Struct({

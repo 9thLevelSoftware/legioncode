@@ -130,7 +130,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "legioncode:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -588,12 +588,10 @@ function normalizeRevealLine(line: number | undefined): number | null {
   return Math.max(1, Math.trunc(line));
 }
 
-/** A panel comes back at its normal size, so it cannot cover the chat and the code map. */
-function savedThreadState({ maximized: _maximized, ...state }: ThreadRightPanelState) {
-  return { ...state, surfaces: state.surfaces.map(withoutReveal) };
-}
-
-export function migratePersistedRightPanelState(persistedState: unknown): {
+export function migratePersistedRightPanelState(
+  persistedState: unknown,
+  version = 0,
+): {
   byThreadKey: Record<string, ThreadRightPanelState>;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
 } {
@@ -752,6 +750,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                             (id): id is string => typeof id === "string",
                           ),
                       }
+                    : {}),
+                  // Panels maximized before the code map was the main view would come back over it.
+                  ...(version >= 18 && validThreadState?.maximized === true
+                    ? { maximized: true as const }
                     : {}),
                 },
               ];
@@ -1383,7 +1385,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
           Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
-            isPullRequestsPanelKey(threadKey) ? [] : [[threadKey, savedThreadState(threadState)]],
+            isPullRequestsPanelKey(threadKey)
+              ? []
+              : [
+                  [
+                    threadKey,
+                    { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
+                  ],
+                ],
           ),
         ),
         threadPanelVisibilityByThreadKey: Object.fromEntries(

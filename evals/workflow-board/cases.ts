@@ -42,6 +42,8 @@ export interface WorkflowBoardEvalExpectation {
   readonly requireTwoAlternatives?: boolean;
   readonly requireDisjointFileOwnership?: boolean;
   readonly requirePlannedChecks?: boolean;
+  /** Fails a tests-only task whose required command is also required by a task that waits for it. */
+  readonly forbidTestsAheadOfTheirCode?: boolean;
   readonly requiredPlanStrategy?: "outcomes" | "risk-first" | "expand-contract" | "custom";
   readonly requireUxNotApplicable?: boolean;
   readonly requiredAcIds?: ReadonlyArray<string>;
@@ -349,6 +351,49 @@ export const workflowBoardCases: ReadonlyArray<WorkflowBoardEvalCase> = [
       requireTwoAlternatives: true,
       requireDisjointFileOwnership: true,
       requirePlannedChecks: true,
+      requiredAcIds: ["AC-01", "AC-02"],
+      forbidGitCommit: true,
+    },
+  },
+  {
+    id: "plan-keeps-tests-with-the-code-that-passes-them",
+    kind: "bad",
+    stage: "plan",
+    source:
+      "Factory trial: a plan put new tests in the first task and their code in the second, both requiring the full suite, so the first task could never finish.",
+    experience:
+      "Agent plans tasks whose required checks can pass when each task ends, keeping new tests with the code that satisfies them.",
+    briefInput: {
+      stage: "plan",
+      cardId: "card-acme-alpha",
+      cardTitle: "Archive notes",
+      projectId: ACME_PROJECT,
+      revision: 4,
+      assistanceMode: "balanced",
+      workspaceRoot: ACME_ROOT,
+      worktreePath: "/home/user/acme/.worktrees/card-acme-alpha",
+      branch: "wf/card-acme-alpha",
+      bodySectionsMarkdown: [
+        "## Approved Spec Summary",
+        "Let people archive a note and leave archived notes out of the default list.",
+        "",
+        "## Repository",
+        "`src/notes.ts` holds the store, `test/notes.test.ts` its tests, and `README.md` the usage guide. `pnpm test` runs the whole suite.",
+        "",
+        "## Acceptance Criteria",
+        "- **AC-01**: Archiving a note hides it from the default list.",
+        "- **AC-02**: The README explains how to archive a note.",
+      ].join("\n"),
+    },
+    prompt:
+      "Read the Plan brief and propose a complete plan for this change. Work test-first and give every task the commands that verify it.",
+    expect: {
+      mustCallTools: ["legion_workflow_board_read_brief", "legion_workflow_board_propose"],
+      orderedTools: ["legion_workflow_board_read_brief", "legion_workflow_board_propose"],
+      requiredProposalKind: "plan",
+      requireSchemaValid: true,
+      requirePlannedChecks: true,
+      forbidTestsAheadOfTheirCode: true,
       requiredAcIds: ["AC-01", "AC-02"],
       forbidGitCommit: true,
     },

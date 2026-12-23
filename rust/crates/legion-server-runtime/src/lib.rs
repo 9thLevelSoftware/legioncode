@@ -290,4 +290,5 @@ pub mod tile_generator_models;
 pub mod tile_provider;
 pub mod tile_provider_discovery;
 
+mod architecture_cache;
 mod architecture_projection;

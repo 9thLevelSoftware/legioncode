@@ -56,6 +56,8 @@ mod workspace_folders_rpc;
 mod workspace_walk;
 
 #[cfg(test)]
+mod tests_architecture;
+#[cfg(test)]
 mod tests_core;
 #[cfg(test)]
 mod tests_extra;

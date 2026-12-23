@@ -731,6 +731,13 @@ function installStatefulM5BoardRpc(
   };
 }
 
+/** The browser ignores `focus()` on an inert control: settings still loading, or under the palette. */
+async function focusControl(control: ReturnType<typeof page.getByRole>): Promise<void> {
+  await expect.element(control).toSatisfy((element: Element) => !element.closest("[inert]"));
+  await act(() => (control.element() as HTMLElement).focus());
+  await expect.element(control).toHaveFocus();
+}
+
 async function openWorkflowBoard(
   screen: { readonly router: AppRouter },
   options?: { readonly allowStageTabs?: boolean },
@@ -749,24 +756,24 @@ async function openWorkflowBoard(
   await expect.element(option.first()).toBeVisible();
   await userEvent.click(option.first());
 
-  const hasStage = (stage: string) =>
-    page.getByRole("region", { name: stage }).elements().length > 0 ||
-    page.getByRole("heading", { name: stage }).elements().length > 0 ||
-    (options?.allowStageTabs !== false &&
-      page.getByRole("tab", { name: new RegExp(`^${stage}\\b`, "i") }).elements().length > 0);
-
-  const verifyBoardReady = async () => {
-    await vi.waitFor(() => {
-      expect(useCommandPaletteStore.getState().open).toBe(false);
-      expect(screen.router.state.location.href).not.toBe(previousHref);
-      expect(screen.router.state.location.href).toContain("/board");
-      for (const column of ["Spec", "Plan", "Execute", "Ship"]) {
-        expect(hasStage(column)).toBe(true);
-      }
-    });
-  };
-
-  await verifyBoardReady();
+  await vi.waitFor(() => {
+    expect(useCommandPaletteStore.getState().open).toBe(false);
+    expect(screen.router.state.location.href).not.toBe(previousHref);
+    expect(screen.router.state.location.href).toContain("/board");
+  });
+  for (const stage of ["Spec", "Plan", "Execute", "Ship"]) {
+    const heading = page
+      .getByRole("region", { name: stage })
+      .or(page.getByRole("heading", { name: stage }));
+    await expect
+      .element(
+        (options?.allowStageTabs === false
+          ? heading
+          : heading.or(page.getByRole("tab", { name: new RegExp(`^${stage}\\b`, "i") }))
+        ).first(),
+      )
+      .toBeInTheDocument();
+  }
   return screen.router.state.location.href;
 }
 
@@ -1110,8 +1117,7 @@ describe("E2E-M5 Tier 3 web browser pairwise combinations", () => {
         const select = page
           .getByRole("region", { name: "Spec", exact: true })
           .getByRole("button", { name: /^Dnd Parity Card/ });
-        await act(() => select.element().focus());
-        await expect.element(select).toHaveFocus();
+        await focusControl(select);
         await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}");
       }
       const dialog = page.getByRole("alertdialog", { name: "Approve spec and move to Plan" });
@@ -1134,8 +1140,7 @@ describe("E2E-M5 Tier 3 web browser pairwise combinations", () => {
       .element(page.getByRole("dialog", { name: "Command palette" }))
       .not.toBeInTheDocument();
     const handle = page.getByRole("button", { name: "Drag Dnd Parity Card to another stage" });
-    await act(() => handle.element().focus());
-    await expect.element(handle).toHaveFocus();
+    await focusControl(handle);
     await userEvent.keyboard(" {ArrowRight}{Escape}");
     await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
     expect(
@@ -1695,8 +1700,7 @@ describe("E2E-M5 Tier 4 real-world browser scenarios", () => {
       await expect
         .element(page.getByRole("dialog", { name: "Settings", exact: true }))
         .toHaveFocus();
-      await act(() => workflowsToggle.element().focus());
-      await expect.element(workflowsToggle).toHaveFocus();
+      await focusControl(workflowsToggle);
       await userEvent.keyboard(" ");
       await expect.element(workflowsToggle).toHaveAttribute("aria-checked", "true");
     }
@@ -2023,8 +2027,7 @@ describe("E2E-M5 Tier 4 real-world browser scenarios", () => {
     const select = page
       .getByRole("region", { name: "Execute", exact: true })
       .getByRole("button", { name: /^Revision Return Card/ });
-    await act(() => select.element().focus());
-    await expect.element(select).toHaveFocus();
+    await focusControl(select);
     await userEvent.keyboard("{Alt>}{ArrowLeft}{/Alt}");
     await expect.element(dialog).toBeVisible();
     await dialog.getByRole("combobox", { name: "Target stage" }).click();
@@ -2418,8 +2421,7 @@ describe("E2E-M5 Tier 4 real-world browser scenarios", () => {
     const card = page
       .getByRole("region", { name: "Spec", exact: true })
       .getByRole("button", { name: /^Keyboard Drag Card/ });
-    await act(() => card.element().focus());
-    await expect.element(card).toHaveFocus();
+    await focusControl(card);
     await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}");
     const dialog = page.getByRole("alertdialog", { name: "Approve spec and move to Plan" });
     await expect.element(dialog).toBeVisible();

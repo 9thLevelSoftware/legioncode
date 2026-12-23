@@ -285,6 +285,11 @@ jobs:
           node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$RUST_VERSION" --output-dir release-assets
           node scripts/smoke-cli-archive.ts --archive "release-assets/legioncode-${RUST_VERSION}-linux-x64.tar.gz" --expect-version "$RUST_VERSION"
 
+      - name: Install Chromium
+        if: needs.changes.outputs.test_server == 'true'
+        working-directory: apps/web
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+
       - name: Run server suite against the staged native build
         if: needs.changes.outputs.test_server == 'true'
         working-directory: apps/server
@@ -313,6 +318,14 @@ jobs:
         if: needs.changes.outputs.test_web == 'true'
         working-directory: apps/web
         run: ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Install libsecret
+        if: needs.changes.outputs.test == 'true'
+        run: |
+          sudo apt-get update -o Acquire::Languages=none \
+            -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+            -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false &&
+            sudo apt-get install -y libsecret-1-dev pkg-config
 
       - name: Run selected workspace tests
         env:

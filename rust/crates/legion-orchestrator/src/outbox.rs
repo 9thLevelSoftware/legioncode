@@ -67,6 +67,7 @@ pub mod worker_types;
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 use tokio::task::JoinHandle;
@@ -83,8 +84,6 @@ use worker_loop::{
 pub use worker_types::{
     OutboxEffectExecutor, OutboxSignal, OutboxWorkerError, OutboxWorkerOptions, OutboxWorkerStats,
 };
-
-use crate::time::{now_iso_utc, parse_iso_millis};
 
 struct LoopGuard {
     handle: Mutex<Option<JoinHandle<()>>>,
@@ -254,6 +253,13 @@ fn make_inner<E: OutboxEffectExecutor>(
     options: OutboxWorkerOptions,
     signal: Arc<OutboxSignal>,
 ) -> Arc<WorkerInner> {
+    // The start keeps its sub-millisecond part: dropping it leaves this clock up to a millisecond
+    // slow, and work stamped with the current time looks like it is not due yet.
+    let started = tokio::time::Instant::now();
+    let since_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let past_millis = Duration::from_nanos(u64::from(since_epoch.subsec_nanos() % 1_000_000));
     Arc::new(WorkerInner {
         db,
         executor: Arc::new(executor),
@@ -261,8 +267,8 @@ fn make_inner<E: OutboxEffectExecutor>(
         max_attempts: options.max_attempts.max(1),
         retry_delay_ms: options.retry_delay_ms.max(0),
         signal,
-        clock_start: tokio::time::Instant::now(),
-        clock_start_ms: parse_iso_millis(&now_iso_utc()).unwrap_or(0),
+        clock_start: started.checked_sub(past_millis).unwrap_or(started),
+        clock_start_ms: i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX),
         coord: Mutex::new(CoordState {
             in_flight: 0,
             completed: 0,

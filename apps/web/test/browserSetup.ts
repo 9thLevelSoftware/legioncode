@@ -18,5 +18,9 @@ beforeEach(async () => {
   await commands.resetPointer();
 });
 
+// Test files share one origin, and stores hydrate from storage when a file imports them.
+localStorage.clear();
+sessionStorage.clear();
+
 // The app initializes GT at startup; components using its hooks need the same here.
 initializeI18n(() => {});

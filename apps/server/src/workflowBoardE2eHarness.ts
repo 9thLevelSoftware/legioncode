@@ -621,6 +621,7 @@ function connectWs(url: string): Promise<WorkflowBoardRpcClient> {
   });
 }
 
+/** Crashes the server. SIGTERM would wait for the running turn, which some tests gate until later. */
 async function stopChildProcess(
   child: NodeChildProcess.ChildProcessWithoutNullStreams,
 ): Promise<void> {
@@ -629,7 +630,7 @@ async function stopChildProcess(
   }
   await new Promise<void>((resolve) => {
     child.once("exit", () => resolve());
-    child.kill();
+    child.kill("SIGKILL");
   });
 }
 

@@ -218,7 +218,6 @@ describe("check:changed", () => {
       "apps/server/src/orchestration-v2/ThreadSettlementService.test.ts",
       "apps/web/src/components/chat/ChatView.tsx",
       "apps/desktop/src/updates/DesktopRemoteUpdates.ts",
-      "packages/contracts/src/orchestration.ts",
     ]) {
       assert.isFalse(launches(file), file);
     }

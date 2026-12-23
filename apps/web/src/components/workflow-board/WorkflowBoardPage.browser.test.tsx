@@ -6058,11 +6058,18 @@ describe("WorkflowBoardPage", () => {
 
     // Discrete GitActionsControl commits ONLY card implementation files (no auto-commit, no stacked quick action)
     await screen.getByRole("button", { name: "Commit" }).click();
+    const commitDialog = screen.getByRole("dialog", { name: "Commit changes" });
+    const commitMessage = commitDialog.getByRole("textbox");
+    await expect.element(commitMessage).toHaveValue("Feature A");
+    expect(state.calls.some(([label]) => label === "git run stacked action")).toBe(false);
+    await commitMessage.fill("Edited commit message");
+    await commitDialog.getByRole("button", { name: "Commit", exact: true }).click();
     await vi.waitFor(() => {
       const gitCall = state.calls.find(([label]) => label === "git run stacked action");
       expect(gitCall).toBeDefined();
       expect(gitCall![1]).toMatchObject({
         action: "commit",
+        commitMessage: "Edited commit message",
         filePaths: ["src/core.ts"],
       });
     });

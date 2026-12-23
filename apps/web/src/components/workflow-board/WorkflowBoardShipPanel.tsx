@@ -147,7 +147,7 @@ export function WorkflowBoardShipPanel(props: {
     null;
   const gitCwd = props.cardDiff?.worktreePath ?? latestExecuteWorktree ?? props.workspaceRoot;
   const preferredFilePaths =
-    props.cardDiff && props.cardDiff.files.length > 0
+    props.cardDiff && props.cardDiff.files.length > 0 && !props.cardDiff.truncated
       ? props.cardDiff.files.map((file) => file.path)
       : undefined;
 
@@ -887,6 +887,7 @@ export function WorkflowBoardShipPanel(props: {
               ...(props.displayedThreadId ? { threadId: props.displayedThreadId } : {}),
             }}
             {...(preferredFilePaths !== undefined ? { preferredFilePaths } : {})}
+            defaultCommitMessage={card.title}
             allowStackedQuickAction={false}
             showChanges={false}
             onActionSuccess={() => {

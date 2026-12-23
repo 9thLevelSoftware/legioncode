@@ -147,7 +147,7 @@ Review **Acceptance readiness** alongside **Worktree diff**. When checks are fai
 
 Open **Native Review remediation** to inspect findings carried over from earlier Reviews. After making a fix, run the applicable Checks and a fresh independent Review, then record the current evidence for the original finding. For a dismissal or risk acceptance, record the exact scope and reason. A deferral needs an owner and keeps the finding open.
 
-Record per-criterion verdicts (**Pass**, **Fail**, **Not applicable**) with **Record observation**, then choose **Accept change** to record a **Change acceptance receipt** for the tested source snapshot. Use the separate **Commit**, **Push**, and **Create PR** actions through [source control](./source-control.md).
+Record per-criterion verdicts (**Pass**, **Fail**, **Not applicable**) with **Record observation**, then choose **Accept change** to record a **Change acceptance receipt** for the tested source snapshot. Use the separate **Commit**, **Push**, and **Create PR** actions through [source control](./source-control.md). Committing exactly the accepted files in one commit keeps the change accepted. A commit that adds, leaves out, or rewrites files needs a new acceptance.
 
 ## Verify a release candidate
 

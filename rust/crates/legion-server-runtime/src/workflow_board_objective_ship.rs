@@ -17,7 +17,7 @@ use crate::{
     },
     workflow_board_fs::resolve_card_workspace_root,
     workflow_board_locks::try_acquire_checkout_dispatch,
-    workflow_board_snapshot::compute_product_snapshot_digest,
+    workflow_board_snapshot::card_product_snapshot_digest,
 };
 
 impl ProjectWorkflowBoardService {
@@ -98,7 +98,10 @@ impl ProjectWorkflowBoardService {
                     ));
                 }
             }
-            if compute_product_snapshot_digest(&root) != change.snapshot_digest {
+            if card_product_snapshot_digest(conn, &change.card_id, &root)
+                .map_err(|error| invalid(error.message))?
+                != change.snapshot_digest
+            {
                 return Err(invalid(format!(
                     "Source changed after accepting card {}. Recheck and accept the current change in Ship.",
                     change.card_id

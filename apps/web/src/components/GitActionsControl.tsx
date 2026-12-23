@@ -180,6 +180,8 @@ interface GitActionsControlProps extends GitActionsViewProps {
   changesBaseRef?: string | null;
   /** Optional file paths to pre-select when opening a Commit dialog. */
   preferredFilePaths?: ReadonlyArray<string>;
+  /** Starts the commit message; committing then always opens the dialog, so it can be edited. */
+  defaultCommitMessage?: string;
   /** When false, quick action stays a discrete single Git step instead of stacking commit+push+PR. */
   allowStackedQuickAction?: boolean;
   /** Called after a Git stacked action finishes successfully. */
@@ -1026,6 +1028,7 @@ function CheckoutGitActionsControl({
   quietUntilWork = false,
   changesBaseRef = null,
   preferredFilePaths,
+  defaultCommitMessage,
   allowStackedQuickAction = true,
   onActionSuccess,
   compact = false,
@@ -1409,6 +1412,10 @@ function CheckoutGitActionsControl({
       });
       return;
     }
+    if (quickAction.action === "commit" && defaultCommitMessage !== undefined) {
+      openCommitDialog();
+      return;
+    }
     if (quickAction.action) {
       const resolved = resolveQuickActionWithPreferredFiles(
         quickAction.action,
@@ -1440,6 +1447,10 @@ function CheckoutGitActionsControl({
       void runGitActionWithToast({ action: "create_pr" });
       return;
     }
+    openCommitDialog();
+  };
+
+  const openCommitDialog = () => {
     const selection = resolvePreferredCommitSelection(allFiles, preferredFilePaths);
     if (selection.kind === "empty_match") {
       setExcludedFiles(new Set(selection.excludedFilePaths));
@@ -1455,6 +1466,7 @@ function CheckoutGitActionsControl({
       setPreferredFilesUnmatched(false);
     }
     setCommitDialogAction("commit");
+    setDialogCommitMessage((current) => current || (defaultCommitMessage ?? ""));
     setIsCommitDialogOpen(true);
   };
 

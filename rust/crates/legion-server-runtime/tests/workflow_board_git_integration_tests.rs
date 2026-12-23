@@ -6,6 +6,8 @@ mod unchanged_support;
 use support as workflow_board_m2_support;
 #[path = "workflow_board_git_integration_support/mod.rs"]
 mod acceptance_support;
+#[path = "workflow_board_git_integration_support/accepted_commit.rs"]
+mod accepted_commit;
 #[path = "workflow_board_git_integration_support/integration_ref.rs"]
 mod integration_ref;
 #[path = "workflow_board_m3_support/mod.rs"]

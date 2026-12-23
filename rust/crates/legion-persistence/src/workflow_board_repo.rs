@@ -66,8 +66,8 @@ use thiserror::Error;
 
 pub use board_queries::{get_board_snapshot, list_project_cards};
 pub use card_runtime_sync::{
-    PlanApprovalCardPreview, card_has_remaining_blocker, preview_plan_approval_card_state,
-    set_card_worktree_if_unset, update_card_external_edit_state,
+    PlanApprovalCardPreview, accepted_product_snapshot, card_has_remaining_blocker,
+    preview_plan_approval_card_state, set_card_worktree_if_unset, update_card_external_edit_state,
     update_card_product_snapshot_digest,
 };
 pub use cards::{create_card, get_card_detail};

@@ -175,6 +175,83 @@ pub fn complete_unchanged_task(
     Ok(detail)
 }
 
+/// Notes that only a planned check kept a settled attempt from completing its task.
+pub fn mark_attempt_held_by_check(
+    conn: &Connection,
+    revision_id: &str,
+    stage_run_id: &str,
+) -> Result<(), WorkflowBoardRepoError> {
+    conn.execute(
+        "UPDATE workflow_board_revisions
+         SET payload_json = json_set(payload_json, '$.heldByCheckStageRunId', ?2)
+         WHERE id = ?1",
+        params![revision_id, stage_run_id],
+    )
+    .map(|_| ())
+    .map_err(|source| WorkflowBoardRepoError::Sqlite {
+        operation: "mark_attempt_held_by_check",
+        source,
+    })
+}
+
+/// Reports whether a blocked task's attempt was held by nothing but a planned check.
+pub fn attempt_held_by_check(
+    conn: &Connection,
+    card_id: &str,
+    task_id: &str,
+    stage_run_id: &str,
+) -> Result<bool, WorkflowBoardRepoError> {
+    conn.query_row(
+        "SELECT EXISTS (
+             SELECT 1 FROM workflow_board_tasks
+             WHERE card_id = ?1 AND task_id = ?2 AND status = 'blocked')
+         AND EXISTS (
+             SELECT 1 FROM workflow_board_revisions
+             WHERE card_id = ?1 AND kind = 'task_completed'
+               AND json_extract(payload_json, '$.taskId') = ?2
+               AND json_extract(payload_json, '$.heldByCheckStageRunId') = ?3)
+         AND NOT EXISTS (
+             SELECT 1 FROM workflow_board_contract_violations
+             WHERE card_id = ?1 AND task_id = ?2 AND status = 'violation_pending')
+         AND NOT EXISTS (
+             SELECT 1 FROM workflow_board_tasks
+             WHERE card_id = ?1 AND status = 'in_progress')",
+        params![card_id, task_id, stage_run_id],
+        |row| row.get(0),
+    )
+    .map_err(|source| WorkflowBoardRepoError::Sqlite {
+        operation: "load_attempt_held_by_check",
+        source,
+    })
+}
+
+/// Settles a task again after the check that held its attempt passed.
+pub fn settle_held_task(
+    conn: &Connection,
+    input: &CompleteTaskInput<'_>,
+    now_iso: &str,
+) -> Result<CardExecutionDetail, WorkflowBoardRepoError> {
+    let tx = WriteTx::begin(conn)?;
+    let stage_run_id = input.stage_run_id.unwrap_or_default();
+    if !attempt_held_by_check(conn, input.card_id, input.task_id, stage_run_id)? {
+        return Err(WorkflowBoardRepoError::InvalidStateTransition(format!(
+            "task `{}` is not waiting for a planned check",
+            input.task_id
+        )));
+    }
+    conn.execute(
+        "UPDATE workflow_board_tasks SET status = 'in_progress' WHERE card_id = ?1 AND task_id = ?2",
+        params![input.card_id, input.task_id],
+    )
+    .map_err(|source| WorkflowBoardRepoError::Sqlite {
+        operation: "reopen_held_task",
+        source,
+    })?;
+    let detail = complete_task(conn, input, now_iso)?;
+    tx.commit()?;
+    Ok(detail)
+}
+
 fn persist_task_completion_rows(
     conn: &Connection,
     existing: &super::types::CardRow,

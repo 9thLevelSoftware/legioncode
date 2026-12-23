@@ -132,7 +132,7 @@ pub(crate) async fn run_planned_check_impl(
         ..prepared
     };
     let receipt_id = format!("rcpt-{}", Uuid::new_v4().simple());
-    run_prepared_check(
+    let checked = run_prepared_check(
         orchestrator,
         card_id,
         check_id,
@@ -141,9 +141,40 @@ pub(crate) async fn run_planned_check_impl(
         None,
         None,
         validate_workspace,
-        notify_project,
+        &notify_project,
     )
-    .await
+    .await?;
+    finish_held_tasks(orchestrator, card_id, check_id, checked, &notify_project)
+}
+
+fn finish_held_tasks(
+    orchestrator: &Arc<Orchestrator>,
+    card_id: &str,
+    check_id: &str,
+    checked: CardExecutionDetail,
+    notify_project: impl Fn(&str),
+) -> Result<CardExecutionDetail, WorkflowBoardRequestError> {
+    let passed = checked
+        .planning
+        .planned_checks
+        .iter()
+        .any(|check| check.check_id == check_id && check.status == "passed");
+    if !passed {
+        return Ok(checked);
+    }
+    let conn = orchestrator.sink().db().lock().map_err(|_| db_lock_err())?;
+    let settled = crate::workflow_board_task_settlement::finish_tasks_held_by_checks(
+        &conn,
+        card_id,
+        &utc_now_iso(),
+    )?;
+    let card = &settled.planning.card_detail.card;
+    if card.revision != checked.planning.card_detail.card.revision {
+        let root = resolve_card_workspace_root(&conn, card)?;
+        sync_card_json_file(&ensure_confined_card_dir(&root, card_id)?, card)?;
+        notify_project(&card.project_id);
+    }
+    Ok(settled)
 }
 
 #[expect(

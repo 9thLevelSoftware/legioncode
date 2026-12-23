@@ -10,8 +10,9 @@ use legion_persistence::workflow_board_repo::types::{LinkStageRunThreadInput, St
 use legion_persistence::workflow_board_repo::types_m2::TaskContractRow;
 use legion_persistence::workflow_board_repo::types_m3::{CardExecutionDetail, CompleteTaskInput};
 use legion_persistence::workflow_board_repo::{
-    WorkflowBoardRepoError, complete_task, complete_unchanged_task,
+    WorkflowBoardRepoError, attempt_held_by_check, complete_task, complete_unchanged_task,
     effective_execute_plan_approval, get_card_execution_detail, link_stage_run_thread,
+    mark_attempt_held_by_check, settle_held_task,
 };
 use rusqlite::Connection;
 use uuid::Uuid;
@@ -83,20 +84,23 @@ pub(crate) fn settle_execute_attempt(
         let unchanged = is_git_workspace(&workspace_root)
             && !touches_allowed(&changed, &allowed)
             && !gates.earlier_attempt_changed(&allowed);
-        gates.problem(unchanged.then(|| no_change_problem(report)))?
+        gates.evaluate(unchanged.then(|| no_change_problem(report)))?
     } else {
         None
     };
+    let held_by_check = matches!(completion_problem, Some(CompletionProblem::Check(_)));
+    let completion_problem = completion_problem.map(CompletionProblem::into_message);
     let outcome = if completion_problem.is_some() {
         "blocked"
     } else {
         reported_outcome
     };
+    let revision_id = format!("rev-{}", Uuid::new_v4().simple());
     let updated = complete_task(
         conn,
         &CompleteTaskInput {
             card_id,
-            revision_id: &format!("rev-{}", Uuid::new_v4().simple()),
+            revision_id: &revision_id,
             expected_revision: card.revision,
             task_id,
             outcome_status: outcome,
@@ -122,6 +126,9 @@ pub(crate) fn settle_execute_attempt(
         .iter()
         .find(|task| task.task_id == task_id)
         .ok_or_else(|| internal("Settled task is missing"))?;
+    if held_by_check {
+        mark_attempt_held_by_check(conn, &revision_id, &stage.id).map_err(map_repo_err)?;
+    }
     link_settled_attempt(conn, stage, task, now)?;
     tx.commit().map_err(|error| internal(error.to_string()))?;
     let card = &updated.planning.card_detail.card;
@@ -132,6 +139,125 @@ pub(crate) fn settle_execute_attempt(
         project_id: card.project_id.clone(),
         outcome: task.status.clone(),
     })
+}
+
+/// Finishes tasks whose agent reported completion and whose only gap was a planned check that
+/// has now passed. Every completion gate runs again on the current files.
+pub(crate) fn finish_tasks_held_by_checks(
+    conn: &Connection,
+    card_id: &str,
+    now: &str,
+) -> Result<CardExecutionDetail, WorkflowBoardRequestError> {
+    let mut exec = get_card_execution_detail(conn, card_id).map_err(map_repo_err)?;
+    let blocked: Vec<String> = exec
+        .planning
+        .tasks
+        .iter()
+        .filter(|task| task.status == "blocked")
+        .map(|task| task.task_id.clone())
+        .collect();
+    for task_id in blocked {
+        settle_held_attempt(conn, &exec, &task_id, now)?;
+        exec = get_card_execution_detail(conn, card_id).map_err(map_repo_err)?;
+    }
+    Ok(exec)
+}
+
+fn settle_held_attempt(
+    conn: &Connection,
+    exec: &CardExecutionDetail,
+    task_id: &str,
+    now: &str,
+) -> Result<(), WorkflowBoardRequestError> {
+    let card = &exec.planning.card_detail.card;
+    let Some(task) = exec
+        .planning
+        .tasks
+        .iter()
+        .find(|task| task.task_id == task_id)
+    else {
+        return Ok(());
+    };
+    let Some(stage) = attempts_for(exec, task_id).max_by_key(|run| run.attempt) else {
+        return Ok(());
+    };
+    if card.stage != "execute"
+        || !matches!(card.status.as_str(), "active" | "blocked")
+        || !attempt_held_by_check(conn, &card.card_id, task_id, &stage.id).map_err(map_repo_err)?
+    {
+        return Ok(());
+    }
+    let workspace_root = resolve_card_workspace_root(conn, card)?;
+    let card_dir = ensure_confined_card_dir(&workspace_root, &card.card_id)?;
+    let baseline = load_task_baseline(&card_dir, &stage.id);
+    let changed = compute_turn_changed_files(&workspace_root, baseline.as_ref());
+    let allowed: Vec<String> = serde_json::from_str(&task.files_allowed_json).unwrap_or_default();
+    let forbidden: Vec<String> =
+        serde_json::from_str(&task.files_forbidden_json).unwrap_or_default();
+    let diff = classify_contract_files(&workspace_root, &changed, &allowed, &forbidden);
+    let snapshot = compute_product_snapshot_digest(&workspace_root);
+    let problem = if diff.unexpected_files.is_empty() && diff.forbidden_files.is_empty() {
+        let gates = CompletionGates {
+            conn,
+            exec,
+            stage,
+            task,
+            workspace_root: &workspace_root,
+            card_dir: &card_dir,
+            baseline: baseline.as_ref(),
+            snapshot: &snapshot,
+        };
+        let unchanged = is_git_workspace(&workspace_root)
+            && !touches_allowed(&changed, &allowed)
+            && !gates.earlier_attempt_changed(&allowed);
+        gates.problem(unchanged.then(|| no_change_problem(None)))?
+    } else {
+        // Another task or a person may own these edits, so this records no violation.
+        Some(
+            "Files outside this task's limits changed after its attempt. Review them, then retry the task."
+                .to_owned(),
+        )
+    };
+    if problem.is_some() && problem == task.blocker_reason {
+        return Ok(());
+    }
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| internal(error.to_string()))?;
+    let settled = settle_held_task(
+        conn,
+        &CompleteTaskInput {
+            card_id: &card.card_id,
+            revision_id: &format!("rev-{}", Uuid::new_v4().simple()),
+            expected_revision: card.revision,
+            task_id,
+            outcome_status: if problem.is_some() {
+                "blocked"
+            } else {
+                "completed"
+            },
+            stage_run_id: Some(&stage.id),
+            thread_id: stage.thread_id.as_deref(),
+            workflow_run_id: stage.workflow_run_id.as_deref(),
+            diff_digest: Some(&diff.diff_digest),
+            product_snapshot_digest: Some(&snapshot),
+            error_message: problem.as_deref(),
+            violation_id: None,
+            changed_files: &file_refs(&diff.changed_files),
+            unexpected_files: &[],
+            forbidden_files: &[],
+        },
+        now,
+    )
+    .map_err(map_repo_err)?;
+    let settled = settled
+        .planning
+        .tasks
+        .iter()
+        .find(|task| task.task_id == task_id)
+        .ok_or_else(|| internal("Settled task is missing"))?;
+    link_settled_attempt(conn, stage, settled, now)?;
+    tx.commit().map_err(|error| internal(error.to_string()))
 }
 
 /// Records a person's confirmation that a stopped task needs no change, behind the same gates
@@ -237,6 +363,19 @@ fn no_change_problem(report: Option<&str>) -> String {
     }
 }
 
+enum CompletionProblem {
+    Check(String),
+    Other(String),
+}
+
+impl CompletionProblem {
+    fn into_message(self) -> String {
+        match self {
+            Self::Check(message) | Self::Other(message) => message,
+        }
+    }
+}
+
 struct CompletionGates<'a> {
     conn: &'a Connection,
     exec: &'a CardExecutionDetail,
@@ -267,6 +406,33 @@ impl CompletionGates<'_> {
         &self,
         no_change: Option<String>,
     ) -> Result<Option<String>, WorkflowBoardRequestError> {
+        Ok(self
+            .evaluate(no_change)?
+            .map(CompletionProblem::into_message))
+    }
+
+    /// Runs the check gate last, so a check problem means every other gate passed.
+    fn evaluate(
+        &self,
+        no_change: Option<String>,
+    ) -> Result<Option<CompletionProblem>, WorkflowBoardRequestError> {
+        if let Some(problem) = self.problem_before_checks(no_change)? {
+            return Ok(Some(CompletionProblem::Other(problem)));
+        }
+        required_check_problem(
+            self.conn,
+            &self.exec.planning.card_detail.card.card_id,
+            self.task,
+            self.workspace_root,
+            self.snapshot,
+        )
+        .map(|problem| problem.map(CompletionProblem::Check))
+    }
+
+    fn problem_before_checks(
+        &self,
+        no_change: Option<String>,
+    ) -> Result<Option<String>, WorkflowBoardRequestError> {
         let Self {
             conn,
             exec,
@@ -275,7 +441,7 @@ impl CompletionGates<'_> {
             workspace_root,
             card_dir,
             baseline,
-            snapshot,
+            ..
         } = *self;
         let card = &exec.planning.card_detail.card;
         if let Some(problem) =
@@ -299,16 +465,13 @@ impl CompletionGates<'_> {
         if no_change.is_some() {
             return Ok(no_change);
         }
-        if let Some(problem) = crate::workflow_board_testing_order::completion_problem(
+        crate::workflow_board_testing_order::completion_problem(
             conn,
             workspace_root,
             card_dir,
             stage,
             exec,
-        )? {
-            return Ok(Some(problem));
-        }
-        required_check_problem(conn, &card.card_id, task, workspace_root, snapshot)
+        )
     }
 }
 
@@ -410,7 +573,7 @@ fn required_check_problem(
 
 fn task_check_blocker(check_id: &str) -> String {
     format!(
-        "Required check `{check_id}` needs a passing native receipt for the current source and Plan. Run the check before retrying the task."
+        "Required check `{check_id}` has not passed on the current files. Run it under Planned checks; the task finishes by itself once its checks pass. If the check cannot pass yet, retry the task or return the Plan for revision."
     )
 }
 

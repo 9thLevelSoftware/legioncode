@@ -761,6 +761,8 @@ async function openWorkflowBoard(
     expect(screen.router.state.location.href).not.toBe(previousHref);
     expect(screen.router.state.location.href).toContain("/board");
   });
+  // The palette moves focus once more when it leaves the page.
+  await expect.element(page.getByTestId("command-palette")).not.toBeInTheDocument();
   for (const stage of ["Spec", "Plan", "Execute", "Ship"]) {
     const heading = page
       .getByRole("region", { name: stage })

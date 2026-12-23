@@ -698,6 +698,57 @@ describe("gradeWorkflowBoardSample", () => {
       ).pass,
     ).toBe(false);
 
+    const orderedCase = byId("plan-keeps-tests-with-the-code-that-passes-them");
+    const suite = [["pnpm", "test"]];
+    const gradeTasks = (tasks: ReadonlyArray<Record<string, unknown>>) =>
+      gradeWorkflowBoardSample(
+        orderedCase,
+        {
+          toolCalls: [
+            { name: "legion_workflow_board_read_brief", args: {} },
+            {
+              name: "legion_workflow_board_propose",
+              args: {
+                stage: "plan",
+                kind: "plan",
+                lenses: validLenses,
+                alternatives: validAlternatives,
+                selectedAlternativeId: "alt-a",
+                selectionRationale: "Smaller change.",
+                strategy: "outcomes",
+                granularity: "balanced",
+                tasks: tasks.map((task) => ({
+                  title: "Archive",
+                  testingMethod: "test-first",
+                  verificationCommands: suite,
+                  ...task,
+                })),
+                checks: [{ id: "CHK-01", argv: suite[0] }],
+                acMappings: ["AC-01", "AC-02"].map((criterionId) => ({
+                  criterionId,
+                  method: "automated",
+                  checkIds: ["CHK-01"],
+                })),
+              },
+            },
+          ],
+          finalText: "Proposed plan.",
+        },
+        sources,
+      );
+    const split = gradeTasks([
+      { taskId: "T1", filesAllowed: ["test/notes.test.ts"] },
+      { taskId: "T2", filesAllowed: ["src/notes.ts"], blockedBy: ["T1"] },
+    ]);
+    expect(split.pass).toBe(false);
+    expect(split.reasons.join()).toContain("only adds tests");
+    expect(
+      gradeTasks([
+        { taskId: "T1", filesAllowed: ["src/notes.ts", "test/notes.test.ts"] },
+        { taskId: "T2", filesAllowed: ["README.md"], blockedBy: ["T1"] },
+      ]).pass,
+    ).toBe(true);
+
     const nonUiPlan = byId("control-ordinary-plan-non-ui-no-wireframes");
     expect(
       gradeWorkflowBoardSample(

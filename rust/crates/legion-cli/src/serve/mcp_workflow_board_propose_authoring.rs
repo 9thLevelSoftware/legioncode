@@ -30,10 +30,9 @@ pub(super) async fn handle_spec_proposal(
         .or_else(|| markdown.clone());
 
     let acceptance_criteria = if let Some(ac_val) = obj.get("acceptanceCriteria") {
-        Some(
-            serde_json::from_value::<Vec<WorkflowBoardAcceptanceCriterion>>(ac_val.clone())
-                .map_err(|err| format!("Invalid acceptanceCriteria: {err}"))?,
-        )
+        Some(super::super::mcp_stage_draft::decode::<
+            Vec<WorkflowBoardAcceptanceCriterion>,
+        >("acceptanceCriteria", ac_val.clone())?)
     } else if let Some(ref md) = markdown {
         let extracted = extract_ac_bullets_from_markdown(md);
         (!extracted.is_empty()).then_some(extracted)
@@ -42,31 +41,30 @@ pub(super) async fn handle_spec_proposal(
     };
 
     let intake_goal = match obj.get("intakeGoal") {
-        Some(val) if !val.is_null() => Some(
-            serde_json::from_value::<WorkflowBoardIntakeGoal>(val.clone())
-                .map_err(|err| format!("Invalid intakeGoal: {err}"))?,
-        ),
+        Some(val) if !val.is_null() => Some(super::super::mcp_stage_draft::decode::<
+            WorkflowBoardIntakeGoal,
+        >("intakeGoal", val.clone())?),
         _ => None,
     };
     let input_paths = match obj.get("inputPaths") {
-        Some(val) if !val.is_null() => Some(
-            serde_json::from_value::<Vec<String>>(val.clone())
-                .map_err(|err| format!("Invalid inputPaths: {err}"))?,
-        ),
+        Some(val) if !val.is_null() => Some(super::super::mcp_stage_draft::decode::<Vec<String>>(
+            "inputPaths",
+            val.clone(),
+        )?),
         _ => None,
     };
     let constraints = match obj.get("constraints") {
-        Some(val) if !val.is_null() => Some(
-            serde_json::from_value::<Vec<String>>(val.clone())
-                .map_err(|err| format!("Invalid constraints: {err}"))?,
-        ),
+        Some(val) if !val.is_null() => Some(super::super::mcp_stage_draft::decode::<Vec<String>>(
+            "constraints",
+            val.clone(),
+        )?),
         _ => None,
     };
     let source_refs = match obj.get("sourceRefs") {
-        Some(val) if !val.is_null() => Some(
-            serde_json::from_value::<Vec<String>>(val.clone())
-                .map_err(|err| format!("Invalid sourceRefs: {err}"))?,
-        ),
+        Some(val) if !val.is_null() => Some(super::super::mcp_stage_draft::decode::<Vec<String>>(
+            "sourceRefs",
+            val.clone(),
+        )?),
         _ => None,
     };
 
@@ -134,9 +132,7 @@ pub(super) fn parse_brownfield_proposal(
                 .to_owned(),
         );
     }
-    serde_json::from_value(value.clone())
-        .map(Some)
-        .map_err(|error| format!("Invalid brownfieldContext: {error}"))
+    super::super::mcp_stage_draft::decode("brownfieldContext", value.clone()).map(Some)
 }
 
 pub(super) fn build_bound_payload(
@@ -175,8 +171,8 @@ pub(super) async fn handle_explore_or_challenge_proposal(
 
     match kind {
         "explore" => {
-            let input: WorkflowBoardExploreStepInput = serde_json::from_value(payload_val)
-                .map_err(|err| format!("Invalid explore payload: {err}"))?;
+            let input: WorkflowBoardExploreStepInput =
+                super::super::mcp_stage_draft::decode("explore proposal", payload_val)?;
             if input.resolves_decision() {
                 return Err(CLIENT_ONLY_REQUIRED_MESSAGE.to_owned());
             }
@@ -188,8 +184,8 @@ pub(super) async fn handle_explore_or_challenge_proposal(
                 .map_err(|err| format!("Failed serializing explore result: {err}"))
         }
         "challenge" => {
-            let input: WorkflowBoardChallengeStepInput = serde_json::from_value(payload_val)
-                .map_err(|err| format!("Invalid challenge payload: {err}"))?;
+            let input: WorkflowBoardChallengeStepInput =
+                super::super::mcp_stage_draft::decode("challenge proposal", payload_val)?;
             let prior = ctx
                 .planning
                 .challenges
@@ -234,8 +230,8 @@ pub(super) async fn handle_plan_proposal(
         );
     }
     let payload_val = build_bound_payload(ctx, obj, expected_revision);
-    let input: WorkflowBoardUpdatePlanInput = serde_json::from_value(payload_val)
-        .map_err(|err| format!("Invalid updatePlan payload: {err}"))?;
+    let input: WorkflowBoardUpdatePlanInput =
+        super::super::mcp_stage_draft::decode("Plan proposal", payload_val)?;
     if serde_json::to_value(&input)
         .map_err(|err| format!("Failed encoding native Plan update: {err}"))?
         .as_object()

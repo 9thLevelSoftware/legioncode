@@ -8,8 +8,9 @@ import type {
 } from "@legioncode/contracts";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { useThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { workflowBoard } from "../../state/workflowBoard";
@@ -27,7 +28,6 @@ export function WorkflowBoardStageDraftAuthorization({
   const gt = useGT();
   const messages = useMessages();
   const isPlan = input.stage === "plan";
-  const [opened, setOpened] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -39,8 +39,18 @@ export function WorkflowBoardStageDraftAuthorization({
     workflowBoard.revokeStageDraftAuthorization.permissionAtom(environmentId),
   );
   const query = useEnvironmentQuery(
-    opened && canRead ? workflowBoard.stageDraftAuthorization({ environmentId, input }) : null,
+    canRead ? workflowBoard.stageDraftAuthorization({ environmentId, input }) : null,
   );
+  const threadShell = useThreadShell({ environmentId, threadId: input.threadId });
+  const turnState = `${threadShell?.latestRun?.runId ?? ""}:${threadShell?.runtime?.activeRunId ?? ""}`;
+  const { refresh } = query;
+  const shownTurnState = useRef(turnState);
+  // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- An authorization ends with the thread's turn, which the server does not announce as a card change.
+  useEffect(() => {
+    if (shownTurnState.current === turnState) return;
+    shownTurnState.current = turnState;
+    refresh();
+  }, [refresh, turnState]);
   const authorize = useAtomCommand(workflowBoard.authorizeStageDraft, {
     label: "workflow board authorize stage draft",
     reportFailure: false,
@@ -107,28 +117,18 @@ export function WorkflowBoardStageDraftAuthorization({
       <p className="text-xs text-muted-foreground">
         {isPlan ? (
           <T>
-            Allow the linked Codex thread to propose Plan drafts for the accepted Spec in its next
-            turn. Review and approve Plan changes in the board.
+            Starting Plan lets the linked Codex thread save Plan drafts during its first turn.
+            Authorize another turn here when you need one. You review and approve every change.
           </T>
         ) : (
           <T>
-            Allow the linked Codex thread to propose Spec drafts and challenge concerns in its next
-            turn. Review and approve Spec changes in the board.
+            Starting Spec lets the linked Codex thread save Spec drafts and challenge concerns
+            during its first turn. Authorize another turn here when you need one. You review and
+            approve every change.
           </T>
         )}
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!canRead || pending}
-          onClick={() => {
-            setOpened(true);
-            query.refresh();
-          }}
-        >
-          {opened ? <T>Refresh draft authorization</T> : <T>Inspect draft authorization</T>}
-        </Button>
         {current?.status === "authorized" ? (
           <Button
             variant="outline"
@@ -138,7 +138,7 @@ export function WorkflowBoardStageDraftAuthorization({
           >
             <T>Revoke draft authorization</T>
           </Button>
-        ) : opened ? (
+        ) : (
           <Button
             variant="outline"
             size="sm"
@@ -147,15 +147,15 @@ export function WorkflowBoardStageDraftAuthorization({
           >
             <T>Authorize draft proposals</T>
           </Button>
-        ) : null}
+        )}
       </div>
       {current?.status === "authorized" ? (
         <div role="status" className="grid gap-1 text-xs">
           <p>
             {isPlan ? (
-              <T>Draft proposals are authorized. Start a fresh turn in the linked Plan thread.</T>
+              <T>The linked Plan thread can save drafts until its turn ends.</T>
             ) : (
-              <T>Draft proposals are authorized. Start a fresh turn in the linked Spec thread.</T>
+              <T>The linked Spec thread can save drafts until its turn ends.</T>
             )}
           </p>
           {current.expiresAt ? (
@@ -169,6 +169,12 @@ export function WorkflowBoardStageDraftAuthorization({
       ) : current?.status === "revoked" ? (
         <p role="status" className="text-xs">
           <T>Draft authorization revoked.</T>
+        </p>
+      ) : current ? (
+        <p role="status" className="text-xs">
+          <T>
+            Drafts are not authorized right now. Authorizing starts a turn in the linked thread.
+          </T>
         </p>
       ) : null}
       {query.error || error ? (

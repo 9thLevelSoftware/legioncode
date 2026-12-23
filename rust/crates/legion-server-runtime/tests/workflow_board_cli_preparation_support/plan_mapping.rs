@@ -438,6 +438,7 @@ async fn run_adopted_task_and_check(
     );
     worker.drain().await?;
     board.process_settled_turns().await;
+    crate::unchanged_support::confirm_unchanged_task(orch, board, card.as_str(), "task").await?;
     let detail = board.get_card_detail(&serde_json::from_value(json!({"cardId":card}))?)?;
     assert!(
         detail

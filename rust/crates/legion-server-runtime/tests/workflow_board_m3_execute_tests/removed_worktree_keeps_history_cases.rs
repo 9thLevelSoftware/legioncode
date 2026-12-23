@@ -50,6 +50,8 @@ async fn risk_probe_exit_refuses_dependent_dispatch_without_current_native_evide
         )?;
     }
     let probe = board.start_stage(&serde_json::from_value(serde_json::json!({"cardId":card,"expectedRevision":before_attempt.summary.revision,"stage":"execute","taskId":"probe"}))?).await?;
+    fs::create_dir_all(Path::new(&root).join("src"))?;
+    fs::write(Path::new(&root).join("src/probe.txt"), "Probe result")?;
     let readme = Path::new(&root).join("README.md");
     let original = fs::read(&readme)?;
     fs::write(&readme, "A failing controlled probe change")?;
@@ -99,7 +101,7 @@ async fn risk_probe_exit_refuses_dependent_dispatch_without_current_native_evide
 #[tokio::test]
 async fn ordered_native_checks_require_red_before_green_for_this_attempt() -> TestResult {
     for terminal in [false, true] {
-        testing_order::prove_ordered_checks(terminal).await?;
+        Box::pin(testing_order::prove_ordered_checks(terminal)).await?;
     }
     Ok(())
 }
@@ -154,6 +156,9 @@ async fn execute_requires_current_runner_receipts_for_declared_task_checks() -> 
         let stage = board
             .start_stage(&required_output_execute_input(&cid, revision)?)
             .await?;
+        if scenario == "missing" {
+            fs::write(&path, "Implemented proof\n")?;
+        }
         if scenario != "missing" {
             let checked = board
                 .run_planned_check(cid.as_str(), "CHK-REQUIRED", Some(stage.revision))
@@ -194,6 +199,7 @@ async fn execute_requires_current_runner_receipts_for_declared_task_checks() -> 
             );
             revision = board
                 .retry_step(&WorkflowBoardRetryStepInput {
+                    complete_without_changes: None,
                     change_disposition: None,
                     card_id: cid.clone(),
                     expected_revision: result.summary.revision,
@@ -226,6 +232,7 @@ async fn execute_checks_required_outputs_for_agent_and_terminal_settlement() -> 
     };
 
     let retry = |expected_revision| WorkflowBoardRetryStepInput {
+        complete_without_changes: None,
         change_disposition: None,
         card_id: cid.clone(),
         expected_revision,

@@ -4,6 +4,8 @@
 
 #[path = "workflow_board_m2_service/decision_graph_service_journals_cases.rs"]
 mod decision_graph_service_journals_cases;
+#[path = "workflow_board_m2_service/draft_authority_cases.rs"]
+mod draft_authority_cases;
 #[path = "workflow_board_m2_service/m2_non_ui_wireframes_cases.rs"]
 mod m2_non_ui_wireframes_cases;
 

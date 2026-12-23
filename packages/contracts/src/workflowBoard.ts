@@ -923,7 +923,13 @@ export const WorkflowBoardRetryStepInput = Schema.Struct({
   targetId: Schema.optional(TrimmedNonEmptyString),
   reason: Schema.optional(TrimmedNonEmptyString),
   changeDisposition: Schema.optionalKey(WorkflowBoardChangeDisposition),
+  completeWithoutChanges: Schema.optionalKey(Schema.Boolean),
 }).check(
+  Schema.makeFilter(
+    ({ completeWithoutChanges, stepKind, changeDisposition }) =>
+      completeWithoutChanges !== true || (stepKind === "task" && changeDisposition === undefined),
+    { expected: "`completeWithoutChanges` only on a `task` step without `changeDisposition`" },
+  ),
   Schema.makeFilter(
     (input) => {
       if (input.stepKind === "task" || input.stepKind === "check") {

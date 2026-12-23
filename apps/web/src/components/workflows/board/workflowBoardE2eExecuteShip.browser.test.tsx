@@ -390,6 +390,7 @@ interface ExecuteTaskSeed {
   status: "pending" | "running" | "completed" | "blocked";
   readonly filesAllowed: ReadonlyArray<string>;
   readonly filesForbidden: ReadonlyArray<string>;
+  readonly noChanges?: boolean;
 }
 
 interface CheckReceiptSeed {
@@ -398,6 +399,7 @@ interface CheckReceiptSeed {
   readonly command: ReadonlyArray<string>;
   status: "pass" | "fail" | "pending";
   readonly exitCode?: number;
+  readonly stderr?: string;
   readonly snapshotDigest: string;
   readonly logPath: string;
   stale: boolean;
@@ -608,6 +610,7 @@ function createStatefulExecuteShipEnv(
             : ("pending" as const),
       argv: [check.command[0]!, ...check.command.slice(1)] as const,
       exitCode: check.exitCode ?? null,
+      ...(check.stderr ? { stderrExcerpt: check.stderr } : {}),
       logRef: check.logPath,
       productSnapshotDigest: check.snapshotDigest,
       executedAt: BOARD_AT,
@@ -760,6 +763,7 @@ function createStatefulExecuteShipEnv(
         startedAt: null,
         endedAt: null,
         lastError: null,
+        ...(task.noChanges ? { noChanges: true } : {}),
       })),
       stageRuns: (card.attempts ?? []).map((attempt) => ({
         id: WorkflowBoardStageRunId.make(`stage-${attempt.attempt}-${card.cardId}`),
@@ -1381,6 +1385,41 @@ describe("workflowBoardE2eExecuteShip (F13–F21)", () => {
     await expect.element(browserPage.getByRole("button", { name: "Resume card" })).toBeVisible();
   });
 
+  it("lets a person complete a blocked task that needs no edits", async () => {
+    using env = createStatefulExecuteShipEnv([
+      makeCard({
+        cardId: "card-unchanged",
+        title: "Unchanged Task Card",
+        stage: "execute",
+        tasks: [
+          {
+            id: "TSK-1",
+            title: "Verify",
+            dependsOn: [],
+            ready: true,
+            status: "blocked",
+            filesAllowed: ["src/ok.ts"],
+            filesForbidden: [],
+            noChanges: true,
+          },
+        ],
+      }),
+    ]);
+    await using _screen = await openBoardAndSelectCard(env.stub, {
+      cardTitle: "Unchanged Task Card",
+      stageTab: "Execute",
+    });
+    await browserPage.getByRole("button", { name: "Complete without changes" }).click();
+    await vi.waitFor(() => {
+      expect(env.stub.calls).toContainEqual(
+        expect.objectContaining({
+          method: "workflowBoard.retryStep",
+          input: expect.objectContaining({ targetId: "TSK-1", completeWithoutChanges: true }),
+        }),
+      );
+    });
+  });
+
   it("[F15-T1-2] Tier 1: paused workflow state surfaces Why it paused, Transcript, and Resume action", async () => {
     using _env = setupBoardAppEnvironment({
       workflowsEnabled: true,
@@ -1536,6 +1575,17 @@ describe("workflowBoardE2eExecuteShip (F13–F21)", () => {
             logPath: "/host/logs/chk-1.log",
             stale: true,
           },
+          {
+            checkId: "CHK-2",
+            criterionId: "AC-1",
+            command: ["node", "--test"],
+            status: "fail",
+            exitCode: 1,
+            stderr: "Protected verification.inputs tampered (1): test/setup.js",
+            snapshotDigest: "sha256:snap-new",
+            logPath: "/host/logs/chk-2.log",
+            stale: false,
+          },
         ],
       }),
     ]);
@@ -1545,13 +1595,17 @@ describe("workflowBoardE2eExecuteShip (F13–F21)", () => {
     });
     const checks = browserPage.getByRole("region", { name: "Planned checks & receipts" });
     await expect.element(checks.getByText("CHK-1", { exact: true })).toBeVisible();
-    await expect.element(checks.getByText("exit 1", { exact: true })).toBeVisible();
+    await expect.element(checks.getByText("exit 1", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(checks.getByText("Protected verification.inputs tampered (1): test/setup.js"))
+      .toBeVisible();
     await expect
       .element(
-        checks.getByText(
-          "Snapshot changed after this check ran. Re-run check to refresh receipt.",
-          { exact: true },
-        ),
+        checks
+          .getByText("Snapshot changed after this check ran. Re-run check to refresh receipt.", {
+            exact: true,
+          })
+          .first(),
       )
       .toBeVisible();
     await browserPage.getByRole("tab", { name: "Ship", exact: true }).click();

@@ -33,7 +33,7 @@ async fn turn_observer_catches_up_post_claim_and_hardens_review_settlement() -> 
     .await?;
 
     let rev = Box::pin(assert_post_claim_execute_catchup(
-        &orch, &board, &worker, &cid, rev,
+        repo_dir, &orch, &board, &worker, &cid, rev,
     ))
     .await?;
     let rev = Box::pin(assert_plain_prose_review_fails(

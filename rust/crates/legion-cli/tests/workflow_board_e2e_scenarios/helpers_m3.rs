@@ -428,6 +428,24 @@ pub(super) async fn start_stage_settled(
 ) -> TestResult<(Value, Value)> {
     let started = start_stage(ws, cid, rev, stage, model).await?;
     let card = settle_stage(ws, &started).await?;
+    let unchanged = card["taskExecutions"]
+        .as_array()
+        .and_then(|tasks| tasks.iter().find(|task| task["noChanges"] == true));
+    // The Replay agent never edits files, so a person confirms that its task needs no change.
+    let card = if let Some(task) = unchanged {
+        ws_ok(
+            ws,
+            "workflowBoard.retryStep",
+            json!({
+                "cardId": cid, "expectedRevision": card["revision"],
+                "stepKind": "task", "targetId": task["taskId"], "completeWithoutChanges": true,
+            }),
+        )
+        .await?["card"]
+            .clone()
+    } else {
+        card
+    };
     Ok((started, card))
 }
 

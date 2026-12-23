@@ -1,7 +1,7 @@
 use super::super::{
     support::{CrashableHarness, next_id},
-    support_board::{create_project, setup_spec_approved_card},
-    support_m3_mocks::valid_plan_update_payload,
+    support_board::{create_project, setup_spec_approved_card_with_model},
+    support_m3_mocks::{editor_model, install_editors, valid_plan_update_payload},
 };
 use super::{
     OBJECTIVE, PROJECT, dispatch_identity, provider_run_identity, subscribe_board,
@@ -98,7 +98,7 @@ async fn in_flight_automatic_check_restart_keeps_exact_claim_and_never_respawns_
     assert_no_receipt(&host, &receipt)?;
     assert_no_second_child(&probe)?;
     eprintln!(
-        "AUTOMATIC_CHECK_RESTART_PROOF objective={} claimedReceipt={} realCheckPid={} executeRun={} status=blocked unchangedClaim=true secondChildAtProcessedResumeBarrier=false; actual host-kill boundary, loopback-only receiver-closed fixture, free Replay without semantic/model acceptance",
+        "AUTOMATIC_CHECK_RESTART_PROOF objective={} claimedReceipt={} realCheckPid={} executeRun={} status=blocked unchangedClaim=true secondChildAtProcessedResumeBarrier=false; actual host-kill boundary, loopback-only receiver-closed fixture, scripted agent without semantic/model acceptance",
         OBJECTIVE, receipt, started["pid"], execute["stageRunId"]
     );
     ws.interrupt(&stream).await?;
@@ -158,19 +158,28 @@ async fn await_uncertain_without_child(
 }
 
 async fn approve_check_card(ws: &mut OpaqueWsClient, root: &Path, port: u16) -> TestResult<String> {
-    let (card, revision) = setup_spec_approved_card(
+    install_editors(
+        ws,
+        &[(
+            "edit-proof",
+            "fs.mkdirSync('src', { recursive: true }); fs.writeFileSync('src/proof.txt', 'proof');",
+        )],
+    )
+    .await?;
+    let (card, revision) = setup_spec_approved_card_with_model(
         ws,
         PROJECT,
         root,
         "Owned automatic check",
         vec![],
         vec!["hold-check.cjs"],
+        editor_model("edit-proof"),
     )
     .await?;
     let plan = valid_plan_update_payload(
         &card,
         revision,
-        json!([{"taskId":"CHECK-PREDECESSOR","title":"Bounded free Replay predecessor","filesAllowed":["src/proof.txt"],"testingMethod":"existing-checks"}]),
+        json!([{"taskId":"CHECK-PREDECESSOR","title":"Bounded scripted predecessor","filesAllowed":["src/proof.txt"],"testingMethod":"existing-checks"}]),
         json!([{"id":CHECK,"argv":["node","hold-check.cjs",port.to_string()],"description":"Signal owned loopback receiver and wait until it closes"}]),
         json!([{"criterionId":"AC-1","method":"manual","procedure":"Inspect isolated fixture"},{"criterionId":"AC-2","method":"manual","procedure":"Inspect isolated fixture"}]),
     );

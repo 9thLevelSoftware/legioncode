@@ -374,6 +374,24 @@ describe("workflowBoard M3 contracts and permissions", () => {
       ),
     ).toBe(true);
 
+    // retryStep: only a task can be completed without changes
+    for (const [stepKind, valid] of [
+      ["task", true],
+      ["check", false],
+    ] as const) {
+      expect(
+        Exit.isSuccess(
+          decodeRetryStep({
+            cardId: "card-m3",
+            expectedRevision: 6,
+            stepKind,
+            targetId: "TSK-0001",
+            completeWithoutChanges: true,
+          }),
+        ),
+      ).toBe(valid);
+    }
+
     // retryStep: task/check require non-empty targetId; review/stage do not
     expect(
       Exit.isFailure(decodeRetryStep({ cardId: "card-m3", expectedRevision: 6, stepKind: "task" })),

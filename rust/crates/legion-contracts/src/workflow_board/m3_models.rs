@@ -47,6 +47,9 @@ pub struct WorkflowBoardTaskExecutionState {
     pub ended_at: Option<String>,
     /// Last error message, if failed.
     pub last_error: Option<String>,
+    /// Set when the stopped attempt changed no file, so a person may confirm none was needed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_changes: Option<bool>,
 }
 
 /// Post-turn file-contract diff validation report for a task.

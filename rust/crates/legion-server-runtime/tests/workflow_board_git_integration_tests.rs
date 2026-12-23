@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 #[path = "workflow_board_m2_support/mod.rs"]
 mod support;
+#[path = "workflow_board_unchanged_support/mod.rs"]
+mod unchanged_support;
 use support as workflow_board_m2_support;
 #[path = "workflow_board_git_integration_support/mod.rs"]
 mod acceptance_support;

@@ -292,3 +292,38 @@ pub async fn install_mock_providers(
         .await?;
     Ok(())
 }
+
+/// Installs scripted agents that edit files in the task's checkout before they finish.
+pub async fn install_editors(ws: &mut OpaqueWsClient, editors: &[(&str, &str)]) -> TestResult<()> {
+    let dir = std::env::temp_dir().join(format!("legion-e2e-editors-{}", process::id()));
+    let mut instances = json!({});
+    for (name, edit) in editors {
+        let bin = write_claude_shim(
+            &dir,
+            name,
+            &claude_stream_js(
+                "claude-editor",
+                "msg-editor",
+                "'Edited the task files.'",
+                &format!(
+                    "await new Promise((resolve) => process.stdin.on('data', (chunk) => {{ if (chunk.includes(10)) resolve(); }}));\n\
+                     const fs = await import('node:fs');\n{edit}"
+                ),
+            ),
+        )?;
+        instances[*name] = json!({
+            "driver": "claudeAgent", "enabled": true, "config": { "binaryPath": bin }
+        });
+    }
+    ws.call_ok(
+        &next_id("cfg-editors"),
+        "server.updateSettings",
+        json!({ "patch": { "workflowsEnabled": true, "providerInstances": instances } }),
+    )
+    .await?;
+    Ok(())
+}
+
+pub fn editor_model(name: &str) -> Value {
+    json!({ "instanceId": name, "model": "claude-sonnet-4-5" })
+}

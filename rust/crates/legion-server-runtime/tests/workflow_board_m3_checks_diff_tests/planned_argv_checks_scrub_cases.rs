@@ -195,6 +195,7 @@ async fn planned_argv_checks_scrub_env_bind_snapshots_and_exclude_board_metadata
 
     let blocked_retry = board
         .retry_step(&WorkflowBoardRetryStepInput {
+            complete_without_changes: None,
             change_disposition: None,
             card_id: cid.clone(),
             expected_revision: after_prod.summary.revision,

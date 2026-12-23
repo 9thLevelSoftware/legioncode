@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::outbox_state::utc_now_iso;
 use crate::workflow_board::ProjectWorkflowBoardService;
 use crate::workflow_board_checks::sync_card_json_file;
+use crate::workflow_board_execute_outcome::parse_execute_outcome;
 use crate::workflow_board_fs::{ensure_confined_card_dir, resolve_card_workspace_root};
 use crate::workflow_board_locks::acquire_card_lock;
 use crate::workflow_board_review_parse::parse_review_settlement;
@@ -150,13 +151,7 @@ async fn settle_execute_turn(
     settlement: &legion_workflows::traits::AgentResult,
     notify_project: &impl Fn(&str),
 ) {
-    let outcome_status = match settlement.ending {
-        AgentEnding::Completed => "completed",
-        AgentEnding::Failed | AgentEnding::Stopped => "failed",
-    };
-    let err_msg = (outcome_status == "failed").then_some(settlement.detail.as_str());
-    let signal_info =
-        persist_execute_settlement(orchestrator, stage_run_id, outcome_status, err_msg);
+    let signal_info = persist_execute_settlement(orchestrator, stage_run_id, settlement);
     if let Some((pid, wf_run_id, outcome)) = signal_info {
         notify_project(&pid);
         if let Some(rid) = wf_run_id
@@ -181,15 +176,21 @@ async fn settle_execute_turn(
 fn persist_execute_settlement(
     orchestrator: &Arc<Orchestrator>,
     stage_run_id: &str,
-    outcome_status: &str,
-    err_msg: Option<&str>,
+    settlement: &legion_workflows::traits::AgentResult,
 ) -> Option<(String, Option<String>, String)> {
     let conn = orchestrator.sink().db().lock().ok()?;
     let sr = get_stage_run_by_id(&conn, stage_run_id).ok().flatten()?;
     let task_id = sr.task_id.as_deref()?;
-    let settled =
-        settle_execute_attempt(&conn, &sr, task_id, outcome_status, err_msg, &utc_now_iso())
-            .ok()?;
+    let outcome = parse_execute_outcome(settlement, task_id);
+    let settled = settle_execute_attempt(
+        &conn,
+        &sr,
+        task_id,
+        outcome.status,
+        outcome.report.as_deref(),
+        &utc_now_iso(),
+    )
+    .ok()?;
     Some((settled.project_id, sr.workflow_run_id, settled.outcome))
 }
 

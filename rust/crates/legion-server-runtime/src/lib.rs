@@ -159,6 +159,7 @@ mod workflow_board_product_source_admission;
 pub mod workflow_board_recovery;
 mod workflow_board_render;
 mod workflow_board_render_plan;
+mod workflow_board_reply_json;
 mod workflow_board_required_outputs;
 mod workflow_board_retirement;
 mod workflow_board_review_parse;

@@ -1,6 +1,7 @@
 //! WSL runtime probe, staging, and pruning honoring distro login-shell `LEGIONCODE_HOME` (`#39771`).
 
 use legion_contracts::brand::{ACTIVE_BRAND, BrandConfig};
+use legion_process_ffi::spawn_flags::background_command;
 use serde::{Deserialize, Serialize};
 
 /// Output of probing a WSL distro login shell for PATH and home directory (`#39771`).
@@ -240,7 +241,7 @@ pub fn is_wsl_service_registered() -> bool {
         return false;
     }
     is_wsl_service_registered_with(|key| {
-        std::process::Command::new("reg.exe")
+        background_command("reg.exe")
             .args(["query", key])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -288,7 +289,7 @@ pub fn is_wsl_available_on_host(platform: &str, windir: &str, has_managed_policy
         std::path::Path::exists,
         |key| {
             cfg!(target_os = "windows")
-                && std::process::Command::new("reg.exe")
+                && background_command("reg.exe")
                     .args(["query", key])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())

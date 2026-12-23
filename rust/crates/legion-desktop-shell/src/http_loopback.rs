@@ -4,8 +4,9 @@
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::process::Command;
 use std::time::Duration;
+
+use legion_process_ffi::spawn_flags::background_command;
 
 pub use crate::http_codec::{base64_decode, base64_encode};
 
@@ -207,7 +208,7 @@ pub fn fetch_media_bytes(raw_url: &str, timeout: Duration) -> Result<HttpRespons
         .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
     {
         let secs = timeout.as_secs().clamp(1, 30).to_string();
-        let output = Command::new("curl")
+        let output = background_command("curl")
             .args([
                 "--silent",
                 "--show-error",

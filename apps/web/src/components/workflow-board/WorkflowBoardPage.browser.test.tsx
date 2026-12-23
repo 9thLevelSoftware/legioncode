@@ -3121,6 +3121,12 @@ describe("WorkflowBoardPage", () => {
     const second = screen.getByText("Accept invitation").element().getBoundingClientRect();
     expect(first.right).toBeLessThan(second.left);
     await expectCanvas((body) => body.querySelectorAll(".react-flow__edge-path").length === 7);
+
+    // Selecting a tile draws the canvas again, which must leave every connection in place.
+    const edges = [...document.querySelectorAll(".react-flow__edge-path")];
+    await screen.getByText("Issue invitation link").click();
+    await expectCanvas((body) => body.querySelector(".react-flow__node.selected") !== null);
+    expect(edges.filter((edge) => !edge.isConnected)).toEqual([]);
   });
 
   it("connects a release to its acceptance checks and folds them without changing the release", async () => {

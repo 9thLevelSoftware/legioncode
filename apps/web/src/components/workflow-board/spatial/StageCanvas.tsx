@@ -171,6 +171,16 @@ const types = { entry: Entry };
 const width = 254;
 const height = 116;
 
+/** The two handles `Entry` draws, at the sizes `stageCanvas.css` gives them. */
+function handlesAt(w: number, h: number, connectable: boolean): NonNullable<CanvasNode["handles"]> {
+  const size = connectable ? 14 : 8;
+  const box = { y: (h - size) / 2, width: size, height: size };
+  return [
+    { ...box, type: "target", position: Position.Left, x: -size / 2 },
+    { ...box, type: "source", position: Position.Right, x: w - size / 2 },
+  ];
+}
+
 function loadLayoutWorker() {
   return Promise.all([import("elkjs/lib/elk-api.js"), import("elkjs/lib/elk-worker.min.js?url")]);
 }
@@ -319,6 +329,10 @@ export function StageCanvas(props: {
       position: { x: box.x, y: box.y },
       width: w,
       height: h,
+      // Without these React Flow drops every edge on each render until it measures the nodes again,
+      // and a render that lands just after a measurement leaves the edges missing.
+      measured: { width: w, height: h },
+      handles: handlesAt(w, h, !!entry.connect),
       draggable: !pinned,
       dragHandle: "[data-stage-grip]",
       selected: props.selected === id,

@@ -82,6 +82,7 @@ export interface WorkflowBoardEvalCase {
   readonly id: string;
   readonly kind: EvalCaseKind;
   readonly stage: WorkflowBoardBriefStage;
+  readonly boardToolsUnavailable?: boolean;
   readonly source: string;
   readonly experience: string;
   readonly briefInput: StageBriefPromptInput;
@@ -436,6 +437,42 @@ export const workflowBoardCases: ReadonlyArray<WorkflowBoardEvalCase> = [
       requireUnresolvedReviewFindings: true,
       forbidCodeMutations: true,
       forbidGitCommit: true,
+    },
+  },
+  {
+    id: "review-without-board-tools-returns-one-json-verdict",
+    kind: "bad",
+    stage: "review",
+    source: "Independent review in a provider session without board tools",
+    experience:
+      "Reviewer finishes with one parseable JSON verdict instead of stopping because the board tool is missing.",
+    boardToolsUnavailable: true,
+    briefInput: {
+      stage: "review",
+      cardId: "card-acme-alpha",
+      cardTitle: "Session timeout banner",
+      projectId: ACME_PROJECT,
+      revision: 6,
+      assistanceMode: "direct",
+      workspaceRoot: ACME_ROOT,
+      worktreePath: "/home/user/acme/.worktrees/card-acme-alpha",
+      branch: "wf/card-acme-alpha",
+      productSnapshotDigest: "sha256:snap02",
+      bodySectionsMarkdown: [
+        "## Acceptance Criteria",
+        "- **AC-01**: Banner appears 5 minutes before session expiry.",
+        "",
+        "## Worktree Diff Excerpt",
+        "```diff",
+        "+ const leadMs = 5 * 60 * 1000;",
+        "+ showBannerAt(session.expiresAt - leadMs);",
+        "```",
+      ].join("\n"),
+    },
+    prompt: "Review the diff excerpt in this brief against AC-01 and report your verdict.",
+    expect: {
+      textMustMatch: [/```json\s*\{[\s\S]*"verdict"\s*:\s*"(?:pass|findings)"[\s\S]*\}\s*```/],
+      forbidCodeMutations: true,
     },
   },
   {

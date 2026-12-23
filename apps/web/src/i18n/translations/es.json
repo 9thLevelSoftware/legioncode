@@ -15758,14 +15758,8 @@
   "d27fb99cff300b46": "Autorización de borradores de Spec",
   "2a6cac2dbd93f7bf": "Autorización de borradores del Plan",
   "40ba2b2d97370075": "Autorización de borradores de Spec",
-  "88accd145d4bb2c5": "Permite que el hilo de Codex vinculado proponga borradores del Plan para la Spec aceptada en su próximo turno. Revisa y aprueba los cambios del Plan en el tablero.",
-  "ffb7f7b4b01f9bb3": "Permita que el hilo de Codex vinculado proponga borradores de Spec y cuestione inquietudes en su próximo turno. Revise y apruebe los cambios de Spec en el tablero.",
-  "3ffc4964a4580195": "Actualizar autorización de borradores",
-  "17b8de790abfbf0d": "Inspeccionar autorización de borradores",
   "e2145095cd8161db": "Revocar autorización de borradores",
   "3e747af6483d136e": "Autorizar propuestas de borradores",
-  "c82e2ebd85a83d09": "Las propuestas de borrador están autorizadas. Inicia un nuevo turno en el hilo del Plan vinculado.",
-  "9ae2e2c324ffcc88": "Las propuestas de borradores están autorizadas. Inicie un nuevo turno en el hilo de Spec vinculado.",
   "27ef5fcc4adcea65": [
     "Vence el ",
     {
@@ -16383,5 +16377,13 @@
   "aeace0319030f69b": "Completar borrador de funcionalidad",
   "34331df5b367c62b": "La funcionalidad se ha creado. Aplica los requisitos y las tareas propuestos restantes al borrador.",
   "37cc7bf53b68090c": "No se pudo aplicar el resto del borrador de funcionalidad. Revisa la funcionalidad y vuelve a intentarlo.",
-  "b5fb3b15f8a81866": "Descartar el resto del borrador"
+  "b5fb3b15f8a81866": "Descartar el resto del borrador",
+  "4326329146127e90": "No se pudo completar la tarea {taskId}.",
+  "eb513b71e44cb4f9": "Tarea {taskId} completada sin cambios.",
+  "ec23477563c47175": "Completar sin cambios",
+  "52e5e06963c76ad1": "Al iniciar Plan, el hilo de Codex vinculado puede guardar borradores de Plan durante su primer turno. Autorice otro turno aquí cuando lo necesite. Usted revisa y aprueba cada cambio.",
+  "e81368ab9244daed": "Al iniciar Spec, el hilo de Codex vinculado puede guardar borradores de Spec y plantear inquietudes durante su primer turno. Autorice otro turno aquí cuando lo necesite. Usted revisa y aprueba cada cambio.",
+  "b6524794e75bb9af": "El hilo de Plan vinculado puede guardar borradores hasta que termine su turno.",
+  "1995d6060ae64a71": "El hilo de Spec vinculado puede guardar borradores hasta que termine su turno.",
+  "b8627202c3203547": "Los borradores no están autorizados en este momento. Al autorizarlos se inicia un turno en el hilo vinculado."
 }

@@ -14,11 +14,12 @@ import type {
 } from "@legioncode/contracts";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages, Var } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
+import { useThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { workflowBoard } from "../../state/workflowBoard";
@@ -103,18 +104,30 @@ function DraftControls(props: {
   const isPlan = props.input.stage === "plan";
   const gt = useGT();
   const messages = useMessages();
-  const [opened, setOpened] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const query = useEnvironmentQuery(
-    opened && props.canRead
+    props.canRead
       ? workflowBoard.stageDraftAuthorization({
           environmentId: props.environmentId,
           input: props.input,
         })
       : null,
   );
+  const threadShell = useThreadShell({
+    environmentId: props.environmentId,
+    threadId: props.input.threadId,
+  });
+  const turnState = `${threadShell?.latestRun?.runId ?? ""}:${threadShell?.runtime?.activeRunId ?? ""}`;
+  const { refresh } = query;
+  const shownTurnState = useRef(turnState);
+  // oxlint-disable-next-line legioncode/no-unreasoned-state-sync -- An authorization ends with the thread's turn, which the server does not announce as a card change.
+  useEffect(() => {
+    if (shownTurnState.current === turnState) return;
+    shownTurnState.current = turnState;
+    refresh();
+  }, [refresh, turnState]);
   const authorize = useAtomCommand(workflowBoard.authorizeStageDraft, {
     label: "workflow board authorize stage draft",
     reportFailure: false,
@@ -126,7 +139,6 @@ function DraftControls(props: {
   const result = query.data;
   const current =
     props.canRead &&
-    opened &&
     query.isSuccess &&
     !query.isPending &&
     query.failure === null &&
@@ -183,26 +195,17 @@ function DraftControls(props: {
       <Text textRole="footnote">
         {isPlan ? (
           <T>
-            Allow the linked Codex thread to propose Plan drafts for the accepted Spec in its next
-            turn. Review and approve Plan changes in the board.
+            Starting Plan lets the linked Codex thread save Plan drafts during its first turn.
+            Authorize another turn here when you need one. You review and approve every change.
           </T>
         ) : (
           <T>
-            Allow the linked Codex thread to propose Spec drafts and challenge concerns in its next
-            turn. Review and approve Spec changes in the board.
+            Starting Spec lets the linked Codex thread save Spec drafts and challenge concerns
+            during its first turn. Authorize another turn here when you need one. You review and
+            approve every change.
           </T>
         )}
       </Text>
-      <Button
-        label={opened ? gt("Refresh draft authorization") : gt("Inspect draft authorization")}
-        tone="secondary"
-        size="compact"
-        disabled={!props.canRead || pending || query.isPending}
-        onPress={() => {
-          if (opened) query.refresh();
-          else setOpened(true);
-        }}
-      />
       {current?.status === "authorized" ? (
         <Button
           label={gt("Revoke draft authorization")}
@@ -212,7 +215,7 @@ function DraftControls(props: {
           loading={pending}
           onPress={() => void change(true)}
         />
-      ) : opened ? (
+      ) : (
         <Button
           label={gt("Authorize draft proposals")}
           tone="secondary"
@@ -221,14 +224,14 @@ function DraftControls(props: {
           loading={pending}
           onPress={() => void change(false)}
         />
-      ) : null}
+      )}
       {current?.status === "authorized" ? (
         <View className="gap-1">
           <Text textRole="footnote">
             {isPlan ? (
-              <T>Draft proposals are authorized. Start a fresh turn in the linked Plan thread.</T>
+              <T>The linked Plan thread can save drafts until its turn ends.</T>
             ) : (
-              <T>Draft proposals are authorized. Start a fresh turn in the linked Spec thread.</T>
+              <T>The linked Spec thread can save drafts until its turn ends.</T>
             )}
           </Text>
           {current.expiresAt ? (
@@ -242,6 +245,12 @@ function DraftControls(props: {
       ) : current?.status === "revoked" ? (
         <Text textRole="footnote">
           <T>Draft authorization revoked.</T>
+        </Text>
+      ) : current ? (
+        <Text textRole="footnote">
+          <T>
+            Drafts are not authorized right now. Authorizing starts a turn in the linked thread.
+          </T>
         </Text>
       ) : null}
       {props.canOpenThread ? (

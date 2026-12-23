@@ -963,6 +963,7 @@ export function ExecuteInspectSection(props: {
     stepKind: "task" | "check" | "review" | "stage",
     targetId?: string,
   ) => void;
+  readonly onCompleteWithoutChanges: (taskId: string) => void;
   readonly onRecordDefect: (stepKind: "task" | "check", targetId: string) => void;
   readonly onResolveFinding: (input: {
     readonly findingId: string;
@@ -1108,6 +1109,19 @@ export function ExecuteInspectSection(props: {
                     disabled={props.busyAction !== null}
                     loading={props.busyAction === `retry:task:${exec.taskId}`}
                     onPress={() => props.onRetryStep("task", exec.taskId)}
+                  />
+                ) : null}
+                {props.canRetryStep &&
+                exec.noChanges === true &&
+                card.status !== "paused" &&
+                card.status !== "completed" ? (
+                  <Button
+                    label={gt("Complete without changes")}
+                    size="compact"
+                    tone="secondary"
+                    disabled={props.busyAction !== null}
+                    loading={props.busyAction === `complete:task:${exec.taskId}`}
+                    onPress={() => props.onCompleteWithoutChanges(exec.taskId)}
                   />
                 ) : null}
                 {canRecordDefect && (exec.status === "failed" || exec.status === "blocked") ? (

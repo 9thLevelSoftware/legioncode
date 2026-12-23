@@ -6477,16 +6477,10 @@
   "f44fd36664981ac6": "Skicka tillbaka för revidering",
   "ba7dcf949d84c70f": "Det gick inte att ändra behörigheten för det länkade planutkastet.",
   "33fb5486a1546dcc": "Behörigheten för det länkade Spec-utkastet kunde inte ändras.",
-  "34319389967e8f1c": "Uppdatera utkastbehörighet",
-  "a3311263ff8814ef": "Granska utkastbehörighet",
   "eef81c6f8e542938": "Återkalla utkastbehörighet",
   "f3293fa804319971": "Godkänn utkastförslag",
   "2a6cac2dbd93f7bf": "Behörighet för planutkast",
   "40ba2b2d97370075": "Behörighet för Spec-utkast",
-  "88accd145d4bb2c5": "Tillåt den länkade Codex-tråden att föreslå planutkast för den accepterade specifikationen i nästa tur. Granska och godkänn planändringar i tavlan.",
-  "ffb7f7b4b01f9bb3": "Tillåt den länkade Codex-tråden att föreslå Spec-utkast och ifrågasätta farhågor i nästa tur. Granska och godkänn Spec-ändringar på tavlan.",
-  "c82e2ebd85a83d09": "Utkastförslag är tillåtna. Starta en ny tur i den länkade plantråden.",
-  "9ae2e2c324ffcc88": "Utkastförslag är godkända. Starta en ny tur i den länkade Spec-tråden.",
   "27ef5fcc4adcea65": [
     "Upphör ",
     {
@@ -7143,5 +7137,13 @@
   "cf5589772ef03962": "Välj en funktion för att utforska dess krav, uppgifter och underlag genom alla steg.",
   "abaacba7b0f79fe8": "Återställ",
   "8af70456de7a5441": "Återställ kartans zoom",
-  "9395aeb535d93415": "Dra för att utforska. Tryck på ett objekt för att visa dess verktyg."
+  "9395aeb535d93415": "Dra för att utforska. Tryck på ett objekt för att visa dess verktyg.",
+  "f08328d8d879f8c0": "Slutför utan ändringar",
+  "4326329146127e90": "Det gick inte att slutföra uppgiften {taskId}.",
+  "eb513b71e44cb4f9": "Uppgift {taskId} slutförd utan ändringar.",
+  "52e5e06963c76ad1": "När du startar Plan kan den länkade Codex-tråden spara Plan-utkast under sin första tur. Godkänn en ny tur här vid behov. Du granskar och godkänner varje ändring.",
+  "e81368ab9244daed": "När du startar Spec kan den länkade Codex-tråden spara Spec-utkast och ta upp farhågor under sin första tur. Godkänn en ny tur här vid behov. Du granskar och godkänner varje ändring.",
+  "b6524794e75bb9af": "Den länkade Plan-tråden kan spara utkast tills dess tur är slut.",
+  "1995d6060ae64a71": "Den länkade Spec-tråden kan spara utkast tills dess tur är slut.",
+  "b8627202c3203547": "Utkast är inte godkända just nu. När du godkänner startas en tur i den länkade tråden."
 }

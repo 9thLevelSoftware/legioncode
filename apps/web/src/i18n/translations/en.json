@@ -15779,14 +15779,8 @@
   "d27fb99cff300b46": "Spec draft authorization",
   "2a6cac2dbd93f7bf": "Plan draft authorization",
   "40ba2b2d97370075": "Spec draft authorization",
-  "88accd145d4bb2c5": "Allow the linked Codex thread to propose Plan drafts for the accepted Spec in its next turn. Review and approve Plan changes in the board.",
-  "ffb7f7b4b01f9bb3": "Allow the linked Codex thread to propose Spec drafts and challenge concerns in its next turn. Review and approve Spec changes in the board.",
-  "3ffc4964a4580195": "Refresh draft authorization",
-  "17b8de790abfbf0d": "Inspect draft authorization",
   "e2145095cd8161db": "Revoke draft authorization",
   "3e747af6483d136e": "Authorize draft proposals",
-  "c82e2ebd85a83d09": "Draft proposals are authorized. Start a fresh turn in the linked Plan thread.",
-  "9ae2e2c324ffcc88": "Draft proposals are authorized. Start a fresh turn in the linked Spec thread.",
   "27ef5fcc4adcea65": [
     "Expires at ",
     {
@@ -16405,5 +16399,13 @@
   "aeace0319030f69b": "Finish feature draft",
   "34331df5b367c62b": "The feature has been created. Apply its remaining proposed requirements and tasks to the draft.",
   "37cc7bf53b68090c": "Could not apply the remaining feature draft. Review the feature and retry.",
-  "b5fb3b15f8a81866": "Discard remaining draft"
+  "b5fb3b15f8a81866": "Discard remaining draft",
+  "4326329146127e90": "Could not complete task {taskId}.",
+  "eb513b71e44cb4f9": "Task {taskId} completed without changes.",
+  "ec23477563c47175": "Complete without changes",
+  "52e5e06963c76ad1": "Starting Plan lets the linked Codex thread save Plan drafts during its first turn. Authorize another turn here when you need one. You review and approve every change.",
+  "e81368ab9244daed": "Starting Spec lets the linked Codex thread save Spec drafts and challenge concerns during its first turn. Authorize another turn here when you need one. You review and approve every change.",
+  "b6524794e75bb9af": "The linked Plan thread can save drafts until its turn ends.",
+  "1995d6060ae64a71": "The linked Spec thread can save drafts until its turn ends.",
+  "b8627202c3203547": "Drafts are not authorized right now. Authorizing starts a turn in the linked thread."
 }

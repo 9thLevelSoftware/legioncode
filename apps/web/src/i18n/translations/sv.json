@@ -15771,14 +15771,8 @@
   "d27fb99cff300b46": "Behörighet för Spec-utkast",
   "2a6cac2dbd93f7bf": "Behörighet för planutkast",
   "40ba2b2d97370075": "Behörighet för Spec-utkast",
-  "88accd145d4bb2c5": "Tillåt den länkade Codex-tråden att föreslå planutkast för den accepterade specifikationen i nästa tur. Granska och godkänn planändringar i tavlan.",
-  "ffb7f7b4b01f9bb3": "Tillåt den länkade Codex-tråden att föreslå Spec-utkast och ifrågasätta farhågor i nästa tur. Granska och godkänn Spec-ändringar på tavlan.",
-  "3ffc4964a4580195": "Uppdatera utkastbehörighet",
-  "17b8de790abfbf0d": "Granska utkastbehörighet",
   "e2145095cd8161db": "Återkalla utkastbehörighet",
   "3e747af6483d136e": "Godkänn utkastförslag",
-  "c82e2ebd85a83d09": "Utkastförslag är tillåtna. Starta en ny tur i den länkade plantråden.",
-  "9ae2e2c324ffcc88": "Utkastförslag är godkända. Starta en ny tur i den länkade Spec-tråden.",
   "27ef5fcc4adcea65": [
     "Upphör ",
     {
@@ -16395,5 +16389,13 @@
   "aeace0319030f69b": "Slutför funktionsutkast",
   "34331df5b367c62b": "Funktionen har skapats. Tillämpa de återstående föreslagna kraven och uppgifterna på utkastet.",
   "37cc7bf53b68090c": "Det gick inte att tillämpa resten av funktionsutkastet. Granska funktionen och försök igen.",
-  "b5fb3b15f8a81866": "Kasta resten av utkastet"
+  "b5fb3b15f8a81866": "Kasta resten av utkastet",
+  "4326329146127e90": "Det gick inte att slutföra uppgiften {taskId}.",
+  "eb513b71e44cb4f9": "Uppgift {taskId} slutförd utan ändringar.",
+  "ec23477563c47175": "Slutför utan ändringar",
+  "52e5e06963c76ad1": "När du startar Plan kan den länkade Codex-tråden spara Plan-utkast under sin första tur. Godkänn en ny tur här vid behov. Du granskar och godkänner varje ändring.",
+  "e81368ab9244daed": "När du startar Spec kan den länkade Codex-tråden spara Spec-utkast och ta upp farhågor under sin första tur. Godkänn en ny tur här vid behov. Du granskar och godkänner varje ändring.",
+  "b6524794e75bb9af": "Den länkade Plan-tråden kan spara utkast tills dess tur är slut.",
+  "1995d6060ae64a71": "Den länkade Spec-tråden kan spara utkast tills dess tur är slut.",
+  "b8627202c3203547": "Utkast är inte godkända just nu. När du godkänner startas en tur i den länkade tråden."
 }

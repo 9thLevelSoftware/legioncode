@@ -7,6 +7,8 @@ declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
     resetPointer: () => Promise<void>;
+    /** Defined in vite.config.ts. Frees what earlier test files left in this page. */
+    collectFinishedFiles: () => Promise<void>;
   }
 }
 
@@ -17,6 +19,8 @@ declare module "vite-plus/test/browser" {
 beforeEach(async () => {
   await commands.resetPointer();
 });
+
+await commands.collectFinishedFiles();
 
 // Test files share one origin, and stores hydrate from storage when a file imports them.
 localStorage.clear();

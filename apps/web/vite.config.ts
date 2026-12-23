@@ -155,6 +155,13 @@ const browserTestProject = {
         resetPointer: async ({ page }) => {
           await page.mouse.move(-1, -1);
         },
+        // Each script a finished file loaded keeps about 2 MB mapped until a full collection.
+        // Left to Chromium's own timing, Linux pages died mid-run at around 30 GB.
+        collectFinishedFiles: async ({ context, page }) => {
+          const session = await context.newCDPSession(page);
+          await session.send("HeapProfiler.collectGarbage");
+          await session.detach();
+        },
       },
     },
   },

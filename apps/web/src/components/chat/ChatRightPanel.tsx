@@ -1,6 +1,10 @@
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { RightPanelSheet } from "../RightPanelSheet";
+import { MAP_AND_CHAT_MIN_WIDTH } from "../code-map/codeMapLayout";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
+
+/** Leaves a readable chat and map in the row of a 1440px window. */
+const PANEL_BESIDE_MAP_DEFAULT_WIDTH = 420;
 
 type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "maximized"> & {
   readonly sheet: boolean;
@@ -9,6 +13,8 @@ type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "ma
   readonly widthStorageKey: string;
   readonly sheetAnimationDurationMs: number;
   readonly onCloseSheet: () => void;
+  /** Whether the code map shares the row with the chat and this panel. */
+  readonly besideCodeMap: boolean;
 };
 
 /**
@@ -25,11 +31,15 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     onCloseSheet,
     maximized,
     layoutControls,
+    besideCodeMap,
     ...tabs
   } = props;
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
     widthStorageKey,
+    ...(besideCodeMap
+      ? { siblingMinWidth: MAP_AND_CHAT_MIN_WIDTH, defaultWidth: PANEL_BESIDE_MAP_DEFAULT_WIDTH }
+      : {}),
   });
   if (!sheet) {
     return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;

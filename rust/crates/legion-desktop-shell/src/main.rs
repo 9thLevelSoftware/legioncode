@@ -1,6 +1,8 @@
 //! Binary entry point for the `legioncode-desktop` safe Rust Tauri v2 desktop host shell.
 
 #![forbid(unsafe_code)]
+// A console program started from a shortcut gets a terminal window that ends the app when closed.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::env;
 use std::io::{self, Write};

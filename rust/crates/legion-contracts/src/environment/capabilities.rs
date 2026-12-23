@@ -342,6 +342,9 @@ pub struct EnvironmentCapabilities {
     pub project_workflow_board: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_architecture: Option<bool>,
+    /// Accepts `threadId` in architecture snapshots and serves `architecture.imports`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_code_map: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_tile_assistant: Option<bool>,
     /// Product target API version, with the project decision queue available from version 2.

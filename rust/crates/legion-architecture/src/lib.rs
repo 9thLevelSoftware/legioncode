@@ -68,6 +68,15 @@ pub fn analyze_with_cancellation(
     Ok(scope_snapshot(&data.snapshot, options.scope.as_deref()))
 }
 
+/// Changes when a file the analysis covers is added, removed or written. A write that keeps both
+/// the size and the modification time goes unnoticed.
+pub fn source_fingerprint(
+    root: &Path,
+    options: &AnalysisOptions,
+) -> Result<String, ArchitectureError> {
+    Ok(discovery::fingerprint(&root.canonicalize()?, options))
+}
+
 struct AnalysisData {
     snapshot: ArchitectureSnapshot,
     files: BTreeMap<String, ParsedFile>,

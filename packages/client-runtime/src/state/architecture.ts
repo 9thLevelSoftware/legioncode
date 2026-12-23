@@ -14,10 +14,16 @@ export function createArchitectureEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
   const permissions = createCommandPermissions(runtime, WS_METHODS.architectureSnapshot);
-  const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
-    JSON.stringify([environmentId, projectId]);
+  const projectKey = (environmentId: EnvironmentId, projectId: ProjectId, worktreePath?: string) =>
+    JSON.stringify([environmentId, projectId, worktreePath]);
   const invalidation = Atom.family((key: string) =>
     Atom.make(0).pipe(Atom.withLabel(`environment-data:architecture:invalidation:${key}`)),
+  );
+  const scannedRevision = Atom.family((key: string) =>
+    Atom.make<string | null>(null).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-data:architecture:revision:${key}`),
+    ),
   );
   const refreshTrigger = ({
     environmentId,
@@ -45,6 +51,12 @@ export function createArchitectureEnvironmentAtoms<R, E>(
       staleTimeMs: 30_000,
       refreshTrigger,
     }),
+    imports: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+      label: "environment-data:architecture:imports",
+      tag: WS_METHODS.architectureImports,
+      staleTimeMs: 30_000,
+      refreshTrigger,
+    }),
     source: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:architecture:source",
       tag: WS_METHODS.architectureSource,
@@ -56,11 +68,18 @@ export function createArchitectureEnvironmentAtoms<R, E>(
       tag: WS_METHODS.architectureRefresh,
       scheduler: createAtomCommandScheduler(),
       concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => projectKey(environmentId, input.projectId),
+        // A check asked for while one runs must see files written since that one started.
+        mode: "latest",
+        key: ({ environmentId, input }) =>
+          `${projectKey(environmentId, input.projectId, input.worktreePath)}:${input.onlyIfChanged === true}`,
       },
-      onSuccess: ({ environmentId, input }, registry) =>
+      onSuccess: ({ environmentId, input }, registry, { sourceRevision }) =>
         Effect.sync(() => {
+          const revision = scannedRevision(
+            projectKey(environmentId, input.projectId, input.worktreePath),
+          );
+          if (input.onlyIfChanged === true && registry.get(revision) === sourceRevision) return;
+          registry.set(revision, sourceRevision);
           const atom = invalidation(projectKey(environmentId, input.projectId));
           registry.set(atom, registry.get(atom) + 1);
         }),

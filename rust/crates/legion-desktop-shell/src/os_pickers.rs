@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::Path;
+#[cfg(not(target_os = "windows"))]
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
@@ -171,7 +172,7 @@ pub fn read_picked_theme_files(paths: &[String]) -> Result<Vec<PickedThemeFile>,
 
 #[cfg(target_os = "windows")]
 fn run_windows_picker(script: &str, initial_path: Option<&str>) -> Result<Vec<String>, String> {
-    let mut cmd = Command::new("powershell");
+    let mut cmd = legion_process_ffi::spawn_flags::background_command("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
     if let Some(init) = initial_path.map(str::trim).filter(|s| !s.is_empty()) {
         cmd.env("LEGION_PICKER_INIT", init);

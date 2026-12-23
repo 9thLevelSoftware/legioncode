@@ -269,7 +269,7 @@ async fn vcs_list_refs(payload: Value) -> RpcExit {
         cwd,
         &[
             "for-each-ref",
-            "--format=%(refname:short)\t%(refname)\t%(HEAD)",
+            "--format=%(refname:short)\t%(refname)\t%(HEAD)\t%(worktreepath)",
             "refs/heads",
             "refs/remotes",
         ],
@@ -292,6 +292,11 @@ async fn vcs_list_refs(payload: Value) -> RpcExit {
         let short = cols.next().unwrap_or("").trim();
         let full = cols.next().unwrap_or("").trim();
         let head_marker = cols.next().unwrap_or("").trim();
+        // Git keeps listing a worktree whose folder was deleted. Rebuilding gives native separators.
+        let worktree = cols
+            .next()
+            .map(|path| Path::new(path).components().collect::<PathBuf>())
+            .filter(|path| path.is_dir());
         if short.is_empty() || full.ends_with("/HEAD") {
             continue;
         }
@@ -303,7 +308,7 @@ async fn vcs_list_refs(payload: Value) -> RpcExit {
             "current": is_current,
             "isDefault": is_default,
             "isRemote": is_remote,
-            "worktreePath": Value::Null,
+            "worktreePath": worktree.map(|path| path.to_string_lossy().into_owned()),
         }));
     }
     let total = refs.len();

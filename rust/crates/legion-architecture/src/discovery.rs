@@ -5,7 +5,9 @@ use crate::{
 use ignore::{Walk, WalkBuilder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 
 pub(crate) struct DiscoveredFiles {
     pub coverage: AnalysisCoverage,
@@ -25,13 +27,13 @@ pub(crate) fn discover(
     let mut files = BTreeMap::new();
     let mut all_files = BTreeMap::new();
     let mut git_hashes = BTreeMap::new();
-    let walker = source_files(root, options);
     progress(AnalysisProgress {
         phase: "discovering".to_owned(),
         completed: 0,
         total: 0,
     });
-    for entry in walker {
+    let mut sources = Vec::new();
+    for entry in source_files(root, options) {
         if cancelled() {
             break;
         }
@@ -46,58 +48,44 @@ pub(crate) fn discover(
             coverage.limited = true;
             break;
         }
-        let path = entry.path();
-        let relative = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
         coverage.files += 1;
-        let Ok(metadata) = entry.metadata() else {
-            coverage.skipped_files += 1;
-            continue;
-        };
-        if metadata.len() > options.max_file_bytes {
-            coverage.skipped_files += 1;
-            continue;
-        }
-        let Ok(bytes) = fs::read(path) else {
-            coverage.skipped_files += 1;
-            continue;
-        };
-        let digest = hash(&bytes);
-        git_hashes.insert(relative.clone(), crate::git_hashes(&bytes));
-        all_files.insert(relative.clone(), digest.clone());
-        if parser::language(&relative).is_none() {
-            coverage.unsupported_files += 1;
-            continue;
-        }
-        let Ok(content) = std::str::from_utf8(&bytes) else {
-            coverage.skipped_files += 1;
-            continue;
-        };
-        let parsed = if let Some(cached) = previous
-            .and_then(|cache| cache.files.get(&relative))
-            .filter(|file| file.hash == digest)
+        if entry
+            .metadata()
+            .is_ok_and(|metadata| metadata.len() <= options.max_file_bytes)
         {
-            coverage.reused_files += 1;
-            cached.clone()
+            sources.push((relative_path(root, entry.path()), entry.into_path()));
         } else {
-            let Ok(file) = parser::parse(&relative, content, digest) else {
-                coverage.skipped_files += 1;
-                continue;
-            };
-            file
+            coverage.skipped_files += 1;
+        }
+    }
+    read_sources(&sources, previous, cancelled, |relative, source| {
+        let Some((git, digest, parsed)) = source else {
+            coverage.skipped_files += 1;
+            return;
         };
+        git_hashes.insert(relative.to_owned(), git);
+        all_files.insert(relative.to_owned(), digest);
+        let (parsed, reused) = match parsed {
+            Parsed::Unsupported => {
+                coverage.unsupported_files += 1;
+                return;
+            }
+            Parsed::Failed => {
+                coverage.skipped_files += 1;
+                return;
+            }
+            Parsed::File(parsed, reused) => (parsed, reused),
+        };
+        coverage.reused_files += usize::from(reused);
         coverage.analyzed_files += 1;
         coverage.limited |= parsed.syntax_errors;
-        files.insert(relative, parsed);
+        files.insert(relative.to_owned(), *parsed);
         progress(AnalysisProgress {
             phase: "parsing".to_owned(),
             completed: coverage.analyzed_files,
             total: coverage.files,
         });
-    }
+    });
     coverage.languages = files
         .values()
         .map(|file| file.language.clone())
@@ -110,6 +98,98 @@ pub(crate) fn discover(
         all_files,
         git_hashes,
     }
+}
+
+enum Parsed {
+    Unsupported,
+    Failed,
+    /// The parsed file, and whether it came from the previous scan.
+    File(Box<ParsedFile>, bool),
+}
+
+/// The git hashes, content hash and parse of a file; `None` when it cannot be read.
+type Source = Option<((String, String), String, Parsed)>;
+
+fn read_source(relative: &str, path: &Path, previous: Option<&Cache>) -> Source {
+    let bytes = fs::read(path).ok()?;
+    let digest = hash(&bytes);
+    let git = crate::git_hashes(&bytes);
+    if parser::language(relative).is_none() {
+        return Some((git, digest, Parsed::Unsupported));
+    }
+    let cached = previous
+        .and_then(|cache| cache.files.get(relative))
+        .filter(|file| file.hash == digest);
+    let parsed = if let Some(cached) = cached {
+        Parsed::File(Box::new(cached.clone()), true)
+    } else {
+        std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|content| parser::parse(relative, content, digest.clone()).ok())
+            .map_or(Parsed::Failed, |file| Parsed::File(Box::new(file), false))
+    };
+    Some((git, digest, parsed))
+}
+
+/// Reads on half the cores, which leaves the rest for the app while a first scan runs.
+fn read_sources(
+    sources: &[(String, PathBuf)],
+    previous: Option<&Cache>,
+    cancelled: &dyn Fn() -> bool,
+    mut each: impl FnMut(&str, Source),
+) {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |cores| cores.get() / 2)
+        .clamp(1, 8);
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let (sender, results) = mpsc::sync_channel(workers * 4);
+        for _ in 0..workers {
+            let (sender, next) = (sender.clone(), &next);
+            scope.spawn(move || {
+                while let Some((relative, path)) = sources.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    let source = read_source(relative, path, previous);
+                    if sender.send((relative, source)).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        drop(sender);
+        // Leaving early drops the receiver, which stops the workers.
+        for (relative, source) in results {
+            if cancelled() {
+                break;
+            }
+            each(relative, source);
+        }
+    });
+}
+
+fn relative_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// Every source file's name, size and modification time, without reading the files.
+pub(crate) fn fingerprint(root: &Path, options: &AnalysisOptions) -> String {
+    let mut files: Vec<_> = source_files(root, options)
+        .flatten()
+        .filter(|entry| entry.file_type().is_some_and(|t| t.is_file()))
+        .take(options.max_files)
+        .map(|entry| {
+            let stamp = entry
+                .metadata()
+                .ok()
+                .map(|metadata| (metadata.len(), metadata.modified().ok()));
+            format!("{}\0{stamp:?}", relative_path(root, entry.path()))
+        })
+        .collect();
+    files.sort_unstable();
+    hash(files.join("\n").as_bytes())
 }
 
 fn source_files(root: &Path, options: &AnalysisOptions) -> Walk {
@@ -148,6 +228,7 @@ fn source_files(root: &Path, options: &AnalysisOptions) -> Walk {
                             | ".gradle"
                             | "Pods"
                             | ".build"
+                            | ".repos"
                     )
                 )
         })

@@ -21,6 +21,7 @@ describe("native architecture contracts", () => {
       WS_METHODS.architectureRefresh,
       WS_METHODS.architectureImpact,
       WS_METHODS.architectureSource,
+      WS_METHODS.architectureImports,
     ]) {
       expect(WsRpcGroup.requests.has(method)).toBe(true);
       expect(clientRpcRequiredScopes(method, {})).toEqual([AuthFilesystemReadScope]);

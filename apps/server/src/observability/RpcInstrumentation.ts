@@ -305,6 +305,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.architectureRefresh]: "architecture",
   [WS_METHODS.architectureImpact]: "architecture",
   [WS_METHODS.architectureSource]: "architecture",
+  [WS_METHODS.architectureImports]: "architecture",
   [WS_METHODS.workbenchGetContextPack]: "workbench",
   [WS_METHODS.workbenchRefreshContextPack]: "workbench",
   [WS_METHODS.workbenchGetHarnessHealth]: "workbench",

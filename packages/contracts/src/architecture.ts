@@ -49,6 +49,10 @@ export type ArchitectureEdge = typeof ArchitectureEdge.Type;
 export const ArchitectureSnapshot = Schema.Struct({
   version: NonNegativeInt,
   workspaceRoot: Schema.optionalKey(Schema.String),
+  /** Files at any depth, by the id of the folder that holds them. */
+  fileCounts: Schema.optionalKey(Schema.Record(Schema.String, NonNegativeInt)),
+  /** Children after this page. */
+  remaining: Schema.optionalKey(NonNegativeInt),
   sourceRevision: TrimmedNonEmptyString,
   nodes: Schema.Array(ArchitectureNode),
   edges: Schema.Array(ArchitectureEdge),
@@ -96,8 +100,26 @@ export type ArchitectureImpact = typeof ArchitectureImpact.Type;
 export const ArchitectureSnapshotInput = Schema.Struct({
   projectId: ProjectId,
   cardId: Schema.optionalKey(WorkflowCardId),
+  /** Reads this worktree instead of the project's folder; the server checks that it is one. */
+  worktreePath: Schema.optionalKey(TrimmedNonEmptyString),
   scope: Schema.optionalKey(ArchitectureRelativePath),
+  /** Returns one page of the scope's children with file counts, and no edges. */
+  nodesOnly: Schema.optionalKey(Schema.Boolean),
+  /** Children to skip, with `nodesOnly`. */
+  offset: Schema.optionalKey(NonNegativeInt),
+  /** Lets a refresh keep the last scan when no file was added, removed or written since. */
+  onlyIfChanged: Schema.optionalKey(Schema.Boolean),
 });
+export const ArchitectureImportsInput = Schema.Struct({
+  projectId: ProjectId,
+  worktreePath: Schema.optionalKey(TrimmedNonEmptyString),
+  nodeId: TrimmedNonEmptyString,
+});
+export const ArchitectureImports = Schema.Struct({
+  edges: Schema.Array(ArchitectureEdge),
+  limited: Schema.Boolean,
+});
+export type ArchitectureImports = typeof ArchitectureImports.Type;
 export const ArchitectureImpactInput = Schema.Struct({
   projectId: ProjectId,
   cardId: Schema.optionalKey(WorkflowCardId),
@@ -110,6 +132,7 @@ export const ArchitectureSourceInput = Schema.Struct({
   nodeId: TrimmedNonEmptyString,
 });
 export type ArchitectureSnapshotInput = typeof ArchitectureSnapshotInput.Type;
+export type ArchitectureImportsInput = typeof ArchitectureImportsInput.Type;
 export type ArchitectureImpactInput = typeof ArchitectureImpactInput.Type;
 export type ArchitectureSourceInput = typeof ArchitectureSourceInput.Type;
 

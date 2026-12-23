@@ -45,6 +45,7 @@ async fn architecture_rpc_and_mcp_use_the_project_service() {
         "architecture.refresh",
         "architecture.impact",
         "architecture.source",
+        "architecture.imports",
     ] {
         let parsed = WsMethod::parse(method).expect("method");
         assert_eq!(

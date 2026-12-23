@@ -72,6 +72,7 @@ import {
   FolderPlusIcon,
   KanbanIcon,
   MessageSquareDashedIcon,
+  NetworkIcon,
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
@@ -287,6 +288,7 @@ import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { selectCodeMapShown, useCodeMapLayoutStore } from "./code-map/codeMapLayout";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import {
@@ -531,6 +533,7 @@ function OpenCommandPaletteDialog(props: {
     activeThread?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
+  const codeMapShown = useCodeMapLayoutStore(selectCodeMapShown);
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
   );
@@ -1600,6 +1603,20 @@ function OpenCommandPaletteDialog(props: {
           },
         });
         if (refreshed._tag === "Failure") throw squashAtomCommandFailure(refreshed);
+      },
+    });
+  }
+
+  if (codeMapShown !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:toggle-code-map",
+      searchTerms: ["code map", "canvas", "file tree", "show", "hide", "toggle"],
+      title: codeMapShown ? gt("Hide code map") : gt("Show code map"),
+      icon: <NetworkIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "codeMap.toggle",
+      run: async () => {
+        useCodeMapLayoutStore.getState().toggle();
       },
     });
   }

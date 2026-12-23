@@ -128,6 +128,16 @@ pub const fn should_detach_dev_server(os: TargetOs) -> bool {
     policy_for(ChildProcessRole::DevServer, os).detached
 }
 
+/// Builds a background helper command that never opens a console window on Windows.
+pub fn background_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    apply_windows_spawn_flags(
+        &mut command,
+        policy_for(ChildProcessRole::Worker, TargetOs::host()),
+    );
+    command
+}
+
 /// Applies `policy` onto a `std::process::Command` (sets `CREATE_NO_WINDOW` on Windows targets).
 pub fn apply_windows_spawn_flags(command: &mut Command, policy: SpawnWindowPolicy) {
     #[cfg(windows)]

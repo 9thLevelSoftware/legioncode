@@ -26,6 +26,7 @@ pub(super) fn static_server_scope(method: &WsMethod) -> Option<EnvironmentScope>
         | WsMethod::ArchitectureRefresh
         | WsMethod::ArchitectureImpact
         | WsMethod::ArchitectureSource
+        | WsMethod::ArchitectureImports
         | WsMethod::WorkflowBoardInspectDesignSources => Some(EnvironmentScope::FilesystemRead),
 
         WsMethod::ProjectsWriteFile => Some(EnvironmentScope::FilesystemWrite),

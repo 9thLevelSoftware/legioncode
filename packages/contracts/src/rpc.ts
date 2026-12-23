@@ -10,6 +10,8 @@ import {
 import {
   ArchitectureSnapshotInput,
   ArchitectureImpactInput,
+  ArchitectureImports,
+  ArchitectureImportsInput,
   ArchitectureSourceInput,
   ArchitectureSnapshot,
   ArchitectureImpact,
@@ -1002,6 +1004,7 @@ export const WS_METHODS = {
   architectureRefresh: "architecture.refresh",
   architectureImpact: "architecture.impact",
   architectureSource: "architecture.source",
+  architectureImports: "architecture.imports",
   workbenchGetContextPack: "workbench.getContextPack",
   workbenchRefreshContextPack: "workbench.refreshContextPack",
   workbenchGetHarnessHealth: "workbench.getHarnessHealth",
@@ -3015,6 +3018,11 @@ const WsArchitectureImpactRpc = Rpc.make(WS_METHODS.architectureImpact, {
   success: ArchitectureImpact,
   error: Schema.Union([ArchitectureRequestError, EnvironmentAuthorizationError]),
 });
+const WsArchitectureImportsRpc = Rpc.make(WS_METHODS.architectureImports, {
+  payload: ArchitectureImportsInput,
+  success: ArchitectureImports,
+  error: Schema.Union([ArchitectureRequestError, EnvironmentAuthorizationError]),
+});
 const WsArchitectureSourceRpc = Rpc.make(WS_METHODS.architectureSource, {
   payload: ArchitectureSourceInput,
   success: Schema.NullOr(ArchitectureNode),
@@ -3872,6 +3880,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsArchitectureRefreshRpc,
   WsArchitectureImpactRpc,
   WsArchitectureSourceRpc,
+  WsArchitectureImportsRpc,
   WsWorkbenchGetContextPackRpc,
   WsWorkbenchRefreshContextPackRpc,
   WsWorkbenchGetHarnessHealthRpc,

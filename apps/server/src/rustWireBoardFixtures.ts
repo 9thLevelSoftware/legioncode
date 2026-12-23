@@ -98,6 +98,7 @@ export function boardParityFixtures(ctx: ParityFixtureContext): Record<string, R
     "architecture.refresh": architecture({ projectId }),
     "architecture.impact": architecture({ projectId, changedPaths: [] }),
     "architecture.source": architecture({ projectId, nodeId: "parity" }),
+    "architecture.imports": architecture({ projectId, nodeId: "parity" }),
     "workflowBoard.adoptAssessedCliDraft": board({
       draft: {
         source: { projectId },

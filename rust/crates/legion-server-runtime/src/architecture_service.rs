@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use legion_architecture::{
-    AnalysisOptions, ArchitectureImpact, ArchitectureNode, ArchitectureSnapshot,
+    AnalysisOptions, ArchitectureEdge, ArchitectureImpact, ArchitectureNode, ArchitectureSnapshot,
 };
 use legion_contracts::ids::{ProjectId, WorkflowCardId};
 use legion_persistence::project_store::find_project_by_id_or_workspace;
@@ -14,12 +14,41 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::architecture_projection;
+use crate::git_checkpoints_cli::run_git;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ArchitectureSnapshotInput {
     pub project_id: ProjectId,
     pub card_id: Option<WorkflowCardId>,
+    /// Reads this worktree of the project instead of the project's own folder.
+    pub worktree_path: Option<String>,
     pub scope: Option<String>,
+    /// Returns one page of the scope's children with file counts, and no edges.
+    #[serde(default)]
+    pub nodes_only: bool,
+    /// Children to skip, with `nodes_only`.
+    #[serde(default)]
+    pub offset: usize,
+    /// Lets a refresh keep the last scan when no file was added, removed or written since.
+    #[serde(default)]
+    pub only_if_changed: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArchitectureImportsInput {
+    pub project_id: ProjectId,
+    pub worktree_path: Option<String>,
+    pub node_id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchitectureImportsResult {
+    pub edges: Vec<ArchitectureEdge>,
+    pub limited: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -37,6 +66,10 @@ pub struct ArchitectureSnapshotResult {
     #[serde(flatten)]
     pub snapshot: ArchitectureSnapshot,
     pub workspace_root: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_counts: Option<BTreeMap<String, usize>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -126,7 +159,7 @@ impl ArchitectureService {
         cached_snapshot_cancellable(
             root,
             &self.analysis_options(root),
-            true,
+            Reuse::Never,
             self.cancellation.as_deref(),
         )
     }
@@ -135,33 +168,53 @@ impl ArchitectureService {
         &self,
         input: &ArchitectureSnapshotInput,
     ) -> Result<ArchitectureSnapshotResult, ArchitectureRequestError> {
-        self.projected_snapshot(input, true)
+        let reuse = if input.only_if_changed {
+            Reuse::Unchanged
+        } else {
+            Reuse::Never
+        };
+        self.projected_snapshot(input, reuse)
     }
 
     pub fn snapshot(
         &self,
         input: &ArchitectureSnapshotInput,
     ) -> Result<ArchitectureSnapshotResult, ArchitectureRequestError> {
-        self.projected_snapshot(input, false)
+        // The code map reads folder by folder, so it stays on one scan until it asks for a refresh.
+        let reuse = if input.nodes_only {
+            Reuse::Last
+        } else {
+            Reuse::Recent
+        };
+        self.projected_snapshot(input, reuse)
     }
 
     fn projected_snapshot(
         &self,
         input: &ArchitectureSnapshotInput,
-        force: bool,
+        reuse: Reuse,
     ) -> Result<ArchitectureSnapshotResult, ArchitectureRequestError> {
         if let Some(scope) = &input.scope {
             validate_relative_path(scope)?;
         }
-        let root = self.project_root(&input.project_id, input.card_id.as_ref())?;
+        let root = self.snapshot_root(input)?;
         let workspace_root = root.to_string_lossy().to_string();
-        let snapshot = cached_snapshot(&root, &self.analysis_options(&root), force)?;
+        let snapshot = cached_snapshot(&root, &self.analysis_options(&root), reuse)?;
+        let scope = input.scope.as_deref();
+        if input.nodes_only {
+            let page = architecture_projection::folder_page(&snapshot, scope, input.offset)?;
+            return Ok(ArchitectureSnapshotResult {
+                snapshot: page.snapshot,
+                workspace_root,
+                file_counts: Some(page.file_counts),
+                remaining: Some(page.remaining),
+            });
+        }
         Ok(ArchitectureSnapshotResult {
-            snapshot: crate::architecture_projection::project_snapshot(
-                &snapshot,
-                input.scope.as_deref(),
-            )?,
+            snapshot: architecture_projection::project_snapshot(&snapshot, scope)?,
             workspace_root,
+            file_counts: None,
+            remaining: None,
         })
     }
 
@@ -169,8 +222,8 @@ impl ArchitectureService {
         &self,
         input: &ArchitectureSnapshotInput,
     ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
-        let root = self.project_root(&input.project_id, input.card_id.as_ref())?;
-        cached_snapshot(&root, &self.analysis_options(&root), false)
+        let root = self.snapshot_root(input)?;
+        cached_snapshot(&root, &self.analysis_options(&root), Reuse::Recent)
     }
 
     fn analysis_options(&self, root: &std::path::Path) -> AnalysisOptions {
@@ -196,7 +249,7 @@ impl ArchitectureService {
         }
         let root = self.project_root(&input.project_id, input.card_id.as_ref())?;
         let options = self.analysis_options(&root);
-        let snapshot = cached_snapshot(&root, &options, false)?;
+        let snapshot = cached_snapshot(&root, &options, Reuse::Recent)?;
         let mut comparison = if let Some(baseline) = &input.baseline_revision {
             Some(
                 legion_architecture::compare_snapshot(&root, baseline, &snapshot, &options)
@@ -257,18 +310,96 @@ impl ArchitectureService {
         &self,
         input: &ArchitectureSourceInput,
     ) -> Result<Option<ArchitectureNode>, ArchitectureRequestError> {
-        if input.node_id.trim().is_empty() || input.node_id.len() > 16_384 {
-            return Err(ArchitectureRequestError::new(
-                "invalid_input",
-                "Invalid architecture node.",
-            ));
-        }
+        validate_node_id(&input.node_id)?;
         let snapshot = self.full_snapshot(&ArchitectureSnapshotInput {
             project_id: input.project_id.clone(),
             card_id: input.card_id.clone(),
+            worktree_path: None,
             scope: None,
+            nodes_only: false,
+            offset: 0,
+            only_if_changed: false,
         })?;
         Ok(legion_architecture::lookup(&snapshot, &input.node_id))
+    }
+
+    /// Resolved imports crossing the edge of one file or folder, with their real endpoints.
+    pub fn imports(
+        &self,
+        input: &ArchitectureImportsInput,
+    ) -> Result<ArchitectureImportsResult, ArchitectureRequestError> {
+        validate_node_id(&input.node_id)?;
+        let root = match &input.worktree_path {
+            Some(path) => self.worktree_root(&input.project_id, path)?,
+            None => self.project_root(&input.project_id, None)?,
+        };
+        let snapshot = cached_snapshot(&root, &self.analysis_options(&root), Reuse::Last)?;
+        Ok(architecture_projection::node_imports(
+            &snapshot,
+            &input.node_id,
+        ))
+    }
+
+    fn snapshot_root(
+        &self,
+        input: &ArchitectureSnapshotInput,
+    ) -> Result<PathBuf, ArchitectureRequestError> {
+        match (&input.worktree_path, &input.card_id) {
+            (Some(_), Some(_)) => Err(ArchitectureRequestError::new(
+                "invalid_input",
+                "Choose a worktree or a feature, not both.",
+            )),
+            (Some(path), None) => self.worktree_root(&input.project_id, path),
+            (None, card_id) => self.project_root(&input.project_id, card_id.as_ref()),
+        }
+    }
+
+    /// Accepts a folder only when one of the project's threads works in it, or git lists it as a
+    /// worktree of the project's own repository.
+    fn worktree_root(
+        &self,
+        project_id: &ProjectId,
+        path: &str,
+    ) -> Result<PathBuf, ArchitectureRequestError> {
+        let unavailable = || {
+            ArchitectureRequestError::new(
+                "invalid_input",
+                "The folder is not a worktree of this project.",
+            )
+        };
+        let project_root = self.project_root(project_id, None)?;
+        let used_by_thread = {
+            let db = self.db.lock().map_err(|error| {
+                ArchitectureRequestError::new("internal_error", error.to_string())
+            })?;
+            db.query_row(
+                "SELECT EXISTS (
+                   SELECT 1 FROM orchestration_v2_projection_threads
+                   WHERE project_id = ?1 AND deleted_at IS NULL
+                     AND json_extract(payload_json, '$.worktreePath') = ?2
+                 )",
+                [project_id.as_str(), path],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(|error| ArchitectureRequestError::new("internal_error", error.to_string()))?
+        };
+        if used_by_thread && Path::new(path).is_absolute() {
+            return canonical_directory(Path::new(path));
+        }
+        let root = Path::new(path)
+            .canonicalize()
+            .ok()
+            .filter(|root| Path::new(path).is_absolute() && root.is_dir())
+            .ok_or_else(unavailable)?;
+        let listing = run_git(&project_root, &["worktree", "list", "--porcelain"], &[])
+            .map_err(|_| unavailable())?;
+        let registered = String::from_utf8_lossy(&listing)
+            .split("\n\n")
+            // The entry of a bare repository is its git directory, not a checkout.
+            .filter(|entry| !entry.lines().any(|line| line.trim_end() == "bare"))
+            .filter_map(|entry| entry.lines().next()?.strip_prefix("worktree "))
+            .any(|listed| Path::new(listed.trim_end()).canonicalize().ok().as_ref() == Some(&root));
+        registered.then_some(root).ok_or_else(unavailable)
     }
 
     pub(crate) fn project_root(
@@ -311,17 +442,31 @@ impl ArchitectureService {
                 PathBuf::from(project.workspace_root)
             }
         };
-        let root = workspace_root
-            .canonicalize()
-            .map_err(|error| ArchitectureRequestError::new("analysis_failed", error.to_string()))?;
-        if !root.is_dir() {
-            return Err(ArchitectureRequestError::new(
-                "analysis_failed",
-                "The project directory is unavailable.",
-            ));
-        }
-        Ok(root)
+        canonical_directory(&workspace_root)
     }
+}
+
+fn canonical_directory(path: &Path) -> Result<PathBuf, ArchitectureRequestError> {
+    let root = path
+        .canonicalize()
+        .map_err(|error| ArchitectureRequestError::new("analysis_failed", error.to_string()))?;
+    if !root.is_dir() {
+        return Err(ArchitectureRequestError::new(
+            "analysis_failed",
+            "The project directory is unavailable.",
+        ));
+    }
+    Ok(root)
+}
+
+fn validate_node_id(node_id: &str) -> Result<(), ArchitectureRequestError> {
+    if node_id.trim().is_empty() || node_id.len() > 16_384 {
+        return Err(ArchitectureRequestError::new(
+            "invalid_input",
+            "Invalid architecture node.",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_relative_path(path: &str) -> Result<(), ArchitectureRequestError> {
@@ -340,13 +485,35 @@ fn validate_relative_path(path: &str) -> Result<(), ArchitectureRequestError> {
     Ok(())
 }
 
+/// Which earlier scan answers a request instead of a new one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reuse {
+    /// The last one, whatever its age.
+    Last,
+    /// One from the last 30 seconds.
+    Recent,
+    /// The last one, if no source file changed since.
+    Unchanged,
+    /// Only one that started after the request did.
+    Never,
+}
+
 struct CachedSnapshot {
     snapshot: Arc<ArchitectureSnapshot>,
+    /// Taken before the scan, so a file written while it ran counts as changed.
+    fingerprint: String,
     captured: Instant,
 }
 
 type SnapshotKey = (PathBuf, Option<PathBuf>);
-type RootSnapshot = Arc<Mutex<Option<CachedSnapshot>>>;
+type RootSnapshot = Arc<RootState>;
+
+#[derive(Default)]
+struct RootState {
+    /// Held for a whole scan, so `latest` stays readable meanwhile.
+    scan: Mutex<()>,
+    latest: Mutex<Option<CachedSnapshot>>,
+}
 
 fn root_snapshot(key: SnapshotKey) -> Result<RootSnapshot, ArchitectureRequestError> {
     static SNAPSHOTS: OnceLock<Mutex<BTreeMap<SnapshotKey, RootSnapshot>>> = OnceLock::new();
@@ -359,7 +526,7 @@ fn root_snapshot(key: SnapshotKey) -> Result<RootSnapshot, ArchitectureRequestEr
             .iter()
             .filter(|(_, value)| Arc::strong_count(value) == 1)
             .filter_map(|(key, value)| {
-                value.try_lock().ok().map(|cached| {
+                value.latest.try_lock().ok().map(|cached| {
                     (
                         key.clone(),
                         cached.as_ref().map(|snapshot| snapshot.captured),
@@ -375,22 +542,22 @@ fn root_snapshot(key: SnapshotKey) -> Result<RootSnapshot, ArchitectureRequestEr
     Ok(Arc::clone(
         roots
             .entry(key)
-            .or_insert_with(|| Arc::new(Mutex::new(None))),
+            .or_insert_with(|| Arc::new(RootState::default())),
     ))
 }
 
 fn cached_snapshot(
     root: &Path,
     options: &AnalysisOptions,
-    force: bool,
+    reuse: Reuse,
 ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
-    cached_snapshot_cancellable(root, options, force, None)
+    cached_snapshot_cancellable(root, options, reuse, None)
 }
 
 fn cached_snapshot_cancellable(
     root: &Path,
     options: &AnalysisOptions,
-    force: bool,
+    reuse: Reuse,
     cancellation: Option<&AtomicBool>,
 ) -> Result<Arc<ArchitectureSnapshot>, ArchitectureRequestError> {
     let requested = Instant::now();
@@ -402,7 +569,20 @@ fn cached_snapshot_cancellable(
         ));
     }
     let state = root_snapshot((root.to_path_buf(), options.cache_dir.clone()))?;
-    let mut cached = state
+    let latest = || {
+        state
+            .latest
+            .lock()
+            .map_err(|error| ArchitectureRequestError::new("internal_error", error.to_string()))
+    };
+    // Answered without the scan lock, so the map stays usable while a rescan runs.
+    if reuse == Reuse::Last
+        && let Some(last) = latest()?.as_ref()
+    {
+        return Ok(Arc::clone(&last.snapshot));
+    }
+    let _scan = state
+        .scan
         .lock()
         .map_err(|error| ArchitectureRequestError::new("internal_error", error.to_string()))?;
     if cancelled() {
@@ -411,19 +591,34 @@ fn cached_snapshot_cancellable(
             "Architecture analysis was cancelled",
         ));
     }
-    if let Some(snapshot) = cached.as_ref()
-        && ((!force && snapshot.captured.elapsed() < Duration::from_secs(30))
-            || snapshot.captured >= requested)
+    if let Some(last) = latest()?.as_ref()
+        && (last.captured >= requested
+            || match reuse {
+                Reuse::Last => true,
+                Reuse::Recent => last.captured.elapsed() < Duration::from_secs(30),
+                Reuse::Unchanged | Reuse::Never => false,
+            })
     {
-        return Ok(Arc::clone(&snapshot.snapshot));
+        return Ok(Arc::clone(&last.snapshot));
+    }
+    // From the start, because a check asked for during a scan must see files written since then.
+    let captured = Instant::now();
+    let fingerprint = legion_architecture::source_fingerprint(root, options)
+        .map_err(|error| ArchitectureRequestError::new("analysis_failed", error.to_string()))?;
+    if reuse == Reuse::Unchanged
+        && let Some(last) = latest()?.as_ref()
+        && last.fingerprint == fingerprint
+    {
+        return Ok(Arc::clone(&last.snapshot));
     }
     let snapshot = Arc::new(
         legion_architecture::analyze_with_cancellation(root, options, &cancelled)
             .map_err(|error| ArchitectureRequestError::new("analysis_failed", error.to_string()))?,
     );
-    *cached = Some(CachedSnapshot {
+    *latest()? = Some(CachedSnapshot {
         snapshot: Arc::clone(&snapshot),
-        captured: Instant::now(),
+        fingerprint,
+        captured,
     });
     Ok(snapshot)
 }
@@ -435,12 +630,14 @@ mod cache_tests {
     fn workspace_analysis_locks_are_independent() -> Result<(), Box<dyn std::error::Error>> {
         let temporary = tempfile::tempdir()?;
         let first = root_snapshot((temporary.path().join("first"), None)).map_err(|e| e.message)?;
-        let locked = first.lock().map_err(|_| "first lock")?;
+        let locked = first.scan.lock().map_err(|_| "first lock")?;
         let same = root_snapshot((temporary.path().join("first"), None)).map_err(|e| e.message)?;
         assert!(Arc::ptr_eq(&first, &same));
         let second =
             root_snapshot((temporary.path().join("second"), None)).map_err(|e| e.message)?;
-        assert!(second.try_lock().is_ok());
+        assert!(second.scan.try_lock().is_ok());
+        // A running scan must not block readers of the last one.
+        assert!(first.latest.try_lock().is_ok());
         drop(locked);
         Ok(())
     }

@@ -105,14 +105,20 @@ async fn live_fixture_codex_disables_discovered_mcp_and_reads_final_message() {
     if cfg!(windows) {
         std::fs::write(&shim, format!("@node \"{script}\" %*\r\n")).expect("fixture shim");
     } else {
-        std::fs::write(&shim, format!("#!/bin/sh\nexec node \"{script}\" \"$@\"\n"))
-            .expect("fixture shim");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700))
-                .expect("executable shim");
-        }
+        // Linux refuses to run a file open for writing, and a test forking on another thread can
+        // inherit that handle. `install` writes the script outside this process.
+        let source = directory.path().join("provider.txt");
+        std::fs::write(
+            &source,
+            format!("#!/bin/sh\nexec node \"{script}\" \"$@\"\n"),
+        )
+        .expect("fixture shim");
+        let installed = std::process::Command::new("install")
+            .args(["-m", "700"])
+            .args([&source, &shim])
+            .status()
+            .expect("install shim");
+        assert!(installed.success());
     }
     spec.executable = shim.to_string_lossy().into_owned();
     spec.args.clear();

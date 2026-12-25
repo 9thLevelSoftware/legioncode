@@ -150,7 +150,7 @@ async fn native_codex_scopes_managed_spec_credentials_to_one_child_and_retires_t
             } else {
                 "No managed credentials"
             }),
-            "Expected scoped child marker missing"
+            "Expected scoped child marker missing: {thread}"
         );
         assert!(!payload.contains("legion-managed-spec-v1."));
         if thread == "managed-error" {

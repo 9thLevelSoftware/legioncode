@@ -78,7 +78,7 @@ A feature panel above the composer shows the draft. Choose **Approve spec**, or 
 
 - The card works in the checkout the chat uses. If the chat has its own worktree, drafts are saved there. No new worktree is created while you plan.
 - A chat plans one feature at a time. Once the feature ships or its card is archived, the same chat can start another. To start another sooner, choose **Unlink from this chat**. The card and its drafts stay on the board.
-- **Workflows** must be on, and your session needs permission to operate the board. The agent can create features in the **Delegate** and **Automate** [autonomy modes](#set-autonomy-modes). New projects use **Delegate**.
+- **Workflows** must be on, and your session needs permission to operate the board. The agent can't create or draft features in a project set to the **Manual** or **Assist** [autonomy mode](#set-autonomy-modes).
 - With another provider, or on mobile, create and approve features on the board.
 
 ## Spec

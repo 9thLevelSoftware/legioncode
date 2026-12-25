@@ -70,6 +70,17 @@ Review and save the affected drafts in their editors. Save Spec before Plan and 
 
 Choose **Board view** to use the four columns, completed shelf and card history. Drag between columns or use **Alt+ArrowRight** to advance and **Alt+ArrowLeft** to return work for revision. Choose **Map view** to go back.
 
+## Plan a feature from a chat
+
+In a Codex chat on web or desktop, ask the agent to plan a feature, for example "Plan a feature that exports the table as CSV". The agent creates a card, asks what it needs to know, and drafts the Spec in the same chat. Ordinary questions and requests to change code stay ordinary chat.
+
+A feature panel above the composer shows the draft. Choose **Approve spec**, or **Ask for changes** and describe them in your next message. After approving the Spec, choose **Draft the plan**, then review and choose **Approve plan**. An approval covers only the version you see. If the draft changes first, the panel shows the new version and asks you to check it again. Run, review, and ship the feature from its card on the board.
+
+- The card works in the checkout the chat uses. If the chat has its own worktree, drafts are saved there. No new worktree is created while you plan.
+- A chat plans one feature at a time. Once the feature ships or its card is archived, the same chat can start another. To start another sooner, choose **Unlink from this chat**. The card and its drafts stay on the board.
+- **Workflows** must be on, and your session needs permission to operate the board. The agent can create features in the **Delegate** and **Automate** [autonomy modes](#set-autonomy-modes). New projects use **Delegate**.
+- With another provider, or on mobile, create and approve features on the board.
+
 ## Spec
 
 Click **New feature** (**New card** in Board view) to start from **Start from idea**, **Import brief file**, or **Investigate codebase**. Choose an **Intake goal**, **Assistance mode**, optional HTML wireframes, and default launch settings. For a bounded fix, choose **Maintenance** and describe the reproduction, expected behavior, and acceptance check. The intake focuses on verification you still need to define.

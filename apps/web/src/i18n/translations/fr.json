@@ -3614,6 +3614,8 @@
   "68b8e96746e49204": "Le plan ne contient pas encore de tâches.",
   "1254d94b0d97616d": "Questions non résolues",
   "373c8b2af059c3e8": "Le plan est approuvé. Exécutez, relisez et livrez la fonctionnalité sur le tableau.",
+  "bd89e20cf906eb72": "L’agent s’est arrêté sans enregistrer de spécification. Répondez à ses questions dans le chat ou réessayez.",
+  "35bebb49231cdc94": "L’agent s’est arrêté sans enregistrer de plan. Répondez à ses questions dans le chat ou réessayez.",
   "7d00fdf1a02d1934": "Cette étape est en cours de rédaction dans son propre fil. Ouvrez le tableau pour la suivre.",
   "cff1353766f540fd": "Seul un chat Codex peut rédiger ici. Continuez sur le tableau.",
   "c08965e3aa6b7dba": "Ce brouillon n'est pas encore assez complet pour être approuvé.",
@@ -3625,6 +3627,21 @@
   "2ef8bdcfc95876ac": "Dissocier de ce chat",
   "fa9ef90978d5f7b7": "Les notes de conception et les autres détails se trouvent sur le tableau.",
   "aefbd88076ea1496": "Vous pourrez approuver lorsque l'agent aura terminé sa réponse.",
+  "9cbfd2ce9971e8c4": "La dernière réponse s’est arrêtée car vous avez atteint votre limite d’utilisation. Le brouillon ci-dessus est toujours enregistré.",
+  "b9e0f90d3bef2ac2": "La dernière réponse s’est arrêtée à cause d’une erreur. Le brouillon ci-dessus est toujours enregistré.",
+  "6c3e7ae033d1eda6": "La spécification n’a pas été rédigée car vous avez atteint votre limite d’utilisation.",
+  "b1ca8ff9490e660c": "Le plan n’a pas été rédigé car vous avez atteint votre limite d’utilisation.",
+  "03eb1652f263937c": "La rédaction de la spécification s’est arrêtée à cause d’une erreur.",
+  "059418b326585a5c": "La rédaction du plan s’est arrêtée à cause d’une erreur.",
+  "b8d41fda5b79e37d": [
+    "Le fournisseur indique de réessayer à partir de : ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
   "907b69c8a7f51573": "Critères d'acceptation",
   "09b62b4505a4a441": "Non applicable lorsque",
   "8fd62da3c59a4e87": "Aucun pour le moment.",

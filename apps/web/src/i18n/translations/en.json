@@ -3614,6 +3614,8 @@
   "68b8e96746e49204": "The plan has no tasks yet.",
   "1254d94b0d97616d": "Unresolved questions",
   "373c8b2af059c3e8": "The plan is approved. Run, review, and ship the feature on the board.",
+  "bd89e20cf906eb72": "The agent stopped without saving a spec. Answer its questions in the chat, or try again.",
+  "35bebb49231cdc94": "The agent stopped without saving a plan. Answer its questions in the chat, or try again.",
   "7d00fdf1a02d1934": "This stage is being drafted in its own thread. Open the board to follow it.",
   "cff1353766f540fd": "Only a Codex chat can draft here. Continue on the board.",
   "c08965e3aa6b7dba": "This draft is not complete enough to approve yet.",
@@ -3625,6 +3627,21 @@
   "2ef8bdcfc95876ac": "Unlink from this chat",
   "fa9ef90978d5f7b7": "Design notes and other details are on the board.",
   "aefbd88076ea1496": "You can approve when the agent finishes its reply.",
+  "9cbfd2ce9971e8c4": "The last reply stopped because you reached your usage limit. The draft above is still saved.",
+  "b9e0f90d3bef2ac2": "The last reply stopped because of an error. The draft above is still saved.",
+  "6c3e7ae033d1eda6": "The spec was not drafted because you reached your usage limit.",
+  "b1ca8ff9490e660c": "The plan was not drafted because you reached your usage limit.",
+  "03eb1652f263937c": "The spec draft stopped because of an error.",
+  "059418b326585a5c": "The plan draft stopped because of an error.",
+  "b8d41fda5b79e37d": [
+    "The provider says to try again at ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
   "907b69c8a7f51573": "Acceptance criteria",
   "09b62b4505a4a441": "Not applicable when",
   "8fd62da3c59a4e87": "None yet.",

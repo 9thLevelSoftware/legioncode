@@ -122,6 +122,10 @@ impl Chat {
         Ok(())
     }
     pub(super) fn finish_turn(&self) -> Result {
+        self.end_turn("completed", None)
+    }
+    /// Ends the running turn the way the runtime records it, with the provider's error if any.
+    pub(super) fn end_turn(&self, status: &str, error: Option<&str>) -> Result {
         let conn = self
             .server
             .orchestrator
@@ -129,9 +133,24 @@ impl Chat {
             .db()
             .lock()
             .map_err(|_| "database lock")?;
-        conn.execute_batch(
-            "UPDATE orchestration_v2_projection_runs SET status='completed',
-               payload_json=json_set(payload_json,'$.status','completed');",
+        let now = legion_server_runtime::utc_now_iso();
+        if let Some(message) = error {
+            conn.execute(
+                "INSERT INTO orchestration_v2_projection_turn_items (
+                   turn_item_id, thread_id, run_id, ordinal, type, status, updated_at,
+                   payload_json, inline_work_output)
+                 SELECT 'item-error-' || run_id, thread_id, run_id, 1000 + ordinal, 'error',
+                   'failed', ?1, json_object('type', 'error', 'failure', json_object('message', ?2)), 0
+                 FROM orchestration_v2_projection_runs
+                 WHERE status NOT IN ('completed', 'failed')",
+                [&now, message],
+            )?;
+        }
+        conn.execute(
+            "UPDATE orchestration_v2_projection_runs SET status=?1, completed_at=?2,
+               payload_json=json_set(payload_json,'$.status',?1,'$.completedAt',?2)
+             WHERE status NOT IN ('completed', 'failed')",
+            [status, &now],
         )?;
         let broker = self.server.managed_test_broker.as_ref().ok_or("broker")?;
         broker.end_turn_for_tests(&conn, "chat")?;

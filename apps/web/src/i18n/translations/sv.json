@@ -3614,6 +3614,8 @@
   "68b8e96746e49204": "Planen har inga uppgifter ännu.",
   "1254d94b0d97616d": "Olösta frågor",
   "373c8b2af059c3e8": "Planen är godkänd. Kör, granska och leverera funktionen på tavlan.",
+  "bd89e20cf906eb72": "Agenten slutade utan att spara en specifikation. Svara på dess frågor i chatten eller försök igen.",
+  "35bebb49231cdc94": "Agenten slutade utan att spara en plan. Svara på dess frågor i chatten eller försök igen.",
   "7d00fdf1a02d1934": "Det här steget skrivs i en egen tråd. Öppna tavlan för att följa det.",
   "cff1353766f540fd": "Bara en Codex-chatt kan skriva utkast här. Fortsätt på tavlan.",
   "c08965e3aa6b7dba": "Utkastet är inte tillräckligt komplett för att godkännas ännu.",
@@ -3625,6 +3627,21 @@
   "2ef8bdcfc95876ac": "Ta bort länken till den här chatten",
   "fa9ef90978d5f7b7": "Designanteckningar och andra detaljer finns på tavlan.",
   "aefbd88076ea1496": "Du kan godkänna när agenten har svarat klart.",
+  "9cbfd2ce9971e8c4": "Det senaste svaret avbröts eftersom du har nått din användningsgräns. Utkastet ovan är fortfarande sparat.",
+  "b9e0f90d3bef2ac2": "Det senaste svaret avbröts på grund av ett fel. Utkastet ovan är fortfarande sparat.",
+  "6c3e7ae033d1eda6": "Specifikationen skrevs inte eftersom du har nått din användningsgräns.",
+  "b1ca8ff9490e660c": "Planen skrevs inte eftersom du har nått din användningsgräns.",
+  "03eb1652f263937c": "Specifikationsutkastet stoppades på grund av ett fel.",
+  "059418b326585a5c": "Planutkastet stoppades på grund av ett fel.",
+  "b8d41fda5b79e37d": [
+    "Leverantören anger att du kan försöka igen: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
   "907b69c8a7f51573": "Acceptanskriterier",
   "09b62b4505a4a441": "Ej tillämpligt när",
   "8fd62da3c59a4e87": "Inga ännu.",

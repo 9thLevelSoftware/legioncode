@@ -29,9 +29,11 @@ import { formatArgvTokens } from "../workflow-board/workflowBoard.logic";
 import {
   chatFeatureCard,
   chatFeatureView,
+  endedWithoutDraft,
   isOutdatedApproval,
   planApprovalInput,
   specApprovalInput,
+  type ChatFeatureFailure,
 } from "./chatFeature.logic";
 
 interface ChatFeatureProps {
@@ -40,6 +42,7 @@ interface ChatFeatureProps {
   readonly threadId: ThreadId;
   readonly codexChat: boolean;
   readonly working: boolean;
+  readonly lastTurnEndedAt: string | null;
   readonly onAskForChanges: () => void;
 }
 
@@ -76,6 +79,7 @@ function ChatFeature({
   threadId,
   codexChat,
   working,
+  lastTurnEndedAt,
   onAskForChanges,
 }: ChatFeatureProps & { readonly card: WorkflowCardDetail }) {
   const gt = useGT();
@@ -150,7 +154,9 @@ function ChatFeature({
     );
   };
 
-  const canDraftHere = codexChat && canStart && view.draftingIn === null;
+  const stoppedWithoutDraft = endedWithoutDraft(view, lastTurnEndedAt, working);
+  const canDraftHere = codexChat && canStart && (view.draftingIn === null || stoppedWithoutDraft);
+  const tryAgain = view.failure !== null || stoppedWithoutDraft;
   return (
     <Collapsible
       open={open}
@@ -188,7 +194,7 @@ function ChatFeature({
               <SpecSummary card={card} drafted={view.drafted} />
             ) : view.phase === "plan" && !view.drafted ? (
               <p className="text-muted-foreground">
-                {view.draftingIn === null ? (
+                {view.draftingIn === null && view.failure === null ? (
                   <T>The spec is approved. Next, draft the plan.</T>
                 ) : (
                   <T>The plan has no tasks yet.</T>
@@ -221,6 +227,23 @@ function ChatFeature({
             </p>
           ) : (
             <>
+              {view.failure !== null ? (
+                <DraftFailure isSpec={isSpec} drafted={view.drafted} failure={view.failure} />
+              ) : stoppedWithoutDraft ? (
+                <p role="status" className="text-muted-foreground">
+                  {isSpec ? (
+                    <T>
+                      The agent stopped without saving a spec. Answer its questions in the chat, or
+                      try again.
+                    </T>
+                  ) : (
+                    <T>
+                      The agent stopped without saving a plan. Answer its questions in the chat, or
+                      try again.
+                    </T>
+                  )}
+                </p>
+              ) : null}
               {view.draftingIn === "board" ? (
                 <p className="text-muted-foreground">
                   <T>This stage is being drafted in its own thread. Open the board to follow it.</T>
@@ -251,7 +274,13 @@ function ChatFeature({
                     disabled={working || pending}
                     onClick={() => void draft()}
                   >
-                    {isSpec ? <T>Draft the spec</T> : <T>Draft the plan</T>}
+                    {tryAgain ? (
+                      <T>Try again</T>
+                    ) : isSpec ? (
+                      <T>Draft the spec</T>
+                    ) : (
+                      <T>Draft the plan</T>
+                    )}
                   </Button>
                 ) : null}
                 {view.drafted && view.draftingIn === "chat" && canOperate ? (
@@ -285,6 +314,52 @@ function ChatFeature({
         </div>
       </CollapsiblePanel>
     </Collapsible>
+  );
+}
+
+function DraftFailure({
+  isSpec,
+  drafted,
+  failure,
+}: {
+  readonly isSpec: boolean;
+  readonly drafted: boolean;
+  readonly failure: ChatFeatureFailure;
+}) {
+  return (
+    <div role="status" className="grid gap-1">
+      <p className="text-destructive">
+        {drafted ? (
+          failure.usageLimit ? (
+            <T>
+              The last reply stopped because you reached your usage limit. The draft above is still
+              saved.
+            </T>
+          ) : (
+            <T>The last reply stopped because of an error. The draft above is still saved.</T>
+          )
+        ) : failure.usageLimit ? (
+          isSpec ? (
+            <T>The spec was not drafted because you reached your usage limit.</T>
+          ) : (
+            <T>The plan was not drafted because you reached your usage limit.</T>
+          )
+        ) : isSpec ? (
+          <T>The spec draft stopped because of an error.</T>
+        ) : (
+          <T>The plan draft stopped because of an error.</T>
+        )}
+      </p>
+      {failure.retryAt !== null ? (
+        <p>
+          <T>
+            The provider says to try again at <Var>{failure.retryAt}</Var>.
+          </T>
+        </p>
+      ) : failure.message !== null ? (
+        <p className="break-words text-muted-foreground">{failure.message}</p>
+      ) : null}
+    </div>
   );
 }
 

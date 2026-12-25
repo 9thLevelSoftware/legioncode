@@ -3614,6 +3614,8 @@
   "68b8e96746e49204": "El plan aún no tiene tareas.",
   "1254d94b0d97616d": "Preguntas sin resolver",
   "373c8b2af059c3e8": "El plan está aprobado. Ejecuta, revisa y entrega la función en el tablero.",
+  "bd89e20cf906eb72": "El agente se detuvo sin guardar una especificación. Responde a sus preguntas en el chat o inténtalo de nuevo.",
+  "35bebb49231cdc94": "El agente se detuvo sin guardar un plan. Responde a sus preguntas en el chat o inténtalo de nuevo.",
   "7d00fdf1a02d1934": "Esta etapa se está redactando en su propio hilo. Abre el tablero para seguirla.",
   "cff1353766f540fd": "Solo un chat de Codex puede redactar aquí. Continúa en el tablero.",
   "c08965e3aa6b7dba": "Este borrador aún no está lo bastante completo para aprobarlo.",
@@ -3625,6 +3627,21 @@
   "2ef8bdcfc95876ac": "Desvincular de este chat",
   "fa9ef90978d5f7b7": "Las notas de diseño y otros detalles están en el tablero.",
   "aefbd88076ea1496": "Puedes aprobar cuando el agente termine su respuesta.",
+  "9cbfd2ce9971e8c4": "La última respuesta se detuvo porque alcanzaste tu límite de uso. El borrador de arriba sigue guardado.",
+  "b9e0f90d3bef2ac2": "La última respuesta se detuvo por un error. El borrador de arriba sigue guardado.",
+  "6c3e7ae033d1eda6": "La especificación no se redactó porque alcanzaste tu límite de uso.",
+  "b1ca8ff9490e660c": "El plan no se redactó porque alcanzaste tu límite de uso.",
+  "03eb1652f263937c": "El borrador de la especificación se detuvo por un error.",
+  "059418b326585a5c": "El borrador del plan se detuvo por un error.",
+  "b8d41fda5b79e37d": [
+    "El proveedor indica que lo intentes de nuevo a partir de: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
   "907b69c8a7f51573": "Criterios de aceptación",
   "09b62b4505a4a441": "No se aplica cuando",
   "8fd62da3c59a4e87": "Ninguno todavía.",

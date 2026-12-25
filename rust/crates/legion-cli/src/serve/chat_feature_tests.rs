@@ -1,4 +1,5 @@
 //! A feature planned from an ordinary chat, through the server's own message and tool routes.
+mod failed_stage;
 mod support;
 
 use legion_protocol::rpc_codec::RpcExit;

@@ -3615,6 +3615,8 @@
   "68b8e96746e49204": "Der Plan enthält noch keine Aufgaben.",
   "1254d94b0d97616d": "Offene Fragen",
   "373c8b2af059c3e8": "Der Plan ist freigegeben. Führen Sie die Funktion auf dem Board aus, prüfen und liefern Sie sie dort.",
+  "bd89e20cf906eb72": "Der Agent hat aufgehört, ohne eine Spec zu speichern. Beantworte seine Fragen im Chat oder versuche es erneut.",
+  "35bebb49231cdc94": "Der Agent hat aufgehört, ohne einen Plan zu speichern. Beantworte seine Fragen im Chat oder versuche es erneut.",
   "7d00fdf1a02d1934": "Diese Phase wird in einem eigenen Thread entworfen. Öffnen Sie das Board, um sie zu verfolgen.",
   "cff1353766f540fd": "Nur ein Codex-Chat kann hier Entwürfe erstellen. Fahren Sie auf dem Board fort.",
   "c08965e3aa6b7dba": "Dieser Entwurf ist noch nicht vollständig genug für eine Freigabe.",
@@ -3626,6 +3628,21 @@
   "2ef8bdcfc95876ac": "Verknüpfung mit diesem Chat aufheben",
   "fa9ef90978d5f7b7": "Entwurfsnotizen und weitere Details findest du auf dem Board.",
   "aefbd88076ea1496": "Sie können freigeben, sobald der Agent seine Antwort beendet hat.",
+  "9cbfd2ce9971e8c4": "Die letzte Antwort wurde abgebrochen, weil dein Nutzungslimit erreicht ist. Der Entwurf oben ist weiterhin gespeichert.",
+  "b9e0f90d3bef2ac2": "Die letzte Antwort wurde wegen eines Fehlers abgebrochen. Der Entwurf oben ist weiterhin gespeichert.",
+  "6c3e7ae033d1eda6": "Die Spec wurde nicht entworfen, weil dein Nutzungslimit erreicht ist.",
+  "b1ca8ff9490e660c": "Der Plan wurde nicht entworfen, weil dein Nutzungslimit erreicht ist.",
+  "03eb1652f263937c": "Der Spec-Entwurf wurde wegen eines Fehlers abgebrochen.",
+  "059418b326585a5c": "Der Planentwurf wurde wegen eines Fehlers abgebrochen.",
+  "b8d41fda5b79e37d": [
+    "Laut Anbieter kannst du es ab ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " erneut versuchen."
+  ],
   "907b69c8a7f51573": "Akzeptanzkriterien",
   "09b62b4505a4a441": "Nicht zutreffend, wenn",
   "8fd62da3c59a4e87": "Noch keine.",

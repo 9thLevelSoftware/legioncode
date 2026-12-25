@@ -22,6 +22,7 @@ use std::{
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 #[path = "managed_codex_support/readiness.rs"]
 mod readiness;
+mod turn_clock;
 const MOCK: &str = r##"
 use std::{env,io::{self,BufRead,Write}};
 fn emit(text:&str){println!("{text}");io::stdout().flush().expect("flush");}
@@ -116,6 +117,7 @@ async fn native_codex_scopes_managed_spec_credentials_to_one_child_and_retires_t
         orch.dispatch_command(&create(thread)?, "2026-11-20T00:00:01.000Z")
             .await?;
         worker.drain().await?;
+        turn_clock::assert_turn_times(&orch, &ThreadId::new(thread)?)?;
         let conn = db.lock().map_err(|_| "DB lock")?;
         let payload:String=conn.query_row("SELECT group_concat(payload_json,char(10)) FROM orchestration_events WHERE aggregate_kind='thread' AND stream_id=?1",[thread],|row|row.get(0))?;
         assert!(

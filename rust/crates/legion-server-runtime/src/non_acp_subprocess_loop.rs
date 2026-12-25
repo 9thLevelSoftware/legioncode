@@ -323,12 +323,13 @@ pub(crate) fn finalize_non_acp_turn(
             Some(format_error_with_stderr(&base, stderr_capture)),
         )
     };
+    let finished_at = crate::outbox_state::utc_now_iso();
     let finish_events = ctx.build_finish_events_with_error(
         &input.run,
         input.attempt.as_ref(),
         final_status,
         failure_note.as_deref(),
-        &input.now_iso,
+        &finished_at,
     )?;
     let mut followups = Vec::new();
     if final_status == RunStatus::Completed {
@@ -361,7 +362,7 @@ pub(crate) fn finalize_non_acp_turn(
         sink,
         &input.run.thread_id,
         "runtime.non-acp.turn-finished",
-        &input.now_iso,
+        &finished_at,
         finish_events,
         followups,
     )?;

@@ -1,6 +1,7 @@
 //! Stage 8 Wave T1 end-to-end live integration tests for `legion-server-runtime`.
 
 mod stage8_runtime;
+mod turn_clock;
 
 #[tokio::test]
 async fn non_acp_codex_and_claude_subprocesses_stream_steer_and_approve()

@@ -316,7 +316,9 @@ impl TurnEmitContext {
         let mut updated_run = run.clone();
         updated_run.status = final_status;
         updated_run.provider_thread_id = Some(self.provider_thread_id.clone());
-        updated_run.started_at = Some(self.started_at.clone());
+        updated_run
+            .started_at
+            .get_or_insert_with(|| self.started_at.clone());
         updated_run.completed_at = Some(now_iso.to_owned());
 
         events.push(self.wrap_event(now_iso, DomainEventPayload::ProviderTurnUpdated(p_turn))?);
@@ -346,7 +348,7 @@ impl TurnEmitContext {
                 },
             )?);
         }
-        let node = self.build_execution_node(status_str, Some(now_iso), Some(now_iso));
+        let node = self.build_execution_node(status_str, Some(&self.started_at), Some(now_iso));
         events.push(self.wrap_event(now_iso, DomainEventPayload::NodeUpdated(node))?);
         events.push(self.wrap_event(
             now_iso,

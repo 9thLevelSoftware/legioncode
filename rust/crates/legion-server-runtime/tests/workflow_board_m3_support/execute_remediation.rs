@@ -357,9 +357,12 @@ async fn assert_post_review_capture_freshness(
             card_id: cid.clone(),
             project_id: None,
         })?;
+        let report = fresh.review_report.ok_or("review")?;
         assert_eq!(
-            fresh.review_report.ok_or("review")?.verdict,
-            Some(WorkflowBoardReviewVerdict::Pass)
+            report.verdict,
+            Some(WorkflowBoardReviewVerdict::Pass),
+            "{mode}: {:?}",
+            report.summary
         );
         {
             let conn = orch.sink().db().lock().map_err(|_| "db lock")?;

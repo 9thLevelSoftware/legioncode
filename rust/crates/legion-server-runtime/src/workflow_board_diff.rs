@@ -32,6 +32,9 @@ use crate::workflow_board_snapshot::{
 };
 use crate::workflow_board_types::{db_lock_err, internal, map_repo_err};
 
+#[path = "workflow_board_diff_line_endings.rs"]
+mod line_endings;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct WorktreeBaseline {
@@ -255,6 +258,10 @@ pub(crate) fn get_card_diff_impl(
         .map(|f| format!("{}:{}:{}", f.path, f.additions, f.deletions))
         .collect::<Vec<_>>()
         .join("\n");
+    // After the signature: acceptance receipts record it, and it counts the lines on disk.
+    if let Some(head) = head_sha.as_deref() {
+        line_endings::show_as_git_stores(&ws_root, head, &mut entries);
+    }
 
     Ok(WorkflowBoardGetCardDiffResult {
         card_id: WorkflowCardId::new(card_id).map_err(|e| internal(e.to_string()))?,

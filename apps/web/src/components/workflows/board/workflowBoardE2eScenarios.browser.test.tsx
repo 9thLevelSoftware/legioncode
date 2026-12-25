@@ -1680,54 +1680,52 @@ describe("E2E-M5 Tier 3 web browser pairwise combinations", () => {
 });
 
 describe("E2E-M5 Tier 4 real-world browser scenarios", () => {
-  it("[T4-W-01] Scenario 1 (Web): Labs workflows toggle + CommandPalette deferred search -> M1 handoff across restart", async () => {
-    {
-      using _env = setupBoardAppEnvironment({
-        workflowsEnabled: false,
-        projectWorkflowBoard: true,
-      });
-      using _settings = answerRpc(
-        WS_METHODS.serverUpdateSettings,
-        (input: { readonly patch?: { readonly workflowsEnabled?: boolean } }) => {
-          expect(input.patch?.workflowsEnabled).toBe(true);
-          boardEnvState.workflowsEnabled = true;
-          boardEnvState.emitConfigSnapshot();
-          return Effect.succeed({ settings: { workflowsEnabled: true } });
-        },
-      );
-      await using _labsScreen = await mountBoardAppAt("/settings/labs");
-      const workflowsToggle = page.getByRole("switch", { name: "Workflows" });
-      await expect.element(workflowsToggle).toBeVisible();
-      await expect.element(workflowsToggle).toHaveAttribute("aria-checked", "false");
-      await expect
-        .element(page.getByRole("dialog", { name: "Settings", exact: true }))
-        .toHaveFocus();
-      await focusControl(workflowsToggle);
-      await userEvent.keyboard(" ");
-      await expect.element(workflowsToggle).toHaveAttribute("aria-checked", "true");
-    }
+  it("[T4-W-01] Scenario 1 (Web): Labs workflows toggle", async () => {
+    using _env = setupBoardAppEnvironment({
+      workflowsEnabled: false,
+      projectWorkflowBoard: true,
+    });
+    using _settings = answerRpc(
+      WS_METHODS.serverUpdateSettings,
+      (input: { readonly patch?: { readonly workflowsEnabled?: boolean } }) => {
+        expect(input.patch?.workflowsEnabled).toBe(true);
+        boardEnvState.workflowsEnabled = true;
+        boardEnvState.emitConfigSnapshot();
+        return Effect.succeed({ settings: { workflowsEnabled: true } });
+      },
+    );
+    await using _labsScreen = await mountBoardAppAt("/settings/labs");
+    const workflowsToggle = page.getByRole("switch", { name: "Workflows" });
+    await expect.element(workflowsToggle).toBeVisible();
+    await expect.element(workflowsToggle).toHaveAttribute("aria-checked", "false");
+    await expect.element(page.getByRole("dialog", { name: "Settings", exact: true })).toHaveFocus();
+    await focusControl(workflowsToggle);
+    await userEvent.keyboard(" ");
+    await expect.element(workflowsToggle).toHaveAttribute("aria-checked", "true");
+  });
 
-    {
-      using _env = setupBoardAppEnvironment({
-        workflowsEnabled: true,
-        projectWorkflowBoard: true,
-      });
-      using _wf = answerWorkflowRunsEmpty();
-      await using _homeScreen = await mountBoardAppAt("/");
-      openCommandPalette();
-      const paletteInput = page.getByPlaceholder("Search commands, projects, and threads...");
-      await expect.element(paletteInput).toBeVisible();
-      await userEvent.fill(paletteInput, "Open workflows");
-      await expect.element(page.getByRole("option", { name: "Open workflows" })).toBeVisible();
-      await userEvent.fill(paletteInput, "workflow board");
-      await vi.waitFor(() => {
-        expect(page.getByRole("option", { name: "Open workflows" }).elements()).toHaveLength(0);
-      });
-      await expect
-        .element(page.getByRole("option", { name: /Open workflow board/i }).first())
-        .toBeVisible();
-    }
+  it("[T4-W-01] Scenario 1 (Web): CommandPalette deferred search", async () => {
+    using _env = setupBoardAppEnvironment({
+      workflowsEnabled: true,
+      projectWorkflowBoard: true,
+    });
+    using _wf = answerWorkflowRunsEmpty();
+    await using _homeScreen = await mountBoardAppAt("/");
+    openCommandPalette();
+    const paletteInput = page.getByPlaceholder("Search commands, projects, and threads...");
+    await expect.element(paletteInput).toBeVisible();
+    await userEvent.fill(paletteInput, "Open workflows");
+    await expect.element(page.getByRole("option", { name: "Open workflows" })).toBeVisible();
+    await userEvent.fill(paletteInput, "workflow board");
+    await vi.waitFor(() => {
+      expect(page.getByRole("option", { name: "Open workflows" }).elements()).toHaveLength(0);
+    });
+    await expect
+      .element(page.getByRole("option", { name: /Open workflow board/i }).first())
+      .toBeVisible();
+  });
 
+  it("[T4-W-01] Scenario 1 (Web): M1 handoff across restart", async () => {
     let persistedCards: Array<M5CardState> = [];
     {
       using _env1 = setupBoardAppEnvironment({

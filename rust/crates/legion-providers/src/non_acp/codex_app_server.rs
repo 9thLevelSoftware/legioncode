@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub use super::codex_parser::parse_codex_app_server_line;
+use super::codex_parser::{applies_to_main_turn, parse_codex_app_server_frame};
 use super::{NonAcpParseError, NonAcpTurnUpdate};
 
 /// Codex approval reply decision serialized in `execCommandApproval` / `applyPatchApproval` responses.
@@ -96,6 +97,7 @@ pub struct CodexTurnStartParams {
 pub struct CodexAppServerCodec {
     ndjson: NdjsonLineCodec,
     next_id: u64,
+    main_thread: Option<String>,
 }
 
 impl Default for CodexAppServerCodec {
@@ -111,6 +113,7 @@ impl CodexAppServerCodec {
         Self {
             ndjson: NdjsonLineCodec::default(),
             next_id: 1,
+            main_thread: None,
         }
     }
 
@@ -252,7 +255,7 @@ impl CodexAppServerCodec {
         let lines = self.ndjson.push_bytes(bytes)?;
         let mut updates = Vec::new();
         for line in lines {
-            updates.extend(parse_codex_app_server_line(&line)?);
+            updates.extend(self.translate_line(&line)?);
         }
         Ok(updates)
     }
@@ -262,7 +265,26 @@ impl CodexAppServerCodec {
         let Some(line) = self.ndjson.finish()? else {
             return Ok(Vec::new());
         };
-        parse_codex_app_server_line(&line)
+        self.translate_line(&line)
+    }
+
+    fn translate_line(&mut self, line: &str) -> Result<Vec<NonAcpTurnUpdate>, NonAcpParseError> {
+        let line = line.trim();
+        if line.is_empty() {
+            return Ok(Vec::new());
+        }
+        let frame: Value = serde_json::from_str(line)?;
+        let mut updates = parse_codex_app_server_frame(&frame)?;
+        if self.main_thread.is_none()
+            && let Some(NonAcpTurnUpdate::SessionStarted {
+                provider_session_id,
+                ..
+            }) = updates.first()
+        {
+            self.main_thread = Some(provider_session_id.clone());
+        }
+        updates.retain(|update| applies_to_main_turn(&frame, self.main_thread.as_deref(), update));
+        Ok(updates)
     }
 }
 

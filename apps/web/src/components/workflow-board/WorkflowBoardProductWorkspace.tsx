@@ -94,10 +94,11 @@ export function WorkflowBoardProductWorkspace(props: {
     label: "workflow board product intent export",
     reportFailure: false,
   });
-  const { product: localDraft, setProduct } = useWorkflowBoardAuthoringDrafts(
-    props.environmentId,
-    props.projectId,
-  );
+  const {
+    product: localDraft,
+    setProduct,
+    readProduct,
+  } = useWorkflowBoardAuthoringDrafts(props.environmentId, props.projectId);
   const [editorRowKeys] = useState(createEditorRowKeys);
   const [linkSelections, setLinkSelections] = useState<Record<string, string[]>>({});
   const [pending, setPending] = useState(false);
@@ -158,6 +159,7 @@ export function WorkflowBoardProductWorkspace(props: {
     props.cards.map((card) => [card.cardId, card] as const),
   );
 
+  // Reads the draft when it runs, so typing does not render the sections that hold this action.
   const submitAction = async (
     action:
       | { readonly type: "saveDraft"; readonly target: ProductTargetContent }
@@ -172,9 +174,11 @@ export function WorkflowBoardProductWorkspace(props: {
       (dirty && (action.type === "submitDraft" || action.type === "acceptBaseline"))
     )
       return false;
-    const submittedDraft = localDraft;
+    const submittedDraft = readProduct();
     const version =
-      action.type === "saveDraft" && localDraft?.dirty ? localDraft.version : currentVersion;
+      action.type === "saveDraft" && submittedDraft?.dirty
+        ? submittedDraft.version
+        : currentVersion;
     setPending(true);
     setError(null);
     const result = await applyCommand({

@@ -29,8 +29,16 @@ pub type M2BoardSetup = (
     String,
 );
 
+/// macOS keeps its temporary directory behind the `/var` link, and exact evidence refuses links.
+fn physical_tempdir() -> std::io::Result<TempDir> {
+    let parent = std::env::temp_dir();
+    #[cfg(unix)]
+    let parent = parent.canonicalize()?;
+    tempfile::tempdir_in(parent)
+}
+
 pub fn setup_m2_board() -> Result<M2BoardSetup, Box<dyn std::error::Error>> {
-    let tmp = TempDir::new()?;
+    let tmp = physical_tempdir()?;
     let paths = ServerDerivedPaths::derive(tmp.path(), false, true);
     ensure_server_directories(&paths)?;
     let repo_dir = tmp.path().join("repo-main");

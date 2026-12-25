@@ -184,17 +184,33 @@ async fn acceptance_rechecks_source_capture_hidden_by_git_index_flags() -> TestR
     Ok(())
 }
 
+/// Homebrew's Node.js loads a library beside it, so a copy of it cannot start on macOS.
+#[cfg(unix)]
+fn write_passing_program(program: &Path) -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::write(program, "#!/bin/sh\nexit 0\n")?;
+    fs::set_permissions(program, fs::Permissions::from_mode(0o755))?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn write_passing_program(program: &Path) -> TestResult {
+    let installed = std::env::split_paths(&std::env::var_os("PATH").ok_or("missing PATH")?)
+        .map(|entry| entry.join("node.exe"))
+        .find(|path| path.is_file())
+        .ok_or("missing Node.js check fixture")?;
+    fs::copy(installed, program)?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn acceptance_stales_a_check_when_its_external_executable_changes() -> TestResult {
     let (_tmp, _orch, board, _repo) = setup_m2_board()?;
     let program_dir = tempfile::tempdir()?;
-    let name = format!("node{}", std::env::consts::EXE_SUFFIX);
-    let installed = std::env::split_paths(&std::env::var_os("PATH").ok_or("missing PATH")?)
-        .map(|entry| entry.join(&name))
-        .find(|path| path.is_file())
-        .ok_or("missing Node.js check fixture")?;
-    let program = program_dir.path().join(name);
-    fs::copy(installed, &program)?;
+    let program = program_dir
+        .path()
+        .join(format!("check{}", std::env::consts::EXE_SUFFIX));
+    write_passing_program(&program)?;
     let (cid, revision) =
         setup_source_capture_card(&board, program.to_str().ok_or("path")?).await?;
     let checked = board
@@ -202,7 +218,9 @@ async fn acceptance_stales_a_check_when_its_external_executable_changes() -> Tes
         .await?;
     assert_eq!(
         checked.check_receipts[0].status,
-        WorkflowBoardCheckStatus::Passed
+        WorkflowBoardCheckStatus::Passed,
+        "{:?}",
+        checked.check_receipts[0]
     );
     fs::OpenOptions::new()
         .append(true)

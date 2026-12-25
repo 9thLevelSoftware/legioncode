@@ -4665,6 +4665,13 @@ describe("WorkflowBoardPage", () => {
     });
     document.dispatchEvent(pointer("pointerup", endX, endY));
     await expect.element(browserPage.getByRole("alertdialog")).toBeVisible();
+    // dnd-kit swallows clicks for 50 ms after a drop, which can include the one on Cancel.
+    const clicked = vi.fn();
+    dragHandle.addEventListener("click", clicked, { once: true });
+    await vi.waitFor(() => {
+      dragHandle.click();
+      expect(clicked).toHaveBeenCalled();
+    });
     await browserPage.getByRole("button", { name: "Cancel" }).click();
     await expect.element(browserPage.getByRole("alertdialog")).not.toBeInTheDocument();
     expect(state.calls).toHaveLength(0);
@@ -10694,7 +10701,7 @@ describe("WorkflowBoardPage", () => {
     expect(capabilityId.element()).toBe(capabilityIdNode);
     expect(document.activeElement).toBe(capabilityIdNode);
     expect(screen.getByLabelText("Observable outcome").first().element()).toBe(outcomeNode);
-    await userEvent.keyboard("{Control>}a{/Control}cap-accounts");
+    await capabilityId.fill("cap-accounts");
     await screen.getByRole("button", { name: "Remove" }).nth(1).click();
     async function proveStableProductId(label: string, index = 0) {
       const control = screen.getByLabelText(label, { exact: true }).nth(index);
@@ -10705,7 +10712,7 @@ describe("WorkflowBoardPage", () => {
       await expect.element(control).toHaveValue(`${original}-typed`);
       expect(control.element()).toBe(node);
       expect(document.activeElement).toBe(node);
-      await userEvent.keyboard(`{Control>}a{/Control}${original}`);
+      await control.fill(original);
     }
     await proveStableProductId("Requirement ID");
     await screen.getByRole("button", { name: "Add capability" }).click();

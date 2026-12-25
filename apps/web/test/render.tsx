@@ -5,10 +5,13 @@ import {
   RouterProvider,
   type AnyRouter,
 } from "@tanstack/react-router";
+import { GTProvider } from "gt-react";
 import { act as reactAct, createContext, use, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { vi } from "vite-plus/test";
 import { page, utils, type Locator, type LocatorSelectors } from "vite-plus/test/browser";
+
+import { DEFAULT_LOCALE } from "../src/i18n/locales";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -47,6 +50,8 @@ export interface Screen extends LocatorSelectors, AsyncDisposable {
   readonly unmount: () => Promise<void>;
 }
 
+const englishTranslations = { [DEFAULT_LOCALE]: {} };
+
 const RoutedUi = createContext<ReactNode>(null);
 
 function RoutedUiOutlet() {
@@ -76,8 +81,13 @@ export async function render(
   const router = path === false ? undefined : createTestRouter(path);
   // The router element is created once so a rerender updates the tree instead of remounting it.
   const routerElement = router && <RouterProvider router={router} />;
-  const wrap = (node: ReactNode) =>
-    routerElement ? <RoutedUi value={node}>{routerElement}</RoutedUi> : node;
+  // The app always renders inside a provider. Without one, every translated string reads and
+  // parses document.cookie on each render.
+  const wrap = (node: ReactNode) => (
+    <GTProvider locale={DEFAULT_LOCALE} translations={englishTranslations}>
+      {routerElement ? <RoutedUi value={node}>{routerElement}</RoutedUi> : node}
+    </GTProvider>
+  );
 
   let mounted = true;
   const unmount = async () => {

@@ -2,6 +2,14 @@ use super::{FrozenOutputScope, OutputDelta, VerificationOutputAnchor, capture, c
 use legion_contracts::workflow_board::{WorkflowBoardPlannedCheck, WorkflowBoardTaskContract};
 use serde_json::json;
 
+/// macOS keeps its temporary directory behind the `/var` link, and exact evidence refuses links.
+fn physical_tempdir() -> std::io::Result<tempfile::TempDir> {
+    let parent = std::env::temp_dir();
+    #[cfg(unix)]
+    let parent = parent.canonicalize()?;
+    tempfile::tempdir_in(parent)
+}
+
 fn fixture() -> (
     VerificationOutputAnchor,
     WorkflowBoardTaskContract,
@@ -24,7 +32,7 @@ fn fixture() -> (
 #[test]
 fn captures_exact_regular_output_and_refuses_undeclared_or_foreign_changes()
 -> Result<(), Box<dyn std::error::Error>> {
-    let temp = tempfile::tempdir()?;
+    let temp = physical_tempdir()?;
     std::fs::create_dir(temp.path().join("data"))?;
     std::fs::create_dir(temp.path().join("src"))?;
     std::fs::write(temp.path().join("src/input.rs"), b"unchanged")?;
@@ -74,7 +82,7 @@ fn captures_exact_regular_output_and_refuses_undeclared_or_foreign_changes()
     foreign.approval_id = "foreign-approval".into();
     let foreign = FrozenOutputScope::freeze(foreign, &task, &check, 0)?;
     assert!(classify(&foreign, &before, &after).is_err());
-    let other = tempfile::tempdir()?;
+    let other = physical_tempdir()?;
     std::fs::create_dir(other.path().join("data"))?;
     assert!(classify(&scope, &before, &capture(other.path(), &scope)?).is_err());
     Ok(())
@@ -98,7 +106,7 @@ fn scope_requires_exact_task_command_and_output_without_assumed_defaults() {
 #[test]
 fn hardlinked_output_and_deletion_never_receive_regular_output_provenance()
 -> Result<(), Box<dyn std::error::Error>> {
-    let temp = tempfile::tempdir()?;
+    let temp = physical_tempdir()?;
     std::fs::create_dir(temp.path().join("data"))?;
     let (anchor, task, check) = fixture();
     let scope = FrozenOutputScope::freeze(anchor, &task, &check, 0)?;
@@ -119,8 +127,8 @@ fn hardlinked_output_and_deletion_never_receive_regular_output_provenance()
 #[test]
 fn missing_output_below_a_linked_parent_is_not_a_confined_absence()
 -> Result<(), Box<dyn std::error::Error>> {
-    let temp = tempfile::tempdir()?;
-    let outside = tempfile::tempdir()?;
+    let temp = physical_tempdir()?;
+    let outside = physical_tempdir()?;
     std::os::unix::fs::symlink(outside.path(), temp.path().join("data"))?;
     let (anchor, task, check) = fixture();
     let scope = FrozenOutputScope::freeze(anchor, &task, &check, 0)?;

@@ -71,8 +71,9 @@ jobs:
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
 
-      - name: Cache Cargo dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Cargo cache
+        id: cargo_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index/
@@ -108,6 +109,19 @@ jobs:
       - name: Check WASM crate compilation
         run: cargo clippy --locked --manifest-path rust/Cargo.toml --target wasm32-unknown-unknown -p legion-wasm-ffi -- -D warnings
 
+      - name: Save Cargo cache
+        if: ${{ github.ref == 'refs/heads/main' && steps.cargo_cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            rust/target/
+          key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
+
   rust_test:
     name: Rust Clippy & Tests (${{ matrix.label }})
     needs: [changes]
@@ -130,6 +144,9 @@ jobs:
             native_crates: resource-monitor
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout_minutes }}
+    env:
+      # Panics still name their file and line. Only backtraces lose line numbers.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -156,9 +173,7 @@ jobs:
             ~/.cargo/git/db/
             rust/target/
             native/resource-monitor/target/
-          key: cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock', 'native/*/Cargo.lock') }}
-          restore-keys: |
-            cargo-test-${{ runner.os }}-${{ runner.arch }}-
+          key: cargo-test-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock', 'native/*/Cargo.lock') }}
 
       - name: Install GTK and WebKit2GTK Linux dependencies
         if: runner.os == 'Linux'
@@ -189,10 +204,20 @@ jobs:
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
 
-      # A failing test must not cost the next run a full compile. A cancelled job or failed Clippy
+      # Our own crates change every run and their test programs fill most of the target folder.
+      # A failing test must not cost the next run its dependencies. A cancelled job or failed Clippy
       # saves nothing: a key is never overwritten, so a partial build would stay.
+      - name: Keep only dependencies for the cache
+        id: prune_cache
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.rust_tests.outcome != 'skipped' && steps.cargo_cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: cargo clean --locked --manifest-path rust/Cargo.toml --workspace
+
       - name: Save Cargo cache
-        if: ${{ !cancelled() && steps.rust_tests.outcome != 'skipped' && steps.cargo_cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.prune_cache.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 5
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -258,8 +283,9 @@ jobs:
           fi
           cargo install --locked wasm-bindgen-cli --version 0.2.130
 
-      - name: Cache Cargo dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Cargo cache
+        id: cargo_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index/
@@ -313,6 +339,20 @@ jobs:
         if: needs.changes.outputs.test_server == 'true'
         working-directory: apps/server
         run: vp run --no-cache test
+
+      - name: Save Cargo cache
+        if: ${{ github.ref == 'refs/heads/main' && steps.cargo_cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            rust/target/
+            native/resource-monitor/target/
+          key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
 
   application_tests:
     name: Application and package tests

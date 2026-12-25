@@ -173,6 +173,7 @@ fn manual_and_assist_projects_keep_agents_off_the_board() -> Result {
         ("automate", true),
     ] {
         let f = Fixture::new()?;
+        f.card("card", "spec")?;
         f.conn().execute(
             "INSERT INTO workbench_project_modes(project_id,autonomy_mode,policy_overrides_json,updated_at) VALUES('project',?1,'[]','now')",
             [mode],

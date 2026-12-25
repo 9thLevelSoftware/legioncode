@@ -15,7 +15,9 @@ use legion_persistence::workflow_board_repo::{
 use rusqlite::Connection;
 use serde_json::json;
 
-use crate::native_stage_draft::{draftable_stage, ordinary_chat_project, thread_is_working};
+use crate::native_stage_draft::{
+    agent_writes_allowed, draftable_stage, ordinary_chat_project, thread_is_working,
+};
 use crate::outbox_state::{LoadedThreadContext, utc_now_iso};
 use crate::workflow_board_stage_draft::StageStarter;
 use crate::workflow_board_stage_prep::{StageLaunchEnv, internal_err};
@@ -210,13 +212,13 @@ impl ProjectWorkflowBoardService {
     /// Lets the chat's next turn save drafts for the stage a person just started in it.
     pub(crate) async fn draft_in_chat(
         &self,
-        started: &WorkflowBoardStartStageResult,
+        stage: &WorkflowBoardStartStageResult,
         starter: StageStarter<'_>,
     ) -> Result<(), Error> {
-        if !matches!(started.stage, RunStage::Spec | RunStage::Plan) {
+        if !matches!(stage.stage, RunStage::Spec | RunStage::Plan) {
             return Ok(());
         }
-        let (thread, card) = (started.thread_id.as_str(), started.card_id.as_str());
+        let (thread, card) = (stage.thread_id.as_str(), stage.card_id.as_str());
         let draft = {
             let conn = self.chat_conn()?;
             if chat_thread_for_card(&conn, card)
@@ -280,6 +282,11 @@ fn require_unused(
         || chat_message_created_card(conn, authority.message_id()).map_err(map_repo_err)?
     {
         return Err(refused("This chat already has a feature."));
+    }
+    if !agent_writes_allowed(conn, authority.project_id()) {
+        return Err(refused(
+            "This project's autonomy mode is Manual or Assist, so agents cannot create features. Tell the user they can create the feature on the workflow board, or change the mode there.",
+        ));
     }
     broker
         .drafts

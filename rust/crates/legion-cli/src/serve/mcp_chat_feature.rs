@@ -74,10 +74,8 @@ pub(super) async fn call(
     ) else {
         return Err("Workflow board service is unavailable.".to_owned());
     };
-    let detail = board
-        .create_feature_from_chat(broker, authority, title, description)
-        .await
-        .map_err(|error| error.message)?;
+    let created = board.create_feature_from_chat(broker, authority, title, description);
+    let detail = Box::pin(created).await.map_err(|error| error.message)?;
     Ok(json!({
         "cardId": detail.summary.card_id,
         "revision": detail.summary.revision,

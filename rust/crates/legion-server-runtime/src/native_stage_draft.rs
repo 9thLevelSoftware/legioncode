@@ -16,7 +16,7 @@ mod chat_tests;
 mod tests;
 mod validation;
 pub use chat::ChatFeatureAuthority;
-pub(crate) use chat::{draftable_stage, ordinary_chat_project};
+pub(crate) use chat::{agent_writes_allowed, draftable_stage, ordinary_chat_project};
 use validation::{denied, require_human, require_scope};
 const PREFIX: &str = "legion-native-stage-draft-v1.";
 const PURPOSE: &str = "native-stage-draft-mcp";

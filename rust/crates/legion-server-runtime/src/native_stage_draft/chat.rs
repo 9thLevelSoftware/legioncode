@@ -121,13 +121,14 @@ impl NativeStageDraftMcp {
             return Ok(None);
         };
         require_human(conn, &sender.actor, &sender.session, now)?;
-        let Some(project) = ordinary_chat_project(conn, thread)?
-            .filter(|project| agent_writes_allowed(conn, project))
-        else {
+        let Some(project) = ordinary_chat_project(conn, thread)? else {
             return Ok(None);
         };
         let linked = chat_card_for_thread(conn, thread).map_err(|_| denied())?;
         if let Some(card) = linked.filter(|card| !card.finished) {
+            if !agent_writes_allowed(conn, &project) {
+                return Ok(None);
+            }
             let Some(input) = draftable_stage(conn, thread, &card.card_id)? else {
                 return Ok(None);
             };
@@ -249,7 +250,6 @@ fn chat_live(conn: &Connection, authority: &ChatFeatureAuthority) -> bool {
         && require_human(conn, &authority.actor, &authority.session, now).is_ok()
         && ordinary_chat_project(conn, &authority.thread)
             .is_ok_and(|project| project.as_deref() == Some(authority.project.as_str()))
-        && agent_writes_allowed(conn, &authority.project)
         && chat_card_for_thread(conn, &authority.thread)
             .is_ok_and(|card| card.is_none_or(|card| card.finished))
 }
@@ -308,8 +308,9 @@ pub(crate) fn ordinary_chat_project(
     .optional()
 }
 
-/// Agents in Manual and Assist projects may not write to the board.
-fn agent_writes_allowed(conn: &Connection, project: &str) -> bool {
+/// Agents in Manual and Assist projects may not write to the board. A chat there still sees the
+/// create tool, whose refusal lets the agent explain why.
+pub(crate) fn agent_writes_allowed(conn: &Connection, project: &str) -> bool {
     use legion_contracts::workbench::AutonomyMode;
     legion_persistence::workbench_repo::get_project_mode_state(conn, project).is_ok_and(|state| {
         !state.is_some_and(|state| {

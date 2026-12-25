@@ -209,17 +209,9 @@ impl Chat {
 const CHAT_CARDS: &str = "SELECT count(*) FROM workflow_board_cards WHERE card_id<>'card'";
 
 #[tokio::test]
-async fn a_feature_is_specced_over_three_messages_and_planned_in_one_chat() -> Result {
+async fn a_chat_turn_can_only_create_its_own_feature() -> Result {
     let chat = Box::pin(Chat::start(None)).await?;
-    let first = chat.turn("m1")?.ok_or("first turn's lease")?;
-    assert_eq!(
-        chat.tools(&first).await?,
-        [
-            "workflow_board_create_feature",
-            "workflow_board_read_brief",
-            "workflow_board_propose"
-        ]
-    );
+    let first = chat.turn("m1")?.ok_or("lease")?;
     let events = chat.rpc(&first, "events/list", json!({})).await?;
     assert_eq!(events.0, 403);
     for (tool, args) in [
@@ -234,7 +226,58 @@ async fn a_feature_is_specced_over_three_messages_and_planned_in_one_chat() -> R
         assert!(chat.call(&first, tool, args).await?.is_err(), "{tool}");
     }
     assert_eq!(chat.sql::<i64>(CHAT_CARDS)?, 0);
+    chat.server.shutdown().await?;
+    Ok(())
+}
 
+async fn plan_in_the_same_chat(chat: &Chat, card: &Value) -> Result {
+    let revision = chat.detail(card)?["revision"].as_u64().ok_or("revision")?;
+    let busy = chat.start_stage(card, revision, "plan").await;
+    assert!(
+        busy.is_err_and(|error| error.to_string().contains("still working")),
+        "a working chat cannot start the plan"
+    );
+    chat.finish_turn()?;
+    let started = chat.start_stage(card, revision, "plan").await?;
+    assert_eq!(started["threadId"], "chat");
+    let planning = chat.turn("the-started-turn")?.ok_or("plan lease")?;
+    let plan = json!({"stage": "plan", "kind": "plan", "expectedRevision": started["revision"],
+        "tasks": [{"taskId": "T1", "title": "Write the file", "filesAllowed": ["src/export.txt"], "testingMethod": "existing-checks"}]});
+    let mut spec = plan.clone();
+    spec["stage"] = json!("spec");
+    assert!(
+        chat.call(&planning, "workflow_board_propose", spec)
+            .await?
+            .is_err()
+    );
+    chat.call(&planning, "workflow_board_propose", plan)
+        .await??;
+    let planned = chat.detail(card)?;
+    assert_eq!(planned["plan"]["tasks"][0]["taskId"], "T1");
+    assert_eq!(
+        planned["planApproval"],
+        Value::Null,
+        "only a person approves"
+    );
+    assert_eq!(
+        chat.sql::<i64>("SELECT count(*) FROM workflow_board_approvals WHERE gate='plan'")?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_feature_is_specced_over_three_messages_and_planned_in_one_chat() -> Result {
+    let chat = Box::pin(Chat::start(None)).await?;
+    let first = chat.turn("m1")?.ok_or("first turn's lease")?;
+    assert_eq!(
+        chat.tools(&first).await?,
+        [
+            "workflow_board_create_feature",
+            "workflow_board_read_brief",
+            "workflow_board_propose"
+        ]
+    );
     let created = chat.create(&first).await??;
     let card = created["cardId"].clone();
     assert!(chat.create(&first).await?.is_err(), "one feature per chat");
@@ -299,38 +342,7 @@ async fn a_feature_is_specced_over_three_messages_and_planned_in_one_chat() -> R
         .await
         .map_err(|error| error.message)?;
 
-    let revision = chat.detail(&card)?["revision"].as_u64().ok_or("revision")?;
-    let busy = chat.start_stage(&card, revision, "plan").await;
-    assert!(
-        busy.is_err_and(|error| error.to_string().contains("still working")),
-        "a working chat cannot start the plan"
-    );
-    chat.finish_turn()?;
-    let started = chat.start_stage(&card, revision, "plan").await?;
-    assert_eq!(started["threadId"], "chat");
-    let planning = chat.turn("the-started-turn")?.ok_or("plan lease")?;
-    let plan = json!({"stage": "plan", "kind": "plan", "expectedRevision": started["revision"],
-        "tasks": [{"taskId": "T1", "title": "Write the file", "filesAllowed": ["src/export.txt"], "testingMethod": "existing-checks"}]});
-    let mut spec = plan.clone();
-    spec["stage"] = json!("spec");
-    assert!(
-        chat.call(&planning, "workflow_board_propose", spec)
-            .await?
-            .is_err()
-    );
-    chat.call(&planning, "workflow_board_propose", plan)
-        .await??;
-    let planned = chat.detail(&card)?;
-    assert_eq!(planned["plan"]["tasks"][0]["taskId"], "T1");
-    assert_eq!(
-        planned["planApproval"],
-        Value::Null,
-        "only a person approves"
-    );
-    assert_eq!(
-        chat.sql::<i64>("SELECT count(*) FROM workflow_board_approvals WHERE gate='plan'")?,
-        0
-    );
+    plan_in_the_same_chat(&chat, &card).await?;
     chat.server.shutdown().await?;
     Ok(())
 }
@@ -391,6 +403,23 @@ async fn the_card_uses_the_checkout_the_chat_uses() -> Result {
         assert_eq!(made, 0, "no worktree is created");
         chat.server.shutdown().await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_manual_project_refuses_with_a_reason_the_agent_can_repeat() -> Result {
+    let chat = Box::pin(Chat::start(None)).await?;
+    chat.server.orchestrator.sink().db().lock().map_err(|_| "lock")?.execute(
+        "INSERT INTO workbench_project_modes(project_id,autonomy_mode,policy_overrides_json,updated_at)
+         VALUES('project','manual','[]','now')",
+        [],
+    )?;
+    let bearer = chat.turn("m1")?.ok_or("lease")?;
+    let refused = chat.create(&bearer).await?;
+    let refused = refused.expect_err("refused");
+    assert!(refused.contains("Autonomy mode `manual`"), "{refused}");
+    assert_eq!(chat.sql::<i64>(CHAT_CARDS)?, 0);
+    chat.server.shutdown().await?;
     Ok(())
 }
 

@@ -310,14 +310,9 @@ fn select_launch_key(
     }
 }
 
-async fn execute_fresh_stage_launch(
+fn enabled_engine(
     env: &StageLaunchEnv<'_>,
-    ctx: &mut LaunchContext,
-    card_id: &str,
-    stable_launch_key: &str,
-    chat: Option<&AppThread>,
-    notify_project: &impl Fn(&str),
-) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
+) -> Result<std::sync::Arc<legion_workflows::WorkflowEngine>, WorkflowBoardRequestError> {
     let mgr = env.workflow_manager.ok_or_else(|| {
         WorkflowBoardRequestError::new(
             WorkflowBoardRequestErrorCode::LaunchFailed,
@@ -331,7 +326,18 @@ async fn execute_fresh_stage_launch(
             legion_workflows::engine::WORKFLOWS_OFF_MESSAGE,
         ));
     }
+    Ok(engine)
+}
 
+async fn execute_fresh_stage_launch(
+    env: &StageLaunchEnv<'_>,
+    ctx: &mut LaunchContext,
+    card_id: &str,
+    stable_launch_key: &str,
+    chat: Option<&AppThread>,
+    notify_project: &impl Fn(&str),
+) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
+    let engine = enabled_engine(env)?;
     if chat.is_none() {
         prepare_stage_workspace(env, ctx, stable_launch_key).await?;
     }
@@ -373,8 +379,8 @@ async fn execute_fresh_stage_launch(
         &ctx.now_iso,
     )?;
 
-    if let Some(chat) = chat {
-        return finalize_fresh_stage_run(
+    let finalize = |workflow_run: Option<&str>, thread_id: &str| {
+        finalize_fresh_stage_run(
             env,
             ctx.stage,
             card_id,
@@ -382,10 +388,13 @@ async fn execute_fresh_stage_launch(
             ctx.expected_rev_i64,
             next_action,
             &stage_run_row.id,
-            None,
-            chat.id.as_str(),
+            workflow_run,
+            thread_id,
             notify_project,
-        );
+        )
+    };
+    if let Some(chat) = chat {
+        return finalize(None, chat.id.as_str());
     }
     if stage_run_row.thread_id.is_some()
         && !matches!(
@@ -424,18 +433,7 @@ async fn execute_fresh_stage_launch(
     )
     .await?;
 
-    finalize_fresh_stage_run(
-        env,
-        ctx.stage,
-        card_id,
-        &detail.card.project_id,
-        ctx.expected_rev_i64,
-        next_action,
-        &stage_run_row.id,
-        Some(&wf_run_id),
-        &thread_id,
-        notify_project,
-    )
+    finalize(Some(&wf_run_id), &thread_id)
 }
 
 #[expect(

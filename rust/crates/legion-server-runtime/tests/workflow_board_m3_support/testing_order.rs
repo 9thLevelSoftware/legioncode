@@ -192,7 +192,8 @@ pub(super) async fn prove_failed_launches() -> TestResult {
             "missing-order-runner.exe"
         });
         if resolved {
-            fs::write(&program, "not an executable image")?;
+            // A missing interpreter fails to spawn everywhere; macOS runs plain text with `sh`.
+            fs::write(&program, "#!/legioncode-missing-interpreter\n")?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;

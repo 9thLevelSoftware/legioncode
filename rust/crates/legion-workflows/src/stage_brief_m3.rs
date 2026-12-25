@@ -64,6 +64,8 @@ pub struct ReviewBriefInput {
     pub check_receipt_summaries: Vec<String>,
     pub changed_files_summary: Vec<String>,
     pub diff_excerpt: String,
+    /// Markdown naming what the excerpt shortens or leaves out; empty when it is complete.
+    pub diff_notes: String,
     pub expected_output_contract: String,
 }
 
@@ -302,6 +304,9 @@ pub fn build_review_brief(input: &ReviewBriefInput) -> AssembledReviewBrief {
     );
 
     let _ = writeln!(md, "## Worktree Diff Excerpt");
+    if !input.diff_notes.trim().is_empty() {
+        let _ = writeln!(md, "{}\n", input.diff_notes.trim());
+    }
     if input.diff_excerpt.trim().is_empty() {
         let _ = writeln!(md, "_No diff excerpt._\n");
     } else {

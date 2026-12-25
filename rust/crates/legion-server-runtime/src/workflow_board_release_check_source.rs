@@ -6,7 +6,14 @@ use std::{
     path::{Component, Path},
 };
 
-pub(crate) fn require_exact_tree(root: &Path, tree: &str) -> io::Result<()> {
+/// Requires every tree entry to be a confined regular file with the tree's mode. Returns the
+/// `(path, blob)` entries whose bytes on disk are not the blob itself; the caller must account for
+/// each of them.
+pub(crate) fn tree_entries_with_other_bytes<'a>(
+    root: &Path,
+    tree: &'a str,
+) -> io::Result<Vec<(&'a str, &'a str)>> {
+    let mut differing = Vec::new();
     let mut remaining = 768_u64 * 1024 * 1024;
     let mut count = 0;
     for entry in tree.split('\0').filter(|entry| !entry.is_empty()) {
@@ -86,10 +93,10 @@ pub(crate) fn require_exact_tree(root: &Path, tree: &str) -> io::Result<()> {
             format!("{:x}", sha256.finalize())
         };
         if actual != oid {
-            return Err(unavailable());
+            differing.push((relative, oid));
         }
     }
-    Ok(())
+    Ok(differing)
 }
 fn unavailable() -> io::Error {
     io::Error::other(

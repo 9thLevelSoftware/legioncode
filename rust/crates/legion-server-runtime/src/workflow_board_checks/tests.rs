@@ -22,3 +22,7 @@ async fn planned_check_rejects_output_over_limit() -> Result<(), Box<dyn std::er
     );
     Ok(())
 }
+
+#[cfg(windows)]
+#[path = "windows_shim_tests.rs"]
+mod windows_shim_tests;

@@ -8,9 +8,11 @@ use legion_process_ffi::{
     supervisor::{JobProcessSupervisor, SpawnSpec},
 };
 use std::collections::BTreeSet;
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::path::Path;
 use std::time::{Duration, Instant};
+#[path = "workflow_board_git_integration_conversion.rs"]
+mod conversion;
 #[path = "workflow_board_git_integration_ref.rs"]
 pub(crate) mod integration_ref;
 type Result<T> = std::result::Result<T, ProductTargetRequestError>;
@@ -94,6 +96,16 @@ fn run_git_exit(
     env: &SanitizedChildEnv,
     deadline: Instant,
 ) -> Result<(i32, String)> {
+    run_git_input(git, root, args, None, env, deadline)
+}
+fn run_git_input(
+    git: &Path,
+    root: &Path,
+    args: &[&str],
+    input: Option<String>,
+    env: &SanitizedChildEnv,
+    deadline: Instant,
+) -> Result<(i32, String)> {
     let remaining = deadline
         .checked_duration_since(Instant::now())
         .ok_or_else(invalid)?;
@@ -106,7 +118,13 @@ fn run_git_exit(
     let mut supervisor = JobProcessSupervisor::new().map_err(|_| invalid())?;
     supervisor.set_kill_on_drop(true);
     let (token, mut pipes) = supervisor.spawn(&spec).map_err(|_| invalid())?;
-    drop(pipes.take_stdin());
+    let stdin = pipes.take_stdin();
+    // Written beside the readers: Git answers while it still reads, and either pipe can fill.
+    let writer = std::thread::spawn(move || {
+        if let (Some(mut stdin), Some(input)) = (stdin, input) {
+            let _ = stdin.write_all(input.as_bytes());
+        }
+    });
     let stdout = reader(pipes.take_stdout());
     let stderr = reader(pipes.take_stderr());
     let exit = supervisor
@@ -118,6 +136,7 @@ fn run_git_exit(
     }
     let stdout = stdout.join().map_err(|_| invalid())?;
     let _ = stderr.join();
+    let _ = writer.join();
     if stdout.len() > 1_048_576 {
         return Err(invalid());
     }
@@ -211,7 +230,9 @@ fn capture_source(root: &Path, anchor: &str, allow_board_metadata: bool) -> Resu
     if head.trim() != anchor {
         return Err(invalid());
     }
-    let mut status_args = vec![
+    let line_endings = conversion::line_ending_settings(root);
+    let mut status_args: Vec<&str> = line_endings.iter().map(String::as_str).collect();
+    status_args.extend([
         "--no-replace-objects",
         "-c",
         "core.fsmonitor=false",
@@ -221,7 +242,7 @@ fn capture_source(root: &Path, anchor: &str, allow_board_metadata: bool) -> Resu
         "--porcelain=v1",
         "--untracked-files=all",
         "--ignore-submodules=none",
-    ];
+    ]);
     if allow_board_metadata {
         status_args.extend(["--", ".", ":(top,exclude).legion/workflows"]);
     }
@@ -236,13 +257,15 @@ fn capture_source(root: &Path, anchor: &str, allow_board_metadata: bool) -> Resu
         &env,
         deadline,
     )?;
-    super::require_exact_git_tree_bytes(root, &tree).map_err(|_| source_unavailable())?;
+    let converted =
+        super::tree_entries_with_other_bytes(root, &tree).map_err(|_| source_unavailable())?;
+    conversion::require_git_stores(&git, root, &converted, &line_endings, &env, deadline)?;
     crate::workflow_board_snapshot::capture_check_source_inputs(root).map_err(|_| invalid())
 }
 
 fn source_unavailable() -> ProductTargetRequestError {
     ProductTargetRequestError::new(
         ProductTargetErrorCode::InvalidTransition,
-        "Exact Git source proof requires complete regular-file bytes and modes matching the candidate tree; transformed files, symlinks and submodules are unavailable in this boundary.",
+        "Exact Git source proof requires complete regular files whose content, as Git would store it, and modes match the candidate tree; files with a custom Git filter, symlinks and submodules are unavailable in this boundary.",
     )
 }

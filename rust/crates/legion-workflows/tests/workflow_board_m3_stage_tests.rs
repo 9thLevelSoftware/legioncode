@@ -167,8 +167,14 @@ fn builtins_register_execute_and_review_and_briefs_render_contracts() {
         check_receipt_summaries: vec!["chk-1: passed (exit 0)".to_owned()],
         changed_files_summary: vec!["src/widget.rs".to_owned()],
         diff_excerpt: "+fn widget() {}".to_owned(),
+        diff_notes: "- Left out of this excerpt:\n  - README.md".to_owned(),
         expected_output_contract: "Record findings with disposition = \"unresolved\"".to_owned(),
     });
+    assert!(
+        rev_brief
+            .markdown
+            .contains("- Left out of this excerpt:\n  - README.md\n\n```diff\n+fn widget() {}")
+    );
     assert!(rev_brief.markdown.contains("AC-01"));
     assert!(rev_brief.markdown.contains("unresolved"));
     assert!(rev_brief.brief_digest.starts_with("sha256:"));

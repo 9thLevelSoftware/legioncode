@@ -9,8 +9,8 @@ use crate::{
     },
     workflow_board_locks::{acquire_card_lock, try_acquire_checkout_dispatch},
     workflow_board_snapshot::{
-        capture_check_source_inputs, compute_product_snapshot_digest, reconcile_card_and_snapshot,
-        reconcile_evidence_source_captures,
+        capture_check_source_inputs, card_product_snapshot_digest, compute_product_snapshot_digest,
+        reconcile_card_and_snapshot, reconcile_evidence_source_captures,
     },
     workflow_board_types::{db_lock_err, map_repo_err},
 };
@@ -64,7 +64,7 @@ impl ProjectWorkflowBoardService {
             &conn,
             &card,
             &source,
-            &compute_product_snapshot_digest(&root),
+            &card_product_snapshot_digest(&conn, id, &root)?,
         )
         .map_err(map_repo_err)
     }

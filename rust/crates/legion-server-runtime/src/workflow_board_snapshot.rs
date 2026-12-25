@@ -20,8 +20,9 @@ use legion_persistence::workflow_board_repo::check_source_captures::{
 };
 use legion_persistence::workflow_board_repo::review_source_captures::has_current_review_source_captures;
 use legion_persistence::workflow_board_repo::{
-    get_card_detail, get_card_planning_detail, invalidate_snapshot_bound_evidence,
-    update_card_external_edit_state, update_card_product_snapshot_digest,
+    accepted_product_snapshot, get_card_detail, get_card_planning_detail,
+    invalidate_snapshot_bound_evidence, update_card_external_edit_state,
+    update_card_product_snapshot_digest,
 };
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
@@ -140,52 +141,41 @@ pub(crate) fn compute_product_snapshot_digest(ws_root: &Path) -> String {
     if !ws_root.is_dir() || !is_git_workspace(ws_root) {
         return compute_non_git_snapshot_digest(ws_root);
     }
+    snapshot_digest_from_base(ws_root, resolve_commit_oid(ws_root, "HEAD").as_deref())
+}
 
+/// Hashes the files on disk as changes on top of `base`, or on top of nothing before a first commit.
+fn snapshot_digest_from_base(ws_root: &Path, base: Option<&str>) -> String {
     let mut hasher = Sha256::new();
-    let head_oid = resolve_commit_oid(ws_root, "HEAD").unwrap_or_else(|| "UNBORN".to_owned());
     hasher.update(b"HEAD\0");
-    hasher.update(head_oid.as_bytes());
+    hasher.update(base.unwrap_or("UNBORN").as_bytes());
     hasher.update(b"\0");
 
     let mut paths = BTreeSet::new();
-    if head_oid != "UNBORN"
-        && let Ok(raw) = run_git(
-            ws_root,
-            &["diff", "--no-renames", "-z", "--name-status", "HEAD"],
-            &[],
-        )
-    {
-        for p in parse_name_status_z_paths(&raw) {
-            if !is_board_metadata_relpath(&p) {
-                paths.insert(p);
-            }
+    let diff = ["diff", "--no-renames", "-z", "--name-status"];
+    let mut changes = Vec::new();
+    if let Some(base) = base {
+        changes.push([&diff[..], &[base]].concat());
+        changes.push([&diff[..], &["--cached", base]].concat());
+    }
+    for args in changes {
+        if let Ok(raw) = run_git(ws_root, &args, &[]) {
+            paths.extend(parse_name_status_z_paths(&raw));
         }
     }
-    if let Ok(raw) = run_git(
-        ws_root,
-        &["diff", "--cached", "--no-renames", "-z", "--name-status"],
-        &[],
-    ) {
-        for p in parse_name_status_z_paths(&raw) {
-            if !is_board_metadata_relpath(&p) {
-                paths.insert(p);
-            }
-        }
+    let mut listing = vec!["ls-files", "--others", "--exclude-standard", "-z"];
+    if base.is_none() {
+        listing.push("--cached");
     }
-    if let Ok(raw) = run_git(
-        ws_root,
-        &["ls-files", "--others", "--exclude-standard", "-z"],
-        &[],
-    ) {
-        for slice in raw.split(|&b| b == 0) {
-            if !slice.is_empty()
-                && let Ok(p) = std::str::from_utf8(slice)
-                && !is_board_metadata_relpath(p)
-            {
-                paths.insert(p.to_owned());
-            }
-        }
+    if let Ok(raw) = run_git(ws_root, &listing, &[]) {
+        paths.extend(
+            raw.split(|&b| b == 0)
+                .filter(|slice| !slice.is_empty())
+                .filter_map(|slice| std::str::from_utf8(slice).ok())
+                .map(str::to_owned),
+        );
     }
+    paths.retain(|path| !is_board_metadata_relpath(path));
 
     for rel in paths {
         hasher.update(b"FILE\0");
@@ -196,6 +186,76 @@ pub(crate) fn compute_product_snapshot_digest(ws_root: &Path) -> String {
 
     let digest = hasher.finalize();
     format_sha256_prefixed(&digest)
+}
+
+/// Computes a card's live snapshot digest. An accepted card keeps its accepted digest while `HEAD`
+/// is one commit of exactly the accepted files: the base moved, the accepted content did not.
+pub(crate) fn card_product_snapshot_digest(
+    conn: &Connection,
+    card_id: &str,
+    ws_root: &Path,
+) -> Result<String, WorkflowBoardRequestError> {
+    let current = compute_product_snapshot_digest(ws_root);
+    match accepted_product_snapshot(conn, card_id).map_err(map_repo_err)? {
+        Some(accepted) if accepted != current && head_commits_snapshot(ws_root, &accepted) => {
+            Ok(accepted)
+        }
+        _ => Ok(current),
+    }
+}
+
+fn head_commits_snapshot(ws_root: &Path, accepted: &str) -> bool {
+    let Some(head) = resolve_head_commit_sha(ws_root) else {
+        return false;
+    };
+    let parent = resolve_commit_oid(ws_root, &format!("{head}^"));
+    snapshot_digest_from_base(ws_root, parent.as_deref()) == accepted
+        && worktree_matches_commit(ws_root, &head)
+        && resolve_head_commit_sha(ws_root).as_deref() == Some(head.as_str())
+}
+
+/// Requires every file outside board metadata to be in `commit` with the content git would store.
+fn worktree_matches_commit(ws_root: &Path, commit: &str) -> bool {
+    let is_clean = |env: &[(&str, &str)]| {
+        run_git(
+            ws_root,
+            &[
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.untrackedCache=false",
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=all",
+                "--ignore-submodules=none",
+                "--",
+                ":(top)",
+                ":(exclude).legion/workflows",
+            ],
+            env,
+        )
+        .is_ok_and(|status| status.is_empty())
+    };
+    let hides_edits = run_git(ws_root, &["ls-files", "-v", "-z"], &[]).map_or(true, |entries| {
+        entries
+            .split(|&byte| byte == 0)
+            .filter_map(|entry| entry.first())
+            .any(|tag| tag.is_ascii_lowercase() || *tag == b'S')
+    });
+    if !hides_edits && is_clean(&[]) {
+        return true;
+    }
+    // The real index can hide edits, or lag HEAD while `git commit` finishes; a fresh one does neither.
+    let Ok(directory) = tempfile::tempdir() else {
+        return false;
+    };
+    let index = directory
+        .path()
+        .join("index")
+        .to_string_lossy()
+        .into_owned();
+    let env = [("GIT_INDEX_FILE", index.as_str())];
+    run_git(ws_root, &["read-tree", commit], &env).is_ok() && is_clean(&env)
 }
 
 fn hash_snapshot_entry(hasher: &mut Sha256, path: &Path, present_marker: &[u8]) {
@@ -329,7 +389,7 @@ pub(crate) fn sync_product_snapshot_and_invalidate(
     ws_root: &Path,
     now_iso: &str,
 ) -> Result<(String, bool), WorkflowBoardRequestError> {
-    let current_snap = compute_product_snapshot_digest(ws_root);
+    let current_snap = card_product_snapshot_digest(conn, card_id, ws_root)?;
     let detail = get_card_detail(conn, card_id).map_err(map_repo_err)?;
     let changed = detail.card.product_snapshot_digest.as_deref() != Some(current_snap.as_str());
     let mut staled = false;

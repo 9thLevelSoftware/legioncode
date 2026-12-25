@@ -112,6 +112,35 @@ pub fn update_card_product_snapshot_digest(
     Ok(())
 }
 
+/// Returns the product snapshot bound to the card's current delivery acceptance, if one stands.
+pub fn accepted_product_snapshot(
+    conn: &Connection,
+    card_id: &str,
+) -> Result<Option<String>, WorkflowBoardRepoError> {
+    conn.query_row(
+        "SELECT receipt.product_snapshot_digest
+         FROM workflow_board_delivery_receipts receipt
+         JOIN workflow_board_approvals approval
+           ON approval.id = receipt.approval_id AND approval.card_id = receipt.card_id
+         JOIN workflow_board_cards card ON card.card_id = receipt.card_id
+         WHERE receipt.card_id = ?1
+           AND receipt.status IN ('shipped', 'valid')
+           AND receipt.invalidated_at IS NULL
+           AND approval.gate = 'delivery'
+           AND approval.status = 'valid'
+           AND card.product_snapshot_digest = receipt.product_snapshot_digest
+         ORDER BY receipt.card_revision DESC, receipt.id DESC
+         LIMIT 1",
+        [card_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|source| WorkflowBoardRepoError::Sqlite {
+        operation: "accepted_product_snapshot",
+        source,
+    })
+}
+
 /// Preview of the post-`approve_plan` card fields (`status`, `blocker_reason`, `next_action`, `tasks_digest`)
 /// so journaled `card.json` writes match SQLite atomically.
 #[derive(Debug, Clone, PartialEq, Eq)]

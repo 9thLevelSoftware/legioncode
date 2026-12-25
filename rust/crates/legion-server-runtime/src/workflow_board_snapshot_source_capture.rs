@@ -13,8 +13,7 @@ pub(crate) fn capture_check_source_inputs(
         if fs::symlink_metadata(&path)
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
         {
-            hasher.update(relative.as_os_str().as_encoded_bytes());
-            hasher.update(b"\0DELETED\0");
+            // Git lists a deleted file until the deletion is committed; its absence is the same content.
             continue;
         }
         if check_input_kind(root, &relative)? == CheckInputKind::EmptyDirectory {

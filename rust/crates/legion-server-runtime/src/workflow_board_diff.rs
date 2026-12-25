@@ -28,7 +28,7 @@ use crate::workflow_board_fs::{resolve_card_workspace_root, validate_safe_card_i
 use crate::workflow_board_hydration_m3::to_card_detail_from_execution;
 use crate::workflow_board_journal::ensure_confined_deliverable_target;
 use crate::workflow_board_snapshot::{
-    compute_product_snapshot_digest, is_board_metadata_relpath, resolve_head_commit_sha,
+    card_product_snapshot_digest, is_board_metadata_relpath, resolve_head_commit_sha,
 };
 use crate::workflow_board_types::{db_lock_err, internal, map_repo_err};
 
@@ -230,7 +230,7 @@ pub(crate) fn get_card_diff_impl(
         .unwrap_or_default();
 
     let head_sha = resolve_head_commit_sha(&ws_root);
-    let snapshot_digest = compute_product_snapshot_digest(&ws_root);
+    let snapshot_digest = card_product_snapshot_digest(&conn, card_id, &ws_root)?;
     let mut entries = collect_worktree_diff_entries(
         &ws_root,
         head_sha.as_deref(),

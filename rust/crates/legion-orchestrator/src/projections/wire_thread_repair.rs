@@ -2,12 +2,14 @@
 //!
 //! Codex command output used to be saved as one running tool per printed piece, and the command's
 //! completion landed on the last piece. Readers get the command back, with its output and status.
+//! The sender's own messages were saved without the timeline row that shows them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
+use crate::decider::own_messages::message_item_id;
 use crate::projections::ProjectionError;
 use crate::projections::wire_thread::query_json_rows;
 
@@ -87,6 +89,117 @@ pub(crate) fn repair_saved_turn_items(runs: &[Value], items: Vec<Value>) -> Vec<
         }
     }
     kept
+}
+
+/// Adds the row for each sent message that has none, where the conversation had it.
+pub(crate) fn add_missing_own_messages(
+    runs: &[Value],
+    messages: &[Value],
+    mut items: Vec<Value>,
+) -> Vec<Value> {
+    let shown: HashSet<&str> = items
+        .iter()
+        .filter_map(|item| text(item, "messageId"))
+        .collect();
+    let missing: Vec<&Value> = messages
+        .iter()
+        .filter(|message| {
+            text(message, "role") == Some("user")
+                && message.get("notification").is_none_or(Value::is_null)
+                && text(message, "id").is_some_and(|id| !shown.contains(id))
+        })
+        .collect();
+    if missing.is_empty() {
+        return items;
+    }
+    let runs_by_id: HashMap<&str, &Value> = runs
+        .iter()
+        .filter_map(|run| Some((text(run, "id")?, run)))
+        .collect();
+    let mut last_rows = BTreeMap::new();
+    for item in &items {
+        if let Some(run) = text(item, "runId").and_then(|id| runs_by_id.get(id)) {
+            let last = last_rows.entry(ordinal(run)).or_insert(0);
+            *last = ordinal(item).max(*last);
+        }
+    }
+    let added: Vec<Value> = missing
+        .into_iter()
+        .filter_map(|message| {
+            let run = *runs_by_id.get(text(message, "runId")?)?;
+            // A message still waiting, or withdrawn before its turn, was never part of the chat.
+            let started = text(run, "startedAt").is_some()
+                || !matches!(text(run, "status"), Some("queued" | "cancelled"));
+            started.then(|| own_message_item(message, run, &last_rows, &items))
+        })
+        .collect();
+    items.extend(added);
+    items.sort_by(|left, right| {
+        ordinal(left)
+            .cmp(&ordinal(right))
+            .then_with(|| text(left, "id").cmp(&text(right, "id")))
+    });
+    items
+}
+
+fn ordinal(value: &Value) -> u64 {
+    value.get("ordinal").and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn own_message_item(
+    message: &Value,
+    run: &Value,
+    last_rows: &BTreeMap<u64, u64>,
+    items: &[Value],
+) -> Value {
+    let run_ordinal = ordinal(run);
+    let sent_at = message["createdAt"].as_str().unwrap_or("");
+    let starts_turn = text(run, "userMessageId") == text(message, "id");
+    // Sharing the previous row's ordinal is enough: this id sorts after a provider's.
+    let earlier_runs = last_rows.range(..run_ordinal).map(|(_, last)| *last);
+    let same_run = items
+        .iter()
+        .filter(|item| {
+            text(item, "runId") == text(run, "id")
+                && text(item, "updatedAt").is_some_and(|at| at <= sent_at)
+        })
+        .map(ordinal);
+    let last_row = earlier_runs.max().unwrap_or(0);
+    let previous = if starts_turn {
+        last_row
+    } else {
+        same_run.max().unwrap_or(0).max(last_row)
+    };
+    let mut item = json!({
+        "id": message_item_id(sent_at, text(message, "id").unwrap_or("")),
+        "threadId": message["threadId"], "runId": run["id"], "nodeId": null,
+        "providerThreadId": null, "providerTurnId": null, "nativeItemRef": null,
+        "parentItemId": null, "ordinal": previous, "status": "completed", "title": null,
+        "startedAt": sent_at, "completedAt": sent_at, "updatedAt": sent_at,
+        "type": "user_message", "messageId": message["id"],
+        "inputIntent": if starts_turn { "turn_start" } else { "steer" },
+        "text": message["text"], "createdBy": message["createdBy"],
+        "creationSource": message.get("creationSource").cloned().unwrap_or_else(|| json!("web")),
+        "attachments": message.get("attachments").cloned().unwrap_or_else(|| json!([])),
+    });
+    if let Some(target) = item.as_object_mut() {
+        if run["freshContext"] == true {
+            target.insert("freshContext".to_owned(), json!(true));
+        }
+        for key in [
+            "scheduledTaskId",
+            "senderThreadId",
+            "linkedSender",
+            "idleCompaction",
+            "workflowScript",
+            "context",
+        ] {
+            if let Some(value) = message.get(key).filter(|value| !value.is_null()) {
+                target.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    item
 }
 
 /// Loads one turn item in full, repaired like the thread that lists it.

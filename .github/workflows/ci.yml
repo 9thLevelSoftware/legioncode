@@ -118,15 +118,18 @@ jobs:
         include:
           - os: ubuntu-24.04
             label: Linux
+            timeout_minutes: 45
             native_crates: resource-monitor kde-snap-shot hyprland-snap-shot
           - os: macos-15
             label: macOS
+            timeout_minutes: 30
             native_crates: resource-monitor
           - os: windows-2025
             label: Windows
+            timeout_minutes: 45
             native_crates: resource-monitor
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.timeout_minutes }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -143,8 +146,9 @@ jobs:
           toolchain: "1.100.0"
           components: clippy
 
-      - name: Cache Cargo dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Cargo cache
+        id: cargo_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index/
@@ -168,6 +172,7 @@ jobs:
         run: cargo clippy --locked --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
 
       - name: Test Rust workspace
+        id: rust_tests
         shell: bash
         run: |
           if [[ "${RUNNER_OS}" == "Linux" ]]; then
@@ -183,6 +188,20 @@ jobs:
           for crate in ${{ matrix.native_crates }}; do
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
+
+      # A failing test must not cost the next run a full compile. A cancelled job or failed Clippy
+      # saves nothing: a key is never overwritten, so a partial build would stay.
+      - name: Save Cargo cache
+        if: ${{ !cancelled() && steps.rust_tests.outcome != 'skipped' && steps.cargo_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            rust/target/
+            native/resource-monitor/target/
+          key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
 
   rust_cutover:
     name: Rust Dist, Cutover & CLI Smoke

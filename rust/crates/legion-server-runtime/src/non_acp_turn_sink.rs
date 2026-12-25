@@ -212,9 +212,16 @@ fn push_tool_started(
     input_json: Value,
     now_iso: &str,
 ) -> Result<(), ServerRuntimeError> {
-    let ord = ctx.alloc_ordinal();
-    let item_id = TurnItemId::new(format!("item-tool-{}-{}", ctx.run_id.as_str(), ord))
-        .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
+    let ended = ctx.ended_tools.remove(&call_id);
+    let open = ctx.tool_items.get(&call_id).filter(|_| !ended).cloned();
+    let (item_id, ord) = if let Some((id, _, ord)) = open {
+        (id, ord)
+    } else {
+        let ord = ctx.alloc_ordinal();
+        let id = TurnItemId::new(format!("item-tool-{}-{}", ctx.run_id.as_str(), ord))
+            .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
+        (id, ord)
+    };
     ctx.tool_inputs.insert(call_id.clone(), input_json.clone());
     ctx.tool_items
         .insert(call_id, (item_id.clone(), name.clone(), ord));
@@ -258,6 +265,7 @@ fn push_tool_completed(
             .insert(call_id.to_owned(), (id.clone(), call_id.to_owned(), ord));
         (id, call_id.to_owned(), ord)
     };
+    ctx.ended_tools.insert(call_id.to_owned());
     let status = if is_error {
         TurnItemStatus::Failed
     } else {

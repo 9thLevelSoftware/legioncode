@@ -12,6 +12,7 @@ pub mod wire_shell_rows;
 mod wire_shell_trim;
 pub mod wire_thread;
 pub mod wire_thread_paging;
+mod wire_thread_repair;
 mod wire_thread_types;
 mod wire_thread_visibility;
 pub mod wire_transcript;
@@ -36,6 +37,7 @@ pub use wire_shell::{
 };
 pub use wire_thread::query_wire_thread_detail;
 pub use wire_thread_paging::{query_wire_thread_bounded, query_wire_thread_history_page};
+pub use wire_thread_repair::query_wire_turn_item;
 pub use wire_transcript::{query_wire_thread_transcript, render_wire_thread_transcript};
 pub use wire_types::{
     WireOlderSettledCount, WireOlderSettledCursor, WireOlderSettledThreads,

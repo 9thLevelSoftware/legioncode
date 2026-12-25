@@ -11,6 +11,7 @@ use crate::projections::wire_codec::{
     cap_checkpoint_files_value, normalize_app_thread_wire, normalize_model_selection_wire,
     project_context_handoff_for_wire, project_turn_item_for_wire,
 };
+use crate::projections::wire_thread_repair::repair_saved_turn_items;
 use crate::projections::wire_thread_visibility::{
     build_visible_turn_items, inherited_run_fork, sort_messages_by_turn_item_order,
 };
@@ -118,6 +119,7 @@ fn load_projection_recursive(
             .map_err(|e| ProjectionError::Codec(format!("thread `{thread_id}` json: {e}")))?,
     );
     let mut rows = collect_thread_rows(conn, thread_id)?;
+    rows.turn_items = repair_saved_turn_items(&rows.runs, rows.turn_items);
     let messages = sort_messages_by_turn_item_order(rows.raw_messages, &rows.turn_items);
     let updated_at = thread_val
         .get("updatedAt")
@@ -303,7 +305,7 @@ fn normalize_legacy_provider_sessions(sessions: &mut [Value]) {
     }
 }
 
-fn query_json_rows(
+pub(crate) fn query_json_rows(
     conn: &Connection,
     sql: &str,
     thread_id: &str,

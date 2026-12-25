@@ -194,15 +194,6 @@ fn translate_codex_method(
         }
         "item/started" => translate_codex_item_started(params),
         "item/completed" => translate_codex_item_completed(params),
-        "item/commandExecution/outputDelta" | "item/fileChange/outputDelta" => {
-            let call_id = str_field(params, "itemId").unwrap_or("unknown").to_owned();
-            let delta = str_field(params, "delta").unwrap_or("").to_owned();
-            vec![NonAcpTurnUpdate::ToolCallStarted {
-                call_id,
-                name: method.to_owned(),
-                input_json: json!({ "delta": delta }),
-            }]
-        }
         "item/fileChange/patchUpdated" => {
             let call_id = str_field(params, "itemId").unwrap_or("unknown").to_owned();
             vec![NonAcpTurnUpdate::ToolCallCompleted {

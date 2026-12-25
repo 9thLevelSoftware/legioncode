@@ -4,7 +4,7 @@
 mod commit;
 pub use commit::commit_runtime_events;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use legion_contracts::ids::{
     EventId, MessageId, NodeId, ProviderDriverKind, ProviderInstanceId, ProviderSessionId,
@@ -58,6 +58,8 @@ pub struct TurnEmitContext {
     pub tool_items: BTreeMap<String, (TurnItemId, String, u64)>,
     /// Original tool input payloads keyed by provider tool call ID.
     pub tool_inputs: BTreeMap<String, Value>,
+    /// Calls that ended, so a provider that reuses a call id gets a new item.
+    pub(crate) ended_tools: BTreeSet<String>,
     /// Turn start timestamp.
     pub started_at: String,
     /// Plan counter for unique plan IDs.
@@ -107,6 +109,7 @@ impl TurnEmitContext {
             reasoning_text: String::new(),
             tool_items: BTreeMap::new(),
             tool_inputs: BTreeMap::new(),
+            ended_tools: BTreeSet::new(),
             started_at: now_iso,
             plan_counter: 0,
             turn_token_usage: None,

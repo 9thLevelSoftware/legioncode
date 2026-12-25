@@ -1,6 +1,7 @@
 //! Integration tests verifying wire projections, decider client ops, and event sink materialization.
 
 mod wire_projections {
+    mod saved_turn_items_tests;
     mod thread_ops_tests;
 }
 

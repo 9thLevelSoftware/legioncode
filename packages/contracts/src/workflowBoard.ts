@@ -364,6 +364,8 @@ export const WorkflowBoardCardSummary = Schema.Struct({
   specApprovedRevision: Schema.NullOr(PositiveInt),
   specApprovalStatus: Schema.NullOr(WorkflowBoardApprovalStatus),
   activeThreadId: Schema.NullOr(ThreadId),
+  /** The ordinary chat that created the card and drafts its Spec and Plan. */
+  chatThreadId: Schema.optional(ThreadId),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   planApprovedRevision: Schema.optional(Schema.NullOr(PositiveInt)),
@@ -863,6 +865,15 @@ export const WorkflowBoardReturnForRevisionResult = Schema.Struct({
   card: WorkflowCardDetail,
 });
 export type WorkflowBoardReturnForRevisionResult = typeof WorkflowBoardReturnForRevisionResult.Type;
+
+export const WorkflowBoardUnlinkChatInput = Schema.Struct({
+  cardId: WorkflowCardId,
+  expectedRevision: PositiveInt,
+});
+export type WorkflowBoardUnlinkChatInput = typeof WorkflowBoardUnlinkChatInput.Type;
+
+export const WorkflowBoardUnlinkChatResult = Schema.Struct({ cardId: WorkflowCardId });
+export type WorkflowBoardUnlinkChatResult = typeof WorkflowBoardUnlinkChatResult.Type;
 
 export const WorkflowBoardGetCardDiffInput = Schema.Struct({
   cardId: WorkflowCardId,

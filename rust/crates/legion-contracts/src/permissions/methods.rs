@@ -405,6 +405,7 @@ define_ws_methods!(
         (WorkflowBoardApprovePlan, "workflowBoard.approvePlan"),
         (WorkflowBoardSelectAcceptanceMethod, "workflowBoard.selectAcceptanceMethod"),
         (WorkflowBoardReturnForRevision, "workflowBoard.returnForRevision"),
+        (WorkflowBoardUnlinkChat, "workflowBoard.unlinkChat"),
         (WorkflowBoardPauseCard, "workflowBoard.pauseCard"),
         (WorkflowBoardResumeCard, "workflowBoard.resumeCard"),
         (WorkflowBoardRetryStep, "workflowBoard.retryStep"),

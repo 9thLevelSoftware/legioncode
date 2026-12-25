@@ -88,6 +88,7 @@ fn m3_rpcs_have_3way_rust_scope_parity_and_human_only_guards() {
         "workflowBoard.approveSpec",
         "workflowBoard.approvePlan",
         "workflowBoard.returnForRevision",
+        "workflowBoard.unlinkChat",
         "workflowBoard.ship",
     ] {
         let parsed = WsMethod::parse(human_method).expect("parse human method");

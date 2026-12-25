@@ -283,6 +283,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.workflowBoardApprovePlan]: "workflowBoard",
   [WS_METHODS.workflowBoardSelectAcceptanceMethod]: "workflowBoard",
   [WS_METHODS.workflowBoardReturnForRevision]: "workflowBoard",
+  [WS_METHODS.workflowBoardUnlinkChat]: "workflowBoard",
   [WS_METHODS.workflowBoardPauseCard]: "workflowBoard",
   [WS_METHODS.workflowBoardResumeCard]: "workflowBoard",
   [WS_METHODS.workflowBoardRetryStep]: "workflowBoard",

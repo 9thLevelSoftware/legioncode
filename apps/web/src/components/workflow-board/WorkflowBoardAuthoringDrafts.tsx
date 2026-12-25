@@ -92,7 +92,8 @@ export function useWorkflowBoardAuthoringDrafts(
     setSessions((all) => ({ ...all, [key]: next }));
     return true;
   };
-  return { ...session, session, replaceSession, setProduct, setDesign };
+  const readProduct = () => currentSessions.current[key]?.product ?? null;
+  return { ...session, session, replaceSession, setProduct, readProduct, setDesign };
 }
 
 export function useFeatureDraft<K extends keyof FeatureDraft>(

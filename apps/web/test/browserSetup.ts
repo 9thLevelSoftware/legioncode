@@ -22,13 +22,15 @@ beforeEach(async () => {
 
 await commands.collectFinishedFiles();
 
-// Headless Chromium has no GPU, so blurring what is behind an open dialog takes the CPU tens
-// of milliseconds a frame, and far longer on CI. The app itself keeps its glass.
-const noBackdropBlur = new CSSStyleSheet();
-noBackdropBlur.replaceSync(
-  "*, ::before, ::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }",
+// Headless Chromium has no GPU, so blurring what is behind an open dialog, or fading the edges
+// of a long scroll area, takes the CPU tens of milliseconds a frame, and far longer on CI. The
+// app itself keeps both.
+const noGpuEffects = new CSSStyleSheet();
+noGpuEffects.replaceSync(
+  `*, ::before, ::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  [data-slot="scroll-area-viewport"] { mask-image: none !important; }`,
 );
-document.adoptedStyleSheets.push(noBackdropBlur);
+document.adoptedStyleSheets.push(noGpuEffects);
 
 // Test files share one origin, and stores hydrate from storage when a file imports them.
 localStorage.clear();

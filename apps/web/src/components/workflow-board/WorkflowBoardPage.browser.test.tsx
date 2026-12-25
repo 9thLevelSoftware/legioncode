@@ -10694,7 +10694,7 @@ describe("WorkflowBoardPage", () => {
     expect(capabilityId.element()).toBe(capabilityIdNode);
     expect(document.activeElement).toBe(capabilityIdNode);
     expect(screen.getByLabelText("Observable outcome").first().element()).toBe(outcomeNode);
-    await userEvent.keyboard("{Control>}a{/Control}cap-accounts");
+    await capabilityId.fill("cap-accounts");
     await screen.getByRole("button", { name: "Remove" }).nth(1).click();
     async function proveStableProductId(label: string, index = 0) {
       const control = screen.getByLabelText(label, { exact: true }).nth(index);
@@ -10705,7 +10705,7 @@ describe("WorkflowBoardPage", () => {
       await expect.element(control).toHaveValue(`${original}-typed`);
       expect(control.element()).toBe(node);
       expect(document.activeElement).toBe(node);
-      await userEvent.keyboard(`{Control>}a{/Control}${original}`);
+      await control.fill(original);
     }
     await proveStableProductId("Requirement ID");
     await screen.getByRole("button", { name: "Add capability" }).click();

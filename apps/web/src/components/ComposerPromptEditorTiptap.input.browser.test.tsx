@@ -21,7 +21,7 @@ import { formatComposerContextReference } from "@legioncode/shared/composerConte
 import type { Editor } from "@tiptap/core";
 import { redoDepth, undoDepth } from "@tiptap/pm/history";
 import { NodeSelection } from "@tiptap/pm/state";
-import { createElement, createRef, useEffect, useState } from "react";
+import { createElement, createRef, Suspense, use, useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 
@@ -1270,3 +1270,21 @@ it("lets a one-line placeholder's button take clicks and passes the rest to the 
   await userEvent.click(screen.getByRole("button", { name: "Tab" }));
   expect(onClick).toHaveBeenCalledOnce();
 });
+
+it.each([false, true])(
+  "opens when React holds back its first commit after a loading fallback (disabled: %s)",
+  async (disabled) => {
+    const loaded = Promise.withResolvers<null>();
+    const Lazy = () => use(loaded.promise);
+    await using screen = await render(
+      <Suspense fallback="Loading">
+        <Lazy />
+        <Composer value="Draft" richTextEnabled skills={[]} disabled={disabled} />
+      </Suspense>,
+    );
+    // Outside act, React delays this commit past Tiptap's cleanup of an editor not on screen yet.
+    loaded.resolve(null);
+    await vi.waitFor(() => expect(editorIn(screen.container).getText()).toBe("Draft"));
+    expect(editorIn(screen.container).isEditable).toBe(!disabled);
+  },
+);

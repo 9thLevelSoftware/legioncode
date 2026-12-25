@@ -40,6 +40,48 @@ impl CheckLaunchIdentity {
             digest,
         })
     }
+
+    /// The folder to start the check in, or a refusal made before any process exists.
+    ///
+    /// Windows runs a batch launcher such as `npm.cmd` through `cmd.exe`. That program reads some
+    /// characters as syntax even inside quotes, and it silently moves to the Windows folder when
+    /// started in a `\\?\` or network path.
+    pub(crate) fn launch_directory(
+        &self,
+        root: &Path,
+        arguments: &[String],
+    ) -> Result<PathBuf, WorkflowBoardRequestError> {
+        let batch = cfg!(windows)
+            && (has_extension(&self.program, "cmd") || has_extension(&self.program, "bat"));
+        if !batch {
+            return Ok(root.to_path_buf());
+        }
+        let refuse = |reason: String| {
+            WorkflowBoardRequestError::new(
+                WorkflowBoardRequestErrorCode::LaunchFailed,
+                format!(
+                    "The planned check was not started: `{}` is a Windows batch launcher, and {reason}.",
+                    self.program.display()
+                ),
+            )
+        };
+        if let Some(argument) = arguments
+            .iter()
+            .find(|argument| argument.contains(['"', '%', '!', '^', '&', '|', '<', '>']))
+        {
+            return Err(refuse(format!(
+                "the argument `{argument}` has a character that Windows could read as a command"
+            )));
+        }
+        let shown = root.to_string_lossy();
+        let plain = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
+        if plain.as_bytes().get(1) != Some(&b':') {
+            return Err(refuse(
+                "it cannot run in a folder without a drive letter".to_owned(),
+            ));
+        }
+        Ok(PathBuf::from(plain))
+    }
 }
 
 fn resolve(root: &Path, program: &str, environment: &[(String, String)]) -> Option<PathBuf> {
@@ -55,16 +97,24 @@ fn resolve(root: &Path, program: &str, environment: &[(String, String)]) -> Opti
         .or_else(|| platform_program(program, environment))
 }
 
+/// Windows starts a file by its extension. The extensionless `npm` beside `npm.cmd` is a Unix
+/// script, so it is never a candidate.
+#[cfg(windows)]
 fn executable_candidate(path: PathBuf) -> Option<PathBuf> {
-    #[cfg(windows)]
-    if path.extension().is_none() {
-        let mut executable = path.as_os_str().to_owned();
-        executable.push(".exe");
-        let executable = PathBuf::from(executable);
-        if executable.is_file() {
-            return Some(executable);
-        }
+    const LAUNCHABLE: [&str; 4] = ["exe", "com", "bat", "cmd"];
+    if LAUNCHABLE.iter().any(|kind| has_extension(&path, kind)) && path.is_file() {
+        return Some(path);
     }
+    LAUNCHABLE.iter().find_map(|kind| {
+        let mut candidate = path.as_os_str().to_owned();
+        candidate.push(".");
+        candidate.push(kind);
+        Some(PathBuf::from(candidate)).filter(|candidate| candidate.is_file())
+    })
+}
+
+#[cfg(not(windows))]
+fn executable_candidate(path: PathBuf) -> Option<PathBuf> {
     let metadata = fs::metadata(&path).ok()?;
     if !metadata.is_file() {
         return None;
@@ -77,6 +127,11 @@ fn executable_candidate(path: PathBuf) -> Option<PathBuf> {
         }
     }
     Some(path)
+}
+
+fn has_extension(path: &Path, expected: &str) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
 }
 
 #[cfg(windows)]

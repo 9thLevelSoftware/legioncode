@@ -1111,6 +1111,13 @@ export function buildWsRpcFixtures(ctx: ParityFixtureContext): Record<string, Rp
       },
       allowFailureTags: ["WorkflowBoardRequestError"],
     },
+    "workflowBoard.unlinkChat": {
+      payload: {
+        cardId: "card-parity-missing",
+        expectedRevision: 1,
+      },
+      allowFailureTags: ["WorkflowBoardRequestError"],
+    },
     "workflowBoard.pauseCard": {
       payload: {
         cardId: "card-parity-missing",

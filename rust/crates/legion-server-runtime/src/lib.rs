@@ -192,6 +192,7 @@ pub use acp_registry::{AcpDriverSpec, AcpProcessRegistry};
 pub use acp_subprocess::{AcpTurnInput, execute_acp_turn};
 mod managed_spec_mcp;
 mod native_stage_draft;
+mod workflow_board_chat;
 mod workflow_board_stage_draft;
 pub use device_hub::{DeviceHubBackend, DeviceHubProcessState, LocalDeviceHubManager};
 pub use driver_resolver::apply_claude_resume_env;
@@ -218,7 +219,9 @@ pub use http_workspace_folders::{
     list_workspace_folders_service, scan_workspace_folders_service,
 };
 pub use managed_spec_mcp::ManagedSpecMcp;
-pub use native_stage_draft::{NativeStageDraftAuthority, NativeStageDraftMcp};
+pub use native_stage_draft::{
+    ChatFeatureAuthority, NativeStageDraftAuthority, NativeStageDraftMcp,
+};
 pub use non_acp_http::{NonAcpHttpDriver, NonAcpHttpTurnInput, execute_non_acp_http_turn};
 pub use non_acp_subprocess::{
     NonAcpProcessRegistry, NonAcpSubprocessInput, execute_non_acp_subprocess_turn,

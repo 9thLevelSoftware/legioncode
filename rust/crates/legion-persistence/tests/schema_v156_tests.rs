@@ -51,6 +51,8 @@ fn failed_v156_upgrade_preserves_prior_native_state_and_recovers_atomically() ->
         .ok_or("v156 unexpectedly succeeded")?;
     assert!(initial.to_string().contains("injected v156 failure"));
     let store = prior;
+    // Today's repository code reads tables that later migrations add.
+    workflow_board_repo::ensure_workflow_board_schema(&store)?;
     support::setup_approved_execute_card(&store, "prior-card")?;
     seed_product(&store)?;
     let prior_card = workflow_board_repo::get_card_detail(&store, "prior-card")?;

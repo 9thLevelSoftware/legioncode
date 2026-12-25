@@ -68,6 +68,7 @@ async fn architecture_rpc_and_mcp_use_the_project_service() {
     );
     let caller = crate::serve::mcp_milestones::McpCallerContext {
         draft_authority: None,
+        chat_authority: None,
         session_id: None,
         subject: None,
         thread_id: None,

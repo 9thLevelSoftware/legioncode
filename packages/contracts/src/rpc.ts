@@ -257,6 +257,8 @@ import {
   WorkflowBoardRetryStepResult,
   WorkflowBoardReturnForRevisionInput,
   WorkflowBoardReturnForRevisionResult,
+  WorkflowBoardUnlinkChatInput,
+  WorkflowBoardUnlinkChatResult,
   WorkflowBoardStartStageInput,
   WorkflowBoardStartStageResult,
   WorkflowBoardSubscribeInput,
@@ -981,6 +983,7 @@ export const WS_METHODS = {
   workflowBoardApprovePlan: "workflowBoard.approvePlan",
   workflowBoardSelectAcceptanceMethod: "workflowBoard.selectAcceptanceMethod",
   workflowBoardReturnForRevision: "workflowBoard.returnForRevision",
+  workflowBoardUnlinkChat: "workflowBoard.unlinkChat",
   workflowBoardPauseCard: "workflowBoard.pauseCard",
   workflowBoardResumeCard: "workflowBoard.resumeCard",
   workflowBoardRetryStep: "workflowBoard.retryStep",
@@ -2888,6 +2891,12 @@ const WsWorkflowBoardReturnForRevisionRpc = Rpc.make(WS_METHODS.workflowBoardRet
   error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsWorkflowBoardUnlinkChatRpc = Rpc.make(WS_METHODS.workflowBoardUnlinkChat, {
+  payload: WorkflowBoardUnlinkChatInput,
+  success: WorkflowBoardUnlinkChatResult,
+  error: Schema.Union([WorkflowBoardRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkflowBoardPauseCardRpc = Rpc.make(WS_METHODS.workflowBoardPauseCard, {
   payload: WorkflowBoardPauseCardInput,
   success: WorkflowBoardPauseCardResult,
@@ -3858,6 +3867,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowBoardApprovePlanRpc,
   WsWorkflowBoardSelectAcceptanceMethodRpc,
   WsWorkflowBoardReturnForRevisionRpc,
+  WsWorkflowBoardUnlinkChatRpc,
   WsWorkflowBoardPauseCardRpc,
   WsWorkflowBoardResumeCardRpc,
   WsWorkflowBoardRetryStepRpc,

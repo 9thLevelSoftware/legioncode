@@ -1,5 +1,5 @@
 //! Process-local draft authority, distinct from decision delegation and approval.
-use crate::managed_spec_mcp::{ManagedSpecMcpIdentity, ManagedSpecMcpLease};
+use crate::managed_spec_mcp::ManagedSpecMcpLease;
 use legion_contracts::workflow_board::{
     WorkflowBoardStageDraftAuthorization as View,
     WorkflowBoardStageDraftAuthorizationInput as Input,
@@ -9,9 +9,14 @@ use legion_persistence::ownership::format_epoch_millis_utc;
 use rusqlite::{Connection, params};
 use std::{collections::HashMap, sync::Mutex};
 
+mod chat;
+#[cfg(test)]
+mod chat_tests;
 #[cfg(test)]
 mod tests;
 mod validation;
+pub use chat::ChatFeatureAuthority;
+pub(crate) use chat::{agent_writes_allowed, draftable_stage, ordinary_chat_project};
 use validation::{denied, require_human, require_scope};
 const PREFIX: &str = "legion-native-stage-draft-v1.";
 const PURPOSE: &str = "native-stage-draft-mcp";
@@ -38,7 +43,10 @@ impl NativeStageDraftAuthority {
         self.input.stage
     }
     pub fn allowed_proposal_kinds(&self) -> &'static [&'static str] {
-        match self.stage() {
+        Self::proposal_kinds(self.stage())
+    }
+    pub fn proposal_kinds(stage: Stage) -> &'static [&'static str] {
+        match stage {
             Stage::Spec => &["spec", "challenge"],
             Stage::Plan => &["plan"],
         }
@@ -48,6 +56,9 @@ impl NativeStageDraftAuthority {
     }
     pub fn stage_run_id(&self) -> &str {
         &self.input.stage_run_id
+    }
+    pub fn project_id(&self) -> &str {
+        self.input.project_id.as_str()
     }
     pub fn subject(&self) -> String {
         format!("thread:{}", self.thread_id())
@@ -63,6 +74,7 @@ struct Grant {
 #[derive(Default)]
 pub struct NativeStageDraftMcp {
     grants: Mutex<HashMap<String, Grant>>,
+    chats: chat::ChatGrants,
 }
 impl NativeStageDraftMcp {
     pub fn is_draft_bearer(bearer: &str) -> bool {
@@ -156,8 +168,7 @@ impl NativeStageDraftMcp {
         conn: &Connection,
         bearer: &str,
     ) -> rusqlite::Result<Option<NativeStageDraftAuthority>> {
-        use sha2::{Digest, Sha256};
-        let hash: [u8; 32] = Sha256::digest(bearer.as_bytes()).into();
+        let hash = bearer_hash(bearer);
         let grants = self.grants.lock().map_err(|_| denied())?;
         let now = crate::http_auth::now_unix_ms();
         for grant in grants.values() {
@@ -197,7 +208,6 @@ impl NativeStageDraftMcp {
         thread: &str,
         endpoint: &str,
     ) -> rusqlite::Result<Option<ManagedSpecMcpLease>> {
-        use sha2::{Digest, Sha256};
         let mut grants = self.grants.lock().map_err(|_| denied())?;
         let Some(grant) = grants.get_mut(thread) else {
             return Ok(None);
@@ -209,20 +219,17 @@ impl NativeStageDraftMcp {
         if grant.lease.is_some() {
             return Err(denied());
         }
-        let bearer = format!("{PREFIX}{}", uuid::Uuid::new_v4().simple());
-        let lease = ManagedSpecMcpLease {
-            endpoint: endpoint.into(),
-            bearer_hash: Sha256::digest(bearer.as_bytes()).into(),
-            bearer,
-            identity: ManagedSpecMcpIdentity {
-                session_id: uuid::Uuid::new_v4().to_string(),
-                subject: grant.authority.subject(),
-                stage_run_id: grant.authority.input.stage_run_id.clone(),
-                thread_id: thread.into(),
-            },
-            expires_at_ms: grant.authority.expires,
-        };
-        conn.execute("INSERT INTO auth_sessions(session_id,subject,scopes,method,client_label,issued_at,expires_at) VALUES(?1,?2,'[]',?3,'Native stage draft agent',?4,?5)",params![lease.identity.session_id,lease.identity.subject,PURPOSE,format_epoch_millis_utc(now),format_epoch_millis_utc(lease.expires_at_ms)])?;
+        let mut lease = chat::new_lease(
+            thread,
+            grant.authority.subject(),
+            endpoint,
+            grant.authority.expires,
+        );
+        lease
+            .identity
+            .stage_run_id
+            .clone_from(&grant.authority.input.stage_run_id);
+        insert_lease_row(conn, &lease, now)?;
         grant.lease = Some(lease.clone());
         Ok(Some(lease))
     }
@@ -231,6 +238,7 @@ impl NativeStageDraftMcp {
         conn: &Connection,
         lease: &ManagedSpecMcpLease,
     ) -> rusqlite::Result<()> {
+        self.retire_chat(lease);
         let mut grants = self.grants.lock().map_err(|_| denied())?;
         if grants
             .get(&lease.identity.thread_id)
@@ -242,6 +250,18 @@ impl NativeStageDraftMcp {
         }
         Ok(())
     }
+}
+fn bearer_hash(bearer: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bearer.as_bytes()).into()
+}
+fn insert_lease_row(
+    conn: &Connection,
+    lease: &ManagedSpecMcpLease,
+    now: i64,
+) -> rusqlite::Result<()> {
+    conn.execute("INSERT INTO auth_sessions(session_id,subject,scopes,method,client_label,issued_at,expires_at) VALUES(?1,?2,'[]',?3,'Native stage draft agent',?4,?5)",params![lease.identity.session_id,lease.identity.subject,PURPOSE,format_epoch_millis_utc(now),format_epoch_millis_utc(lease.expires_at_ms)])?;
+    Ok(())
 }
 fn live(conn: &Connection, a: &NativeStageDraftAuthority, now: i64) -> bool {
     a.expires > now

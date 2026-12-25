@@ -238,3 +238,15 @@ pub(super) async fn handle_return_for_revision(
     };
     to_rpc_result(board.return_for_revision(&req).await)
 }
+
+pub(super) async fn handle_unlink_chat(
+    board: &ProjectWorkflowBoardService,
+    payload: Value,
+) -> RpcExit {
+    let req: legion_contracts::workflow_board::WorkflowBoardUnlinkChatInput =
+        match parse_payload(payload) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+    to_rpc_result(board.unlink_chat(&req).await)
+}

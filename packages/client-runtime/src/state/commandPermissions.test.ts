@@ -202,6 +202,7 @@ describe("command permissions", () => {
       scope: AuthOrchestrationOperateScope,
     },
     { method: WS_METHODS.workflowBoardReturnForRevision, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.workflowBoardUnlinkChat, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.workflowBoardGetCardDiff, scope: AuthOrchestrationReadScope },
     { method: WS_METHODS.workflowBoardPauseCard, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.workflowBoardResumeCard, scope: AuthOrchestrationOperateScope },

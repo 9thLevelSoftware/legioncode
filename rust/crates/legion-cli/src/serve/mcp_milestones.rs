@@ -30,6 +30,8 @@ const PROTOCOL_2025: &str = "2025-06-18";
 #[derive(Debug, Clone)]
 pub(super) struct McpCallerContext {
     pub(super) draft_authority: Option<legion_server_runtime::NativeStageDraftAuthority>,
+    /// An ordinary chat turn that may create its own feature card.
+    pub(super) chat_authority: Option<legion_server_runtime::ChatFeatureAuthority>,
     pub(super) session_id: Option<String>,
     pub(super) subject: Option<String>,
     pub(super) thread_id: Option<String>,

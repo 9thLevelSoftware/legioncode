@@ -63,7 +63,14 @@ pub(super) fn resolve_caller_autonomy_scope(
     let Ok(conn) = state.orchestrator.sink().db().lock() else {
         return (None, false);
     };
-    let mut resolved_project = args_project_id
+    // A leased turn belongs to one project, so its arguments cannot choose another's mode.
+    let leased_project = match (&caller.chat_authority, &caller.draft_authority) {
+        (Some(chat), _) => Some(chat.project_id()),
+        (None, Some(draft)) => Some(draft.project_id()),
+        (None, None) => None,
+    };
+    let mut resolved_project = leased_project
+        .or(args_project_id)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);

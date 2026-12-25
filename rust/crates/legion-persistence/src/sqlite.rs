@@ -61,6 +61,7 @@ mod migrations_v161;
 mod migrations_v162;
 mod migrations_v163;
 mod migrations_v164;
+pub(crate) mod migrations_v165;
 pub(crate) mod schema;
 mod schema_feature_tables;
 mod schema_migrations;
@@ -87,7 +88,7 @@ pub use schema_v2_triggers::{JAVASCRIPT_TRIM_WHITESPACE, deferred_command_messag
 pub const WAL_SIZE_LIMIT_BYTES: i64 = 128 * 1024 * 1024;
 
 /// Latest migration ID known to this build (`Migrations.ts:233`).
-pub const BUILD_MIGRATION_HEAD: i64 = 164;
+pub const BUILD_MIGRATION_HEAD: i64 = 165;
 
 /// Primary SQLite error codes indicating database file corruption or a non-SQLite file.
 ///
@@ -376,6 +377,7 @@ fn apply_schema_through(conn: &Connection, head: i64) -> rusqlite::Result<()> {
         (162, migrations_v162::apply),
         (163, migrations_v163::apply),
         (164, migrations_v164::apply),
+        (165, migrations_v165::apply),
     ];
     schema::apply_core_v2_ddl(conn)?;
     for &(end, apply) in STEPS {

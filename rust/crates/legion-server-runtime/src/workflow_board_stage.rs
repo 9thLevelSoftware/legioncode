@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Spec and Plan stage execution driver wiring (`workflowBoard.startStage("spec" | "plan")`).
 
+use legion_contracts::orchestration::AppThread;
 use legion_contracts::workflow_board::{
     WorkflowBoardRequestError, WorkflowBoardRequestErrorCode, WorkflowBoardStageRunStage,
     WorkflowBoardStartStageInput, WorkflowBoardStartStageResult,
@@ -23,7 +24,9 @@ use crate::workflow_board_briefs::{
 use crate::workflow_board_fs::validate_safe_card_id;
 use crate::workflow_board_locks::acquire_card_lock;
 use crate::workflow_board_recovery::reconcile_card_external_edits;
-use crate::workflow_board_stage_exec::{finalize_fresh_stage_run, resume_existing_stage_run};
+use crate::workflow_board_stage_exec::{
+    finalize_fresh_stage_run, resume_chat_stage_run, resume_existing_stage_run,
+};
 use crate::workflow_board_stage_m3::start_m3_stage_impl;
 use crate::workflow_board_stage_prep::{
     ResolvedLaunchConfig, StageLaunchEnv, internal_err, record_stage_run_failure,
@@ -63,19 +66,46 @@ pub(crate) async fn start_stage_impl(
         }
     }
     let _card_guard = acquire_card_lock(env.orchestrator, card_id).await;
+    let chat = crate::workflow_board_chat::chat_for_stage(env, card_id, input.stage)?;
+    start_locked_stage(env, card_id, input, chat.as_ref(), notify_project).await
+}
+
+/// Starts a Spec or Plan stage in `chat`, or in its own thread without one. The caller holds the
+/// card lock.
+pub(crate) async fn start_locked_stage(
+    env: &StageLaunchEnv<'_>,
+    card_id: &str,
+    input: &WorkflowBoardStartStageInput,
+    chat: Option<&AppThread>,
+    notify_project: impl Fn(&str),
+) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
+    let chat_input = chat.map(|chat| crate::workflow_board_chat::chat_launch_input(input, chat));
+    let input = chat_input.as_ref().unwrap_or(input);
     let mut ctx = load_and_validate_launch(env, card_id, input, &notify_project)?;
 
     if let Some(ref sr) = ctx.reusable
         && is_resumable_stage_run(sr, ctx.min_resume_revision, input)
     {
+        if chat.is_some() {
+            return resume_chat_stage_run(env, ctx.stage, &ctx.planning.card_detail, sr);
+        }
         return resume_existing_stage_run(env, ctx.stage, &ctx.planning.card_detail, sr, &ctx.cfg)
             .await;
     }
 
     let stable_launch_key = select_launch_key(input, &ctx, card_id);
-    let started =
-        execute_fresh_stage_launch(env, &mut ctx, card_id, &stable_launch_key, &notify_project)
-            .await?;
+    let started = execute_fresh_stage_launch(
+        env,
+        &mut ctx,
+        card_id,
+        &stable_launch_key,
+        chat,
+        &notify_project,
+    )
+    .await?;
+    if chat.is_some() {
+        return Ok(started);
+    }
     // The turn waits for the card lock before it looks for draft authority.
     crate::workflow_board_stage_draft::authorize_started_stage(
         env,
@@ -280,13 +310,9 @@ fn select_launch_key(
     }
 }
 
-async fn execute_fresh_stage_launch(
+fn enabled_engine(
     env: &StageLaunchEnv<'_>,
-    ctx: &mut LaunchContext,
-    card_id: &str,
-    stable_launch_key: &str,
-    notify_project: &impl Fn(&str),
-) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
+) -> Result<std::sync::Arc<legion_workflows::WorkflowEngine>, WorkflowBoardRequestError> {
     let mgr = env.workflow_manager.ok_or_else(|| {
         WorkflowBoardRequestError::new(
             WorkflowBoardRequestErrorCode::LaunchFailed,
@@ -300,8 +326,21 @@ async fn execute_fresh_stage_launch(
             legion_workflows::engine::WORKFLOWS_OFF_MESSAGE,
         ));
     }
+    Ok(engine)
+}
 
-    prepare_stage_workspace(env, ctx, stable_launch_key).await?;
+async fn execute_fresh_stage_launch(
+    env: &StageLaunchEnv<'_>,
+    ctx: &mut LaunchContext,
+    card_id: &str,
+    stable_launch_key: &str,
+    chat: Option<&AppThread>,
+    notify_project: &impl Fn(&str),
+) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
+    let engine = enabled_engine(env)?;
+    if chat.is_none() {
+        prepare_stage_workspace(env, ctx, stable_launch_key).await?;
+    }
     let detail = &ctx.planning.card_detail;
     let (stage_str, wf_name, wf_version, next_action, prep) = match ctx.stage {
         WorkflowBoardStageRunStage::Spec => (
@@ -340,6 +379,23 @@ async fn execute_fresh_stage_launch(
         &ctx.now_iso,
     )?;
 
+    let finalize = |workflow_run: Option<&str>, thread_id: &str| {
+        finalize_fresh_stage_run(
+            env,
+            ctx.stage,
+            card_id,
+            &detail.card.project_id,
+            ctx.expected_rev_i64,
+            next_action,
+            &stage_run_row.id,
+            workflow_run,
+            thread_id,
+            notify_project,
+        )
+    };
+    if let Some(chat) = chat {
+        return finalize(None, chat.id.as_str());
+    }
     if stage_run_row.thread_id.is_some()
         && !matches!(
             stage_run_row.status.as_str(),
@@ -377,18 +433,7 @@ async fn execute_fresh_stage_launch(
     )
     .await?;
 
-    finalize_fresh_stage_run(
-        env,
-        ctx.stage,
-        card_id,
-        &detail.card.project_id,
-        ctx.expected_rev_i64,
-        next_action,
-        &stage_run_row.id,
-        &wf_run_id,
-        &thread_id,
-        notify_project,
-    )
+    finalize(Some(&wf_run_id), &thread_id)
 }
 
 #[expect(

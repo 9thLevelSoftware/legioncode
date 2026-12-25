@@ -91,23 +91,26 @@ async fn handle_mcp_post(state: &Arc<AppState>, req: Request) -> Response {
             .into_response(),
         "server/discover" => handle_server_discover(&id),
         "initialize" => {
+            let mut result = json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {
+                    "tools": {},
+                    "extensions": { "io.modelcontextprotocol/events": {} },
+                },
+                "serverInfo": {
+                    "name": ACTIVE_BRAND.product_name,
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            });
+            if let Some(instructions) = authorize_caller(state, &headers)
+                .as_ref()
+                .and_then(super::mcp_chat_feature::instructions)
+            {
+                result["instructions"] = json!(instructions);
+            }
             let mut resp = (
                 StatusCode::OK,
-                Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "protocolVersion": "2025-06-18",
-                        "capabilities": {
-                            "tools": {},
-                            "extensions": { "io.modelcontextprotocol/events": {} },
-                        },
-                        "serverInfo": {
-                            "name": ACTIVE_BRAND.product_name,
-                            "version": env!("CARGO_PKG_VERSION")
-                        }
-                    }
-                })),
+                Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
             )
                 .into_response();
             let sid = session_header.unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -166,7 +169,9 @@ async fn dispatch_authenticated_mcp(
         )
             .into_response();
     };
-    if (caller.managed_stage_run_id.is_some() || caller.draft_authority.is_some())
+    if (caller.managed_stage_run_id.is_some()
+        || caller.draft_authority.is_some()
+        || caller.chat_authority.is_some())
         && !matches!(method, "tools/list" | "tools/call")
     {
         return (

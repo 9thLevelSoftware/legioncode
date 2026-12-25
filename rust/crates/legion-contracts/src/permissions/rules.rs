@@ -146,6 +146,7 @@ pub(super) fn static_guarded_scope(method: &WsMethod) -> Option<EnvironmentScope
         | WsMethod::WorkflowBoardApprovePlan
         | WsMethod::WorkflowBoardSelectAcceptanceMethod
         | WsMethod::WorkflowBoardReturnForRevision
+        | WsMethod::WorkflowBoardUnlinkChat
         | WsMethod::WorkflowBoardPauseCard
         | WsMethod::WorkflowBoardResumeCard
         | WsMethod::WorkflowBoardRetryStep

@@ -148,6 +148,7 @@ function toCardSummary(card: WorkflowCardDetail): WorkflowBoardCardSummary {
     specApprovedRevision: card.specApprovedRevision,
     specApprovalStatus: card.specApprovalStatus,
     activeThreadId: card.activeThreadId,
+    ...(card.chatThreadId === undefined ? {} : { chatThreadId: card.chatThreadId }),
     createdAt: card.createdAt,
     updatedAt: card.updatedAt,
     planApprovedRevision: card.planApprovedRevision,

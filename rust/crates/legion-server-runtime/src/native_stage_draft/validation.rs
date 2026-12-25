@@ -101,5 +101,28 @@ fn require_native_plan(
     input: &WorkflowBoardStageDraftAuthorizationInput,
 ) -> rusqlite::Result<()> {
     let exact:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM workflow_board_stage_runs stage JOIN orchestration_v2_projection_threads thread ON thread.thread_id=stage.thread_id JOIN workflow_runs workflow ON workflow.run_id=stage.workflow_run_id WHERE stage.id=?1 AND stage.thread_id=?2 AND workflow.workflow='workflowBoard.plan' AND workflow.idempotency_key=stage.stable_launch_key AND json_valid(thread.payload_json) AND json_extract(thread.payload_json,'$.createdBy')='system' AND json_extract(thread.payload_json,'$.creationSource')='server' AND json_extract(thread.payload_json,'$.workflowRun.runId')=workflow.run_id AND json_extract(thread.payload_json,'$.workflowRun.workflow')=workflow.workflow AND json_extract(thread.payload_json,'$.workflowRun.step')='plan' AND json_valid(workflow.input_json) AND json_extract(workflow.input_json,'$.cardId')=?3 AND json_extract(workflow.input_json,'$.projectId')=?4 AND json_extract(workflow.input_json,'$.stableLaunchKey')=stage.stable_launch_key)",params![input.stage_run_id,input.thread_id.as_str(),input.card_id.as_str(),input.project_id.as_str()],|r|r.get(0))?;
-    if exact { Ok(()) } else { Err(denied()) }
+    if exact || drafted_in_chat(conn, input)? {
+        Ok(())
+    } else {
+        Err(denied())
+    }
+}
+/// A card created from a chat drafts its Plan in that chat, without a workflow run.
+fn drafted_in_chat(
+    conn: &Connection,
+    input: &WorkflowBoardStageDraftAuthorizationInput,
+) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM workflow_board_stage_runs stage
+           JOIN workflow_board_chat_links link
+             ON link.card_id = stage.card_id AND link.thread_id = stage.thread_id
+           WHERE stage.id = ?1 AND stage.thread_id = ?2 AND stage.card_id = ?3
+             AND stage.workflow_run_id IS NULL AND link.unlinked_at IS NULL)",
+        params![
+            input.stage_run_id,
+            input.thread_id.as_str(),
+            input.card_id.as_str()
+        ],
+        |row| row.get(0),
+    )
 }

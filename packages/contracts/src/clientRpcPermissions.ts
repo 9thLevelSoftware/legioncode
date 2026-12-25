@@ -129,6 +129,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.workflowBoardApprovePlan]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowBoardSelectAcceptanceMethod]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowBoardReturnForRevision]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workflowBoardUnlinkChat]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowBoardGetCardDiff]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowBoardPauseCard]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowBoardResumeCard]: AuthOrchestrationOperateScope,

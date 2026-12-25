@@ -306,6 +306,25 @@ pub struct WorkflowBoardApprovePlanResult {
     pub card: WorkflowCardDetail,
 }
 
+/// Input for `workflowBoard.unlinkChat`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardUnlinkChatInput {
+    /// Target workflow card identifier.
+    pub card_id: WorkflowCardId,
+    /// Expected current card revision (`>= 1`).
+    #[serde(deserialize_with = "deserialize_positive_revision")]
+    pub expected_revision: u64,
+}
+
+/// Output for `workflowBoard.unlinkChat`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowBoardUnlinkChatResult {
+    /// Card identifier.
+    pub card_id: WorkflowCardId,
+}
+
 /// Input for `workflowBoard.returnForRevision`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

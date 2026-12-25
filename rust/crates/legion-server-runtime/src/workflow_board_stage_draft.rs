@@ -222,7 +222,7 @@ impl ProjectWorkflowBoardService {
             message_id: MessageId::new(format!("board-draft-{}", uuid::Uuid::new_v4()))
                 .map_err(|error| failed(error.to_string()))?,
             text: format!(
-                "You can save {stage} drafts to the board during this turn. Read the current brief, then submit the {stage} draft from this conversation. The user reviews and approves it in the board."
+                "You can save {stage} drafts to the board during this turn. Read the current brief, then submit the {stage} draft from this conversation. The user reviews and approves it."
             ),
             context: None,
             attachments: Vec::new(),
@@ -331,23 +331,8 @@ fn require_codex_provider(
         )
     };
     let instance:String=conn.query_row("SELECT run.provider_instance_id FROM workflow_board_stage_runs run JOIN orchestration_v2_projection_threads thread ON thread.thread_id=run.thread_id WHERE run.id=?1 AND run.thread_id=?2 AND thread.provider_instance_id=run.provider_instance_id",rusqlite::params![input.stage_run_id,input.thread_id.as_str()],|r|r.get(0)).map_err(|_|unavailable())?;
-    let context = crate::outbox_state::LoadedThreadContext::load(conn, &input.thread_id)
-        .map_err(|_| unavailable())?;
-    let run = context
-        .runs
-        .iter()
-        .max_by_key(|run| run.ordinal)
-        .filter(|run| run.provider_instance_id.as_str() == instance)
-        .ok_or_else(unavailable)?;
-    let mode = crate::driver_resolver::resolve_dynamic_driver(
-        &instance,
-        run,
-        context.thread.runtime_mode,
-        settings,
-    )
-    .map_err(|_| unavailable())?;
-    if !matches!(mode, crate::ProviderDriverMode::CodexAppServer(_)) {
-        return Err(unavailable());
-    }
-    Ok(())
+    crate::workflow_board_chat::codex_thread(conn, &input.thread_id, settings)
+        .filter(|thread| thread.provider_instance_id.as_str() == instance)
+        .map(|_| ())
+        .ok_or_else(unavailable)
 }

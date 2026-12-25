@@ -60,7 +60,8 @@ fn validate_stage_run_status(status: &str) -> Result<&str, WorkflowBoardRepoErro
     Ok(trimmed)
 }
 
-fn load_stage_run_by_id(
+/// Loads one stage run by its id.
+pub fn load_stage_run_by_id(
     conn: &Connection,
     id: &str,
 ) -> Result<StageRunRow, WorkflowBoardRepoError> {

@@ -23,7 +23,9 @@ pub(in crate::serve) fn authorize_caller(
     if let Some(token) =
         bearer.filter(|token| legion_server_runtime::NativeStageDraftMcp::is_draft_bearer(token))
     {
-        return crate::serve::mcp_stage_draft::authenticate(state, token, thread_id.as_deref());
+        let thread = thread_id.as_deref();
+        return crate::serve::mcp_stage_draft::authenticate(state, token, thread)
+            .or_else(|| crate::serve::mcp_chat_feature::authenticate(state, token, thread));
     }
     if let Some(bearer) =
         bearer.filter(|token| legion_server_runtime::ManagedSpecMcp::is_managed_bearer(token))
@@ -44,6 +46,7 @@ pub(in crate::serve) fn authorize_caller(
             has_thread_scope: true,
             managed_stage_run_id: Some(identity.stage_run_id),
             draft_authority: None,
+            chat_authority: None,
         });
     }
 
@@ -55,6 +58,7 @@ pub(in crate::serve) fn authorize_caller(
             thread_id,
             managed_stage_run_id: None,
             draft_authority: None,
+            chat_authority: None,
         });
     }
 
@@ -70,6 +74,7 @@ pub(in crate::serve) fn authorize_caller(
             thread_id,
             managed_stage_run_id: None,
             draft_authority: None,
+            chat_authority: None,
         });
     }
 
@@ -107,6 +112,7 @@ pub(in crate::serve) fn authorize_caller(
         has_thread_scope,
         managed_stage_run_id: None,
         draft_authority: None,
+        chat_authority: None,
     })
 }
 

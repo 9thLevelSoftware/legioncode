@@ -21,7 +21,7 @@ pub(in crate::serve) use authoring::{
 use authoring::{
     handle_challenge_step, handle_create_card, handle_explore_step, handle_get_artifact,
     handle_get_card, handle_list_decisions, handle_return_for_revision, handle_start_stage,
-    handle_update_plan, handle_update_spec,
+    handle_unlink_chat, handle_update_plan, handle_update_spec,
 };
 
 use legion_contracts::workflow_board::design::{
@@ -128,6 +128,7 @@ pub(crate) async fn dispatch(state: &Arc<AppState>, tag: &str, payload: Value) -
         "workflowBoard.challengeStep" => handle_challenge_step(board, payload).await,
         "workflowBoard.updatePlan" => handle_update_plan(board, payload).await,
         "workflowBoard.returnForRevision" => handle_return_for_revision(board, payload).await,
+        "workflowBoard.unlinkChat" => handle_unlink_chat(board, payload).await,
         "workflowBoard.pauseCard"
         | "workflowBoard.resumeCard"
         | "workflowBoard.retryStep"

@@ -39,7 +39,7 @@ fn draft_authority_is_exact_process_local_and_revalidated_at_commit() -> Result 
         .drafts
         .authorize(conn, &input, "draft-owner", &session)?;
     let lease = broker
-        .lease_for_codex_thread(conn, "thread")?
+        .lease_for_codex_thread(conn, "thread", "message")?
         .ok_or("lease")?;
     assert!(!ManagedSpecMcp::is_managed_bearer(&lease.bearer));
     assert!(broker.authenticate(conn, &lease.bearer)?.is_none());
@@ -113,9 +113,13 @@ fn native_draft_grants_reject_wrong_scope_expire_and_revoke() -> Result {
         .drafts
         .authorize(conn, &input, "draft-owner", &session)?;
     let lease = broker
-        .lease_for_codex_thread(conn, "thread")?
+        .lease_for_codex_thread(conn, "thread", "message")?
         .ok_or("lease")?;
-    assert!(broker.lease_for_codex_thread(conn, "thread").is_err());
+    assert!(
+        broker
+            .lease_for_codex_thread(conn, "thread", "message")
+            .is_err()
+    );
     let result = broker
         .drafts
         .inspect(conn, &input, "draft-owner", &session, true)?;
@@ -125,7 +129,7 @@ fn native_draft_grants_reject_wrong_scope_expire_and_revoke() -> Result {
         .drafts
         .authorize(conn, &input, "draft-owner", &session)?;
     let lease = broker
-        .lease_for_codex_thread(conn, "thread")?
+        .lease_for_codex_thread(conn, "thread", "message")?
         .ok_or("fresh lease")?;
     {
         let mut grants = broker.drafts.grants.lock().map_err(|_| "grant lock")?;
@@ -173,7 +177,7 @@ fn plan_draft_binds_native_launch_and_exact_accepted_spec_epoch() -> Result {
         .authorize(conn, &input, "draft-owner", &session)?;
     assert_eq!(granted.allowed_proposal_kinds, ["plan"]);
     let lease = broker
-        .lease_for_codex_thread(conn, "thread")?
+        .lease_for_codex_thread(conn, "thread", "message")?
         .ok_or("Plan lease")?;
     let authority = broker
         .draft_authority(conn, &lease.bearer)?
@@ -250,7 +254,7 @@ fn direct_child_lease_revocation_blocks_authentication_and_final_commit() -> Res
         Status::Authorized
     );
     let lease = broker
-        .lease_for_codex_thread(conn, "thread")?
+        .lease_for_codex_thread(conn, "thread", "message")?
         .ok_or("lease")?;
     conn.execute_batch("INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json) VALUES('run','thread',1,'codex','running','now','{}')")?;
     for (run_status, shown) in [
@@ -320,7 +324,7 @@ fn direct_child_lease_revocation_blocks_authentication_and_final_commit() -> Res
         Status::Authorized
     );
     let fresh = broker
-        .lease_for_codex_thread(conn, "thread")?
+        .lease_for_codex_thread(conn, "thread", "message")?
         .ok_or("fresh lease")?;
     assert_ne!(fresh.identity.session_id, lease.identity.session_id);
     assert!(broker.draft_authority(conn, &fresh.bearer)?.is_some());

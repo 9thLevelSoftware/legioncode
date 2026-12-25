@@ -34,8 +34,11 @@ pub(super) fn list_tools_json(state: &AppState, caller: &McpCallerContext) -> Va
 
     let prefix = ACTIVE_BRAND.mcp_tool_prefix;
     let name = |suffix: &str| format!("{prefix}{suffix}");
+    if caller.chat_authority.is_some() {
+        return json!({ "tools": super::mcp_chat_feature::tools(&name) });
+    }
     if let Some(authority) = &caller.draft_authority {
-        return json!({"tools":super::mcp_stage_draft::tools(&name,authority)});
+        return json!({"tools":super::mcp_stage_draft::tools(&name,authority.stage())});
     }
     if caller.managed_stage_run_id.is_some() {
         return json!({ "tools": super::mcp_workflow_board::list_board_tools(&name) });
@@ -132,6 +135,8 @@ pub(super) async fn call_tool(
         super::mcp_workbench::enforce_autonomy_tool_access(state, caller, canonical, args)
     {
         Err(denied)
+    } else if let Some(authority) = &caller.chat_authority {
+        super::mcp_chat_feature::call(state, authority, canonical, args).await
     } else if caller.draft_authority.is_some() && !allowed_draft_action {
         Err(
             "This draft authorization covers only reading the brief and proposing drafts. `kind` must name a proposal kind listed in `allowedProposalKinds`."

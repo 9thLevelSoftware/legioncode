@@ -12,6 +12,9 @@ use legion_orchestrator::sink::EventSink;
 use legion_providers::drivers::{ProviderLaunchSpec, codex_thread_runtime_config_overrides};
 use serde_json::json;
 
+/// Loopback answers at once, so an ordinary chat gives up quickly and answers without the tools.
+const CHAT_CONNECT_SECONDS: u64 = 2;
+
 struct Retirement<'a> {
     sink: &'a EventSink,
     broker: &'a ManagedSpecMcp,
@@ -49,20 +52,32 @@ pub(crate) async fn execute(
     let Some(broker) = broker else {
         return execute_non_acp_subprocess_turn(sink, registry, launch, input).await;
     };
-    let lease = {
-        let _binding = crate::workflow_board_spec_readiness::await_binding(
+    let (lease, stage_thread) = {
+        let binding = crate::workflow_board_spec_readiness::await_binding(
             orchestrator,
             input.run.thread_id.as_str(),
         )
         .await?;
+        let stage_thread = binding.is_some();
         let conn = sink.db().lock().map_err(|_| {
             ServerRuntimeError::Persistence("Managed Codex database lock unavailable".into())
         })?;
-        broker
-            .lease_for_codex_thread(&conn, input.run.thread_id.as_str())
-            .map_err(|_| {
-                ServerRuntimeError::Persistence("Managed Codex authorization unavailable".into())
-            })?
+        let lease = broker.lease_for_codex_thread(
+            &conn,
+            input.run.thread_id.as_str(),
+            input.run.user_message_id.as_str(),
+        );
+        let lease = match lease {
+            Ok(lease) => lease,
+            // An ordinary chat still answers when its feature tools are unavailable.
+            Err(_) if !stage_thread => None,
+            Err(_) => {
+                return Err(ServerRuntimeError::Persistence(
+                    "Managed Codex authorization unavailable".into(),
+                ));
+            }
+        };
+        (lease, stage_thread)
     };
     let Some(lease) = lease else {
         return execute_non_acp_subprocess_turn(sink, registry, launch, input).await;
@@ -73,7 +88,12 @@ pub(crate) async fn execute(
         lease,
         retired: false,
     };
-    let scoped = scope_launch(launch, input.run.thread_id.as_str(), &retirement.lease)?;
+    let scoped = scope_launch(
+        launch,
+        input.run.thread_id.as_str(),
+        &retirement.lease,
+        stage_thread,
+    )?;
     let result =
         execute_scoped_non_acp_turn(sink, registry, &scoped, input, Some(&retirement.lease)).await;
     retirement.retire()?;
@@ -83,6 +103,7 @@ fn scope_launch(
     base: &ProviderLaunchSpec,
     thread: &str,
     lease: &ManagedSpecMcpLease,
+    required: bool,
 ) -> Result<ProviderLaunchSpec, ServerRuntimeError> {
     let mut launch = base.clone();
     let nonce = uuid::Uuid::new_v4().simple().to_string();
@@ -97,7 +118,13 @@ fn scope_launch(
         json!(env_name),
     );
     overrides.insert(format!("mcp_servers.{server}.enabled"), json!(true));
-    overrides.insert(format!("mcp_servers.{server}.required"), json!(true));
+    overrides.insert(format!("mcp_servers.{server}.required"), json!(required));
+    if !required {
+        overrides.insert(
+            format!("mcp_servers.{server}.startup_timeout_sec"),
+            json!(CHAT_CONNECT_SECONDS),
+        );
+    }
     for (key, value) in overrides {
         launch.args.push("-c".into());
         launch.args.push(format!(

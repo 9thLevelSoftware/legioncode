@@ -88,6 +88,12 @@ pub(crate) fn to_card_summary(
             .map(ThreadId::new)
             .transpose()
             .map_err(|e| internal(e.to_string()))?,
+        chat_thread_id: row
+            .chat_thread_id
+            .as_deref()
+            .map(ThreadId::new)
+            .transpose()
+            .map_err(|e| internal(e.to_string()))?,
         created_at: row.created_at.clone(),
         updated_at: row.updated_at.clone(),
         plan_approved_revision: row
@@ -225,6 +231,7 @@ pub(crate) fn to_revision_entry(
 
 pub(crate) fn build_card_summary(
     detail: &CardDetail,
+    chat_thread_id: Option<&str>,
     project_id: &ProjectId,
     spec_approval: Option<&WorkflowBoardApprovalReceipt>,
     plan_approval: Option<&WorkflowBoardApprovalReceipt>,
@@ -256,6 +263,10 @@ pub(crate) fn build_card_summary(
         spec_approved_revision: spec_approval.map(|a| a.revision),
         spec_approval_status: spec_approval.map(|a| a.status),
         active_thread_id,
+        chat_thread_id: chat_thread_id
+            .map(ThreadId::new)
+            .transpose()
+            .map_err(|e| internal(e.to_string()))?,
         created_at: card.created_at.clone(),
         updated_at: card.updated_at.clone(),
         plan_approved_revision: plan_approval.map(|a| a.revision),

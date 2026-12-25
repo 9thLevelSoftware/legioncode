@@ -424,20 +424,49 @@ impl ProjectWorkflowBoardService {
         .await
     }
 
-    async fn start_stage_internal(
-        &self,
-        input: &WorkflowBoardStartStageInput,
-        starter: Option<crate::workflow_board_stage_draft::StageStarter<'_>>,
-    ) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
-        let env = StageLaunchEnv {
+    fn stage_launch_env<'a>(
+        &'a self,
+        starter: Option<crate::workflow_board_stage_draft::StageStarter<'a>>,
+    ) -> StageLaunchEnv<'a> {
+        StageLaunchEnv {
             starter,
             orchestrator: &self.orchestrator,
             worktrees_dir: &self.worktrees_dir,
             settings_path: self.settings_path.as_ref(),
             environment_id: self.environment_id.as_str(),
             workflow_manager: self.workflow_manager.as_ref(),
-        };
+        }
+    }
+
+    /// Starts a new card's Spec in the chat turn that is creating it.
+    pub(crate) async fn start_spec_in_creating_turn(
+        &self,
+        input: &WorkflowBoardStartStageInput,
+        chat: &legion_contracts::orchestration::AppThread,
+    ) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
+        let card_id = input.card_id.as_str();
+        let _lock =
+            crate::workflow_board_locks::acquire_card_lock(&self.orchestrator, card_id).await;
+        crate::workflow_board_stage::start_locked_stage(
+            &self.stage_launch_env(None),
+            card_id,
+            input,
+            Some(chat),
+            |pid| self.notify_project(pid),
+        )
+        .await
+    }
+
+    async fn start_stage_internal(
+        &self,
+        input: &WorkflowBoardStartStageInput,
+        starter: Option<crate::workflow_board_stage_draft::StageStarter<'_>>,
+    ) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
+        let env = self.stage_launch_env(starter);
         let mut result = start_stage_impl(&env, input, |pid| self.notify_project(pid)).await?;
+        if let Some(starter) = starter {
+            self.draft_in_chat(&result, starter).await?;
+        }
         if let Ok(conn) = self.orchestrator.sink().db().lock()
             && let Ok(Some(row)) = crate::workflow_board_stage_m3_preflight::get_stage_run_by_id(
                 &conn,

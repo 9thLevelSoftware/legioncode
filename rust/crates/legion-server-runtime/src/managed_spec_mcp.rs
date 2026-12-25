@@ -88,12 +88,54 @@ impl ManagedSpecMcp {
         self.drafts.authenticate(conn, bearer)
     }
 
+    pub fn chat_authority(
+        &self,
+        conn: &Connection,
+        bearer: &str,
+    ) -> rusqlite::Result<Option<crate::native_stage_draft::ChatFeatureAuthority>> {
+        self.drafts.authenticate_chat(conn, bearer)
+    }
+
+    /// The feature tools' record of who sent each chat message.
+    pub fn chat_messages(&self) -> &crate::native_stage_draft::NativeStageDraftMcp {
+        &self.drafts
+    }
+
+    /// The bearer a Codex turn would get. Lets server tests call the tools without a process.
+    #[doc(hidden)]
+    pub fn turn_bearer_for_tests(
+        &self,
+        conn: &Connection,
+        thread: &str,
+        message: &str,
+    ) -> rusqlite::Result<Option<String>> {
+        Ok(self
+            .lease_for_codex_thread(conn, thread, message)?
+            .map(|lease| lease.bearer))
+    }
+
+    /// Ends the turn [`Self::turn_bearer_for_tests`] stood in for.
+    #[doc(hidden)]
+    pub fn end_turn_for_tests(&self, conn: &Connection, thread: &str) -> rusqlite::Result<()> {
+        match self.drafts.turn_lease(thread) {
+            Some(lease) => self.retire(conn, &lease),
+            None => Ok(()),
+        }
+    }
+
     pub(crate) fn lease_for_codex_thread(
         &self,
         conn: &Connection,
         thread: &str,
+        message: &str,
     ) -> rusqlite::Result<Option<ManagedSpecMcpLease>> {
         if let Some(lease) = self.drafts.lease(conn, thread, &self.endpoint)? {
+            return Ok(Some(lease));
+        }
+        if let Some(lease) = self
+            .drafts
+            .lease_chat(conn, thread, message, &self.endpoint)?
+        {
             return Ok(Some(lease));
         }
         self.lease_for_thread(conn, thread)
@@ -210,6 +252,8 @@ fn running_spec(conn: &Connection, thread: &str) -> rusqlite::Result<Option<Stri
          WHERE run.thread_id = ?1 AND run.stage = 'spec' AND run.status = 'running'
            AND card.stage = 'spec' AND card.status IN ('active','blocked')
            AND card.archived_at IS NULL AND project.deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM workflow_board_chat_links link
+             WHERE link.card_id = card.card_id AND link.unlinked_at IS NULL)
            AND NOT EXISTS (SELECT 1 FROM workflow_board_stage_runs next
              WHERE next.card_id = run.card_id AND next.stage = 'spec' AND next.attempt > run.attempt)
          ORDER BY run.created_at DESC, run.id LIMIT 1",

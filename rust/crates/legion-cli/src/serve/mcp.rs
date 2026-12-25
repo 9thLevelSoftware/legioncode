@@ -166,7 +166,9 @@ async fn dispatch_authenticated_mcp(
         )
             .into_response();
     };
-    if (caller.managed_stage_run_id.is_some() || caller.draft_authority.is_some())
+    if (caller.managed_stage_run_id.is_some()
+        || caller.draft_authority.is_some()
+        || caller.chat_authority.is_some())
         && !matches!(method, "tools/list" | "tools/call")
     {
         return (

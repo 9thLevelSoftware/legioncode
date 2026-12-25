@@ -60,6 +60,16 @@ pub(crate) fn create_card_impl(
     input: &WorkflowBoardCreateCardInput,
     notify_project: impl Fn(&str),
 ) -> Result<WorkflowCardDetail, WorkflowBoardRequestError> {
+    create_card_with(orchestrator, input, notify_project, |_, _| Ok(()))
+}
+
+/// Creates a card and runs `within` in the same transaction, so both commit or neither does.
+pub(crate) fn create_card_with(
+    orchestrator: &Orchestrator,
+    input: &WorkflowBoardCreateCardInput,
+    notify_project: impl Fn(&str),
+    within: impl FnOnce(&Connection, &str) -> Result<(), WorkflowBoardRequestError>,
+) -> Result<WorkflowCardDetail, WorkflowBoardRequestError> {
     if let Some(ref model) = input.model_selection {
         validate_model_selection(model).map_err(map_launch_err)?;
     }
@@ -84,7 +94,7 @@ pub(crate) fn create_card_impl(
             )
         })?;
     let prep = prepare_card_create(&project, input, &workspace_strategy)?;
-    let detail = commit_card_and_files(&conn, input, &prep)?;
+    let detail = commit_card_and_files(&conn, input, &prep, within)?;
     let planning = get_card_planning_detail(&conn, &prep.card_id).map_err(map_repo_err)?;
     notify_project(&detail.card.project_id);
     let keys = enumerate_artifact_keys(&prep.deliverable_root, &prep.card_id);
@@ -258,6 +268,7 @@ fn commit_card_and_files(
     conn: &Connection,
     input: &WorkflowBoardCreateCardInput,
     prep: &PreparedCardCreate,
+    within: impl FnOnce(&Connection, &str) -> Result<(), WorkflowBoardRequestError>,
 ) -> Result<legion_persistence::workflow_board_repo::types::CardDetail, WorkflowBoardRequestError> {
     let src_str = enum_as_str(&prep.source_type).unwrap_or_else(|| "idea".to_owned());
     let assist_str = enum_as_str(&prep.assistance_mode).unwrap_or_else(|| "balanced".to_owned());
@@ -303,6 +314,7 @@ fn commit_card_and_files(
             )
             .map_err(|error| internal(error.to_string()))?;
         }
+        within(conn, &prep.card_id)?;
         let staged = stage_create_deliverables(conn, &detail.card, &prep.card_dir, prep)?;
         if let Err(err) = tx.commit() {
             for entry in &staged {

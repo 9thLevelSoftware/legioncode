@@ -50,6 +50,7 @@ pub(crate) fn to_card_detail_from_planning(
 
     let summary = build_card_summary(
         detail,
+        planning.chat_thread_id.as_deref(),
         &project_id,
         spec_approval.as_ref(),
         plan_approval.as_ref(),

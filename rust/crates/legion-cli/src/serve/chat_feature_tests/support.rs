@@ -8,6 +8,23 @@ pub(super) type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Erro
 const DISPATCH: &str = "orchestration.dispatchCommand";
 const LAUNCH: &str = "orchestration.launchThread";
 
+/// A Codex that exits at once, so these tests need none installed on the machine.
+fn stub_codex(root: &std::path::Path) -> Result<std::path::PathBuf> {
+    let (name, script) = if cfg!(windows) {
+        ("stub-codex.cmd", "@exit /b 1\r\n")
+    } else {
+        ("stub-codex", "#!/bin/sh\nexit 1\n")
+    };
+    let path = root.join(name);
+    std::fs::write(&path, script)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(path)
+}
+
 pub(super) struct Chat {
     pub(super) server: RunningServer,
     pub(super) person: IssuedSession,
@@ -17,7 +34,8 @@ impl Chat {
     /// A chat whose first message is `m1`.
     pub(super) async fn start(worktree: Option<&str>) -> Result<Self> {
         let root = tempfile::tempdir()?;
-        let (server, person) = Box::pin(prepare_server(root.path(), "codex".as_ref())).await?;
+        let codex = stub_codex(root.path())?;
+        let (server, person) = Box::pin(prepare_server(root.path(), codex.as_os_str())).await?;
         let strategy = match worktree {
             Some(name) => {
                 let path = root.path().join(name);

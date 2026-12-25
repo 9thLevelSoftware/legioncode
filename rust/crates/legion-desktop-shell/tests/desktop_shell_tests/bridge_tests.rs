@@ -59,6 +59,30 @@ fn dispatch(router: &mut DesktopIpcRouter, method: &str, params: Value) -> Resul
     }
 }
 
+/// The client sends the head and the body separately. Closing with the body still unread resets
+/// the connection, which can lose the response.
+fn read_whole_request(stream: &mut impl Read) -> String {
+    let mut request = Vec::new();
+    let mut buf = [0_u8; 4096];
+    loop {
+        let text = String::from_utf8_lossy(&request);
+        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("Content-Length: "))
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0);
+            if body.len() >= length {
+                return text.into_owned();
+            }
+        }
+        match stream.read(&mut buf) {
+            Ok(n) if n > 0 => request.extend_from_slice(&buf[..n]),
+            _ => return String::from_utf8_lossy(&request).into_owned(),
+        }
+    }
+}
+
 fn spawn_mock_auth_media_server() -> Result<(u16, thread::JoinHandle<()>), String> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -67,9 +91,7 @@ fn spawn_mock_auth_media_server() -> Result<(u16, thread::JoinHandle<()>), Strin
             let Ok((mut stream, _)) = listener.accept() else {
                 break;
             };
-            let mut buf = [0_u8; 4096];
-            let n = stream.read(&mut buf).unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]);
+            let req = read_whole_request(&mut stream);
             let resp = if req.contains("POST /oauth/token") {
                 let body = format!(r#"{{"access_token":"bearer-tok-{idx}","expires_in":3600}}"#);
                 format!(

@@ -89,6 +89,7 @@ function toBoardCardSummary(card: WorkflowCardDetail): WorkflowBoardCardSummary 
     specApprovedRevision: card.specApprovedRevision,
     specApprovalStatus: card.specApprovalStatus,
     activeThreadId: card.activeThreadId,
+    ...(card.chatThreadId !== undefined ? { chatThreadId: card.chatThreadId } : {}),
     createdAt: card.createdAt,
     updatedAt: card.updatedAt,
     ...(card.planApprovedRevision !== undefined
@@ -153,6 +154,7 @@ const MUTATION_METHODS = [
   WS_METHODS.workflowBoardUpdatePlan,
   WS_METHODS.workflowBoardApprovePlan,
   WS_METHODS.workflowBoardReturnForRevision,
+  WS_METHODS.workflowBoardUnlinkChat,
   WS_METHODS.workflowBoardStartStage,
   WS_METHODS.workflowBoardPauseCard,
   WS_METHODS.workflowBoardResumeCard,

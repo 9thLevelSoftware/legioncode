@@ -172,9 +172,9 @@ jobs:
         run: |
           if [[ "${RUNNER_OS}" == "Linux" ]]; then
             WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 \
-              xvfb-run -a cargo test --locked --manifest-path rust/Cargo.toml --workspace
+              xvfb-run -a cargo test --locked --manifest-path rust/Cargo.toml --workspace --no-fail-fast
           else
-            cargo test --locked --manifest-path rust/Cargo.toml --workspace
+            cargo test --locked --manifest-path rust/Cargo.toml --workspace --no-fail-fast
           fi
 
       - name: Test native helper crates

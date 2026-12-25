@@ -43,12 +43,16 @@ async fn ordinary_walk_preserves_components_and_reports_unrepresentable_names() 
     let temp = tempfile::tempdir().expect("temp");
     fs::write(temp.path().join("alias\\entry"), "different literal name")
         .expect("literal backslash");
-    fs::write(
-        temp.path()
-            .join(std::ffi::OsString::from_vec(b"bad\xff".to_vec())),
-        "invalid filename",
-    )
-    .expect("invalid UTF8 name");
+    // macOS file systems refuse to create a name that is not UTF-8.
+    let can_store_invalid_utf8 = !cfg!(target_os = "macos");
+    if can_store_invalid_utf8 {
+        fs::write(
+            temp.path()
+                .join(std::ffi::OsString::from_vec(b"bad\xff".to_vec())),
+            "invalid filename",
+        )
+        .expect("invalid UTF8 name");
+    }
     fs::create_dir(temp.path().join("z-directory")).expect("directory");
     fs::write(temp.path().join("z-directory/entry"), "visible").expect("visible");
     let (entries, incomplete, skipped) = collect_workspace_entries(temp.path()).await;
@@ -60,7 +64,7 @@ async fn ordinary_walk_preserves_components_and_reports_unrepresentable_names() 
         ]
     );
     assert!(incomplete);
-    assert_eq!(skipped, 2);
+    assert_eq!(skipped, 1 + usize::from(can_store_invalid_utf8));
 }
 
 #[test]

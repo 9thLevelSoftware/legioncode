@@ -192,7 +192,8 @@ process.exit(0);
 `,
   );
 
-  // Deterministic gated provider that holds an OS HTTP request open until released by the test.
+  // Deterministic gated provider that holds an OS HTTP request open until released by the test,
+  // then edits the file TSK-01 may change.
   const gateScriptPath = NodePath.join(binDir, "mock-gate-claude.mjs");
   NodeFS.writeFileSync(
     gateScriptPath,
@@ -201,6 +202,8 @@ const requests = createInterface({ input: process.stdin });
 await new Promise((resolve) => requests.once("line", resolve));
 requests.close();
 await fetch("http://127.0.0.1:${gatePort}/wait");
+const { appendFileSync } = await import("node:fs");
+appendFileSync("src/feature.ts", "export const prepared = true;\\n");
 console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "claude-gate-1" }));
 console.log(JSON.stringify({
   type: "assistant",
@@ -1247,12 +1250,22 @@ it.live(
             }),
           );
           await waitForStageSettlement(client, "sub-board", startTsk3);
-          const afterTsk3 = decodeCardDetail(
+          const unchangedTsk3 = decodeCardDetail(
             await client.callUnary("get-after-tsk3", WS_METHODS.workflowBoardGetCard, {
               cardId,
               projectId,
             }),
           );
+          // The Replay agent never edits files, so a person confirms that the task needs no change.
+          const afterTsk3 = decodeRetryStepResult(
+            await client.callUnary("confirm-tsk-03", WS_METHODS.workflowBoardRetryStep, {
+              cardId,
+              expectedRevision: unchangedTsk3.revision,
+              stepKind: "task",
+              targetId: "TSK-03",
+              completeWithoutChanges: true,
+            }),
+          ).card;
           assert.strictEqual(
             afterTsk3.taskExecutions?.find((t) => t.taskId === "TSK-03")?.status,
             "completed",

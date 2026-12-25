@@ -155,6 +155,13 @@ const browserTestProject = {
         resetPointer: async ({ page }) => {
           await page.mouse.move(-1, -1);
         },
+        // Finished files keep their scripts' shared memory until a full collection. Left to
+        // Chromium's own timing, handles pile up by the thousand and Linux pages die mid-run.
+        collectFinishedFiles: async ({ context, page }) => {
+          const session = await context.newCDPSession(page);
+          await session.send("HeapProfiler.collectGarbage");
+          await session.detach();
+        },
       },
     },
   },

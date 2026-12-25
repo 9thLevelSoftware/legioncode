@@ -69,10 +69,15 @@ impl OwnedProcessGroup {
             return Ok(());
         }
         let error = io::Error::last_os_error();
-        if error.raw_os_error() == Some(libc::ESRCH) {
-            Ok(())
-        } else {
-            Err(error)
+        match error.raw_os_error() {
+            Some(libc::ESRCH) => Ok(()),
+            // Darwin skips zombies and answers EPERM once a group holds nothing it can signal.
+            Some(libc::EPERM)
+                if cfg!(target_vendor = "apple") && wait_without_reaping(self.leader, true)? =>
+            {
+                Ok(())
+            }
+            _ => Err(error),
         }
     }
 }

@@ -29,6 +29,7 @@ import {
   installWorkflowBoardTestProvider,
   resolveWorkflowBoardRepoRoot,
   startWorkflowBoardE2eHarness,
+  workflowBoardTestEditScript,
   WorkflowBoardRpcClient,
   type WorkflowBoardE2eHarness,
 } from "./workflowBoardE2eHarness.ts";
@@ -133,6 +134,16 @@ function checkScript(harness: WorkflowBoardE2eHarness, marker: string) {
     "utf8",
   );
   return [process.execPath, script, marker];
+}
+
+/** An agent that edits the one file `completeM2Plan` allows by default. */
+function installEditor(harness: WorkflowBoardE2eHarness) {
+  return installWorkflowBoardTestProvider(
+    harness,
+    "scenario-editor",
+    "Edited the task file.",
+    workflowBoardTestEditScript("src/feature.ts"),
+  );
 }
 
 function installReviewer(harness: WorkflowBoardE2eHarness, withFinding = false) {
@@ -881,7 +892,12 @@ describe("E2E-M5 Tier 3 pairwise combinations (server TS)", () => {
       const planRev = await completeM2Plan(harness, approved.cardId, approved.revision);
       const exec = await harness.rpc.callUnary<WorkflowBoardStartStageResult>(
         "workflowBoard.startStage",
-        { cardId: approved.cardId, expectedRevision: planRev, stage: "execute" },
+        {
+          cardId: approved.cardId,
+          expectedRevision: planRev,
+          stage: "execute",
+          modelSelection: await installEditor(harness),
+        },
       );
       assert.strictEqual(exec.stage, "execute");
       const executed = await settleStage(harness.rpc, exec);
@@ -1004,7 +1020,12 @@ describe("E2E-M5 Tier 3 pairwise combinations (server TS)", () => {
       const planRev = await completeM2Plan(harness, approved.cardId, approved.revision);
       const exec = await harness.rpc.callUnary<WorkflowBoardStartStageResult>(
         "workflowBoard.startStage",
-        { cardId: approved.cardId, expectedRevision: planRev, stage: "execute" },
+        {
+          cardId: approved.cardId,
+          expectedRevision: planRev,
+          stage: "execute",
+          modelSelection: await installEditor(harness),
+        },
       );
       const executed = await settleStage(harness.rpc, exec);
       const checked = await runCheck(harness.rpc, executed);
@@ -1357,7 +1378,12 @@ describe("E2E-M5 Tier 4 real-world scenarios (server TS)", () => {
       });
       const exec = await harness.rpc.callUnary<WorkflowBoardStartStageResult>(
         "workflowBoard.startStage",
-        { cardId: approved.cardId, expectedRevision: planRev, stage: "execute" },
+        {
+          cardId: approved.cardId,
+          expectedRevision: planRev,
+          stage: "execute",
+          modelSelection: await installEditor(harness),
+        },
       );
       const executed = await settleStage(harness.rpc, exec);
       assert.strictEqual(executed.taskExecutions?.[0]?.status, "completed");
@@ -1510,7 +1536,19 @@ describe("E2E-M5 Tier 4 real-world scenarios (server TS)", () => {
       );
       assert.include(JSON.stringify(execProj), "AC-01");
 
-      const failed = await runCheck(harness.rpc, executed);
+      // The Replay agent never edits files, so a person confirms that the task needs no change.
+      const confirmed = await harness.rpc.callUnary<WorkflowBoardRetryStepResult>(
+        "workflowBoard.retryStep",
+        {
+          cardId: approved.cardId,
+          expectedRevision: executed.revision,
+          stepKind: "task",
+          targetId: "TSK-0001",
+          completeWithoutChanges: true,
+        },
+      );
+
+      const failed = await runCheck(harness.rpc, confirmed.card);
       assert.strictEqual(failed.checkReceipts?.[0]?.status, "failed");
       assert.strictEqual(failed.taskExecutions?.[0]?.status, "completed");
 
@@ -1656,7 +1694,12 @@ describe("E2E-M5 Tier 4 real-world scenarios (server TS)", () => {
         const planOkRev = await completeM2Plan(harness, created.cardId, specOk.revision);
         const execStarted = await desktopClient.callUnary<WorkflowBoardStartStageResult>(
           "workflowBoard.startStage",
-          { cardId: created.cardId, expectedRevision: planOkRev, stage: "execute" },
+          {
+            cardId: created.cardId,
+            expectedRevision: planOkRev,
+            stage: "execute",
+            modelSelection: await installEditor(harness),
+          },
         );
         const executed = await settleStage(desktopClient, execStarted);
         const checked = await runCheck(desktopClient, executed);

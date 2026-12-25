@@ -143,7 +143,11 @@ async fn write_journal_crash_recovery_external_edits_and_confinement() -> TestRe
         None,
     ))?;
     let cid = created.summary.card_id.clone();
-    let card_dir = repo_path.join(".legion/workflows").join(cid.as_str());
+    // The server journals canonical paths; a short Windows TEMP (`RUNNER~1`) is not one.
+    let card_dir = repo_path
+        .join(".legion/workflows")
+        .join(cid.as_str())
+        .canonicalize()?;
     let spec_path = card_dir.join("spec.md");
     let orig_spec = fs::read_to_string(&spec_path)?;
 

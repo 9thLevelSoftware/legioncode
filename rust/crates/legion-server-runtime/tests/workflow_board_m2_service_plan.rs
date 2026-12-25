@@ -368,7 +368,11 @@ async fn m2_plan_approve_invalidation_and_journal_recovery_work() -> TestResult 
         Some(WorkflowBoardApprovalStatus::Stale)
     );
 
-    let card_dir = repo_dir.join(".legion/workflows").join(cid.as_str());
+    // The server journals canonical paths; a short Windows TEMP (`RUNNER~1`) is not one.
+    let card_dir = repo_dir
+        .join(".legion/workflows")
+        .join(cid.as_str())
+        .canonicalize()?;
     let torn = card_dir.join("plan.md.wj-plan-torn.tmp");
     fs::write(&torn, "torn")?;
     {

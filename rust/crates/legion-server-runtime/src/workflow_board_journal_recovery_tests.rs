@@ -30,6 +30,8 @@ fn prove_case(external_edit: bool) -> Result<()> {
     let workspace = temp.path().join("workspace");
     let card_dir = workspace.join(".legion/workflows").join(CARD);
     fs::create_dir_all(&card_dir)?;
+    // The server journals canonical paths; a short Windows TEMP (`RUNNER~1`) is not one.
+    let card_dir = card_dir.canonicalize()?;
     let target = card_dir.join("spec.md");
     fs::write(&target, OLD)?;
     let store = SqliteStore::open(&path)?;

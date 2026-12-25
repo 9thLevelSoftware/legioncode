@@ -154,7 +154,10 @@ fn build_plan_brief_renders_all_sections_deterministically() {
     assert!(a.markdown.contains("Selected Alternative: `alt-a`"));
     assert!(a.markdown.contains("wireframes/index.html"));
     assert!(a.markdown.contains("six design lenses"));
-    assert!(a.markdown.contains("A task finishes only when every planned check"));
+    assert!(
+        a.markdown
+            .contains("A task finishes only when every planned check")
+    );
 
     let spec_brief = build_spec_brief(&SpecBriefInput {
         card_id: "card-1".to_owned(),

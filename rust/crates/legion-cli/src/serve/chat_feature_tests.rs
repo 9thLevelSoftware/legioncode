@@ -13,6 +13,9 @@ const CHAT_CARDS: &str = "SELECT count(*) FROM workflow_board_cards WHERE card_i
 async fn a_chat_turn_can_only_create_its_own_feature() -> Result {
     let chat = Box::pin(Chat::start(None)).await?;
     let first = chat.turn("m1")?.ok_or("lease")?;
+    let introduction = chat.introduction(&first).await?;
+    assert!(introduction.contains("asks to plan"), "{introduction}");
+    assert_eq!(chat.introduction("unknown").await?, "");
     let events = chat.rpc(&first, "events/list", json!({})).await?;
     assert_eq!(events.0, 403);
     for (tool, args) in [
@@ -42,6 +45,11 @@ async fn plan_in_the_same_chat(chat: &Chat, card: &Value) -> Result {
     let started = chat.start_stage(card, revision, "plan").await?;
     assert_eq!(started["threadId"], "chat");
     let planning = chat.turn("the-started-turn")?.ok_or("plan lease")?;
+    let introduction = chat.introduction(&planning).await?;
+    assert!(
+        introduction.contains("this chat is planning"),
+        "{introduction}"
+    );
     let plan = json!({"stage": "plan", "kind": "plan", "expectedRevision": started["revision"],
         "tasks": [{"taskId": "T1", "title": "Write the file", "filesAllowed": ["src/export.txt"], "testingMethod": "existing-checks"}]});
     let mut spec = plan.clone();

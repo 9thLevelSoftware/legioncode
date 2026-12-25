@@ -137,6 +137,12 @@ impl Chat {
         let status = response.status().as_u16();
         Ok((status, response.json().await?))
     }
+    /// What Codex shows the model before it looks inside the server.
+    pub(super) async fn introduction(&self, bearer: &str) -> Result<String> {
+        let (_, hello) = self.rpc(bearer, "initialize", json!({})).await?;
+        let text = &hello["result"]["instructions"];
+        Ok(text.as_str().unwrap_or_default().to_owned())
+    }
     pub(super) async fn tools(&self, bearer: &str) -> Result<Vec<String>> {
         let (_, listed) = self.rpc(bearer, "tools/list", json!({})).await?;
         Ok(listed["result"]["tools"]

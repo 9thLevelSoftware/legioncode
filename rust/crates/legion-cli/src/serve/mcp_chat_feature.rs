@@ -12,6 +12,22 @@ const CREATE: &str = "workflow_board_create_feature";
 const TITLE_LIMIT: usize = 200;
 const DESCRIPTION_LIMIT: usize = 8_000;
 
+/// Codex defers tools and first shows the model only the start of this text, so each opening
+/// sentence says when to look inside.
+pub(super) fn instructions(caller: &McpCallerContext) -> Option<&'static str> {
+    if caller.chat_authority.is_some() {
+        Some(
+            "Use when the user asks to plan, spec or design a feature in this project: creates its feature card and saves the Spec draft. Not for questions or changes to make now.",
+        )
+    } else if caller.draft_authority.is_some() {
+        Some(
+            "Use to read and save the Spec or Plan draft of the feature this chat is planning, including when the user answers a question or asks for changes to it.",
+        )
+    } else {
+        None
+    }
+}
+
 /// Codex reads the tool list once per turn, so the Spec tools are listed before the card exists.
 pub(super) fn tools(name: &dyn Fn(&str) -> String) -> Vec<Value> {
     let mut tools = vec![json!({

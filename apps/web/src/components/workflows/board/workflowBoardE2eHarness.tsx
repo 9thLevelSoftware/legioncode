@@ -118,17 +118,30 @@ export function makeBoardServerConfigFixture(
   return withProjectWorkflowBoardCapability(withKeybindings, options.projectWorkflowBoard ?? false);
 }
 
+// The browser reports a resize up to a frame after the new size applies, and dnd-kit cancels
+// the drag in progress when it does.
+async function resizeViewport(width: number, height: number): Promise<void> {
+  if (window.innerWidth === width && window.innerHeight === height) {
+    await browserPage.viewport(width, height);
+    return;
+  }
+  const resized = Promise.withResolvers<void>();
+  window.addEventListener("resize", () => resized.resolve(), { once: true });
+  await browserPage.viewport(width, height);
+  await resized.promise;
+}
+
 export async function withDesktopViewport(width = 1280, height = 800): Promise<AsyncDisposable> {
   const prevWidth = window.innerWidth;
   const prevHeight = window.innerHeight;
   const previousView = localStorage.getItem("legioncode:workspace:view");
   localStorage.setItem("legioncode:workspace:view", "board");
-  await browserPage.viewport(width, height);
+  await resizeViewport(width, height);
   return {
     [Symbol.asyncDispose]: async () => {
       if (previousView === null) localStorage.removeItem("legioncode:workspace:view");
       else localStorage.setItem("legioncode:workspace:view", previousView);
-      await browserPage.viewport(prevWidth, prevHeight);
+      await resizeViewport(prevWidth, prevHeight);
     },
   };
 }

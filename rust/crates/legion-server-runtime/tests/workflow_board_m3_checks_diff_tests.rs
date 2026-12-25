@@ -4,6 +4,8 @@
 
 #[path = "workflow_board_m3_checks_diff_tests/immutable_candidate_check_binds_cases.rs"]
 mod immutable_candidate_check_binds_cases;
+#[path = "workflow_board_m3_checks_diff_tests/line_ending_diff_cases.rs"]
+mod line_ending_diff_cases;
 #[path = "workflow_board_m3_checks_diff_tests/planned_argv_checks_scrub_cases.rs"]
 mod planned_argv_checks_scrub_cases;
 #[path = "workflow_board_m3_checks_diff_tests/planned_check_captures_empty_cases.rs"]

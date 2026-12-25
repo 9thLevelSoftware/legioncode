@@ -7,7 +7,7 @@ mod integration_ref;
 #[path = "workflow_board_release_check.rs"]
 mod native_check;
 pub(crate) use git_integration::verify_accepted_commit_source;
-pub(crate) use native_check::source_tree::require_exact_tree as require_exact_git_tree_bytes;
+pub(crate) use native_check::source_tree::tree_entries_with_other_bytes;
 
 use legion_contracts::ids::ProjectId;
 use legion_contracts::permissions::EnvironmentScope;

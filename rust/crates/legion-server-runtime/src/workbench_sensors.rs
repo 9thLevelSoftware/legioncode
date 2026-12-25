@@ -108,7 +108,7 @@ fn load_health_db_snapshot(
     let mode_state = get_project_mode_state(conn, &proj.id).map_err(map_wb_repo_err)?;
     let autonomy_mode = mode_state
         .as_ref()
-        .map_or(AutonomyMode::Assist, |s| s.autonomy_mode);
+        .map_or(AutonomyMode::Delegate, |s| s.autonomy_mode);
     let db_overrides = mode_state.map_or_default(|s| s.policy_overrides);
     let qualifications = list_qualifications(conn, &proj.id).map_err(map_wb_repo_err)?;
 

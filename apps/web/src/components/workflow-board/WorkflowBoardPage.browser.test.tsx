@@ -4665,6 +4665,13 @@ describe("WorkflowBoardPage", () => {
     });
     document.dispatchEvent(pointer("pointerup", endX, endY));
     await expect.element(browserPage.getByRole("alertdialog")).toBeVisible();
+    // dnd-kit swallows clicks for 50 ms after a drop, which can include the one on Cancel.
+    const clicked = vi.fn();
+    dragHandle.addEventListener("click", clicked, { once: true });
+    await vi.waitFor(() => {
+      dragHandle.click();
+      expect(clicked).toHaveBeenCalled();
+    });
     await browserPage.getByRole("button", { name: "Cancel" }).click();
     await expect.element(browserPage.getByRole("alertdialog")).not.toBeInTheDocument();
     expect(state.calls).toHaveLength(0);

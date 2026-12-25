@@ -64,6 +64,8 @@ pub(super) async fn execute_argv_with_claim(
     let Some(manual) = manual else {
         return execute_argv_scrubbed(root, argv, identity, None).await;
     };
+    // A refusal must come before the claim: a claim with no observed process locks the checkout.
+    identity.launch_directory(root, &argv[1..])?;
     let lifecycle = CheckLifecycle::new();
     let claim = manual.claim(argv, &identity.digest)?;
     let outcome = execute_argv_scrubbed(root, argv, identity, Some(&lifecycle)).await;
@@ -95,12 +97,13 @@ pub(super) async fn execute_argv_scrubbed(
             "Planned check command must be a valid non-shell argv list",
         ));
     }
+    let directory = identity.launch_directory(ws_root, &argv[1..])?;
     let started = Instant::now();
     let mut cmd = Command::new(&identity.program);
     #[cfg(unix)]
     cmd.arg0(&argv[0]);
     cmd.args(&argv[1..])
-        .current_dir(ws_root)
+        .current_dir(directory)
         .env_clear()
         .kill_on_drop(true)
         .stdin(Stdio::null())

@@ -203,6 +203,7 @@ fn caps_noisy_sensor_walls_and_embeds_actionable_prompts_in_execute_and_review_b
         ],
         changed_files_summary: vec!["src/index.ts".to_owned()],
         diff_excerpt: "+const ok = true;".to_owned(),
+        diff_notes: String::new(),
         expected_output_contract: String::new(),
     });
     assert!(rev_brief.markdown.contains("- chk-clean: passed (exit 0)"));

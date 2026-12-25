@@ -60,6 +60,8 @@ fn run_codex() {
             emit(r#"{"id":901,"method":"item/commandExecution/requestApproval","params":{"itemId":"cmd-1","command":"echo hi"}}"#);
             let approval = lines.next().unwrap_or_default();
             let accepted = approval.contains("\"approved\"");
+            emit(r#"{"method":"item/agentMessage/delta","params":{"threadId":"helper-1","turnId":"h","itemId":"h1","delta":"helper words"}}"#);
+            emit(r#"{"method":"turn/completed","params":{"threadId":"helper-1","turn":{"id":"h","status":"completed"}}}"#);
             let tail = if accepted { "approved!" } else { "declined!" };
             emit(&format!(r#"{{"method":"item/agentMessage/delta","params":{{"delta":"{tail}","itemId":"i1","turnId":"turn-1"}}}}"#));
             if line.contains("selected-code-42") && line.contains("data:image/png;base64,YWJj") {

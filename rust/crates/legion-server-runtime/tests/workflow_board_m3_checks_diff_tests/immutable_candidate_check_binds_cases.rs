@@ -249,3 +249,32 @@ async fn acceptance_stales_a_check_when_its_external_executable_changes() -> Tes
     );
     Ok(())
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn only_an_unproven_check_start_locks_the_checkout() -> TestResult {
+    let programs = tempfile::tempdir()?;
+    let launcher = programs.path().join("tool.cmd");
+    fs::write(&launcher, "@exit /b 0\r\n")?;
+    let broken = programs.path().join("broken.exe");
+    fs::write(&broken, "not a program")?;
+    for (program, locks) in [(&launcher, false), (&broken, true)] {
+        let (_tmp, _orch, board, _repo) = setup_m2_board()?;
+        let (cid, revision) =
+            setup_source_capture_card(&board, program.to_str().ok_or("path")?).await?;
+        let first = board
+            .run_planned_check(cid.as_str(), "chk-source", Some(revision))
+            .await;
+        let quarantined = |message: &str| message.contains("quarantined");
+        assert_eq!(first.is_err_and(|error| quarantined(&error.message)), locks);
+        let current = board.get_card_detail(&WorkflowBoardGetCardInput {
+            card_id: cid.clone(),
+            project_id: None,
+        })?;
+        let again = board
+            .run_planned_check(cid.as_str(), "chk-source", Some(current.summary.revision))
+            .await;
+        assert_eq!(again.is_err(), locks);
+    }
+    Ok(())
+}

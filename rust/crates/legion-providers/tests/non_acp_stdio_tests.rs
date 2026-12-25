@@ -314,3 +314,93 @@ fn claude_stream_event_deltas_emit_text_and_reasoning() -> Result<(), Box<dyn st
     );
     Ok(())
 }
+
+/// Feeds app-server lines to one codec whose own thread is `main`.
+fn codex_updates(lines: &[&str]) -> Result<Vec<NonAcpTurnUpdate>, NonAcpParseError> {
+    let mut codec = CodexAppServerCodec::new();
+    codec.push_bytes(b"{\"id\":2,\"result\":{\"thread\":{\"id\":\"main\"}}}\n")?;
+    let mut updates = Vec::new();
+    for line in lines {
+        updates.extend(codec.push_bytes(format!("{line}\n").as_bytes())?);
+    }
+    Ok(updates)
+}
+
+#[test]
+fn codex_helper_thread_cannot_end_or_speak_for_the_main_turn()
+-> Result<(), Box<dyn std::error::Error>> {
+    const HELPER_DONE: &str = r#"{"method":"turn/completed","params":{"threadId":"helper","turn":{"id":"h1","status":"completed"}}}"#;
+    const HELPER_FAILED: &str = r#"{"method":"turn/completed","params":{"threadId":"helper","turn":{"id":"h1","status":"failed","error":{"message":"helper broke"}}}}"#;
+    const HELPER_TEXT: &str = r#"{"method":"item/agentMessage/delta","params":{"threadId":"helper","turnId":"h1","itemId":"m","delta":"helper words"}}"#;
+    const HELPER_USAGE: &str = r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"helper","turnId":"h1","tokenUsage":{"last":{"inputTokens":7,"outputTokens":3}}}}"#;
+    const MAIN_DONE: &str = r#"{"method":"turn/completed","params":{"threadId":"main","turn":{"id":"t1","status":"completed"}}}"#;
+    const MAIN_INTERRUPTED: &str = r#"{"method":"turn/completed","params":{"threadId":"main","turn":{"id":"t1","status":"interrupted"}}}"#;
+    const MAIN_FAILED: &str = r#"{"method":"turn/completed","params":{"threadId":"main","turn":{"id":"t1","status":"failed","error":{"message":"main broke"}}}}"#;
+    const UNNAMED_DONE: &str =
+        r#"{"method":"turn/completed","params":{"turn":{"id":"t1","status":"completed"}}}"#;
+    let completed = |reason: &str| NonAcpTurnUpdate::TurnCompleted {
+        stop_reason: Some(reason.to_owned()),
+    };
+    let main_failed = NonAcpTurnUpdate::TurnFailed {
+        message: "main broke".to_owned(),
+    };
+    for (name, lines, expected) in [
+        (
+            "helper alone",
+            vec![HELPER_TEXT, HELPER_USAGE, HELPER_DONE],
+            vec![],
+        ),
+        ("failed helper", vec![HELPER_FAILED], vec![]),
+        (
+            "helper first",
+            vec![HELPER_DONE, MAIN_DONE],
+            vec![completed("completed")],
+        ),
+        (
+            "main first",
+            vec![MAIN_DONE, HELPER_DONE],
+            vec![completed("completed")],
+        ),
+        (
+            "main fails",
+            vec![HELPER_DONE, MAIN_FAILED],
+            vec![main_failed],
+        ),
+        (
+            "main interrupted",
+            vec![HELPER_FAILED, MAIN_INTERRUPTED],
+            vec![completed("interrupted")],
+        ),
+        (
+            "no thread named",
+            vec![UNNAMED_DONE],
+            vec![completed("completed")],
+        ),
+    ] {
+        assert_eq!(codex_updates(&lines)?, expected, "{name}");
+    }
+    // Both endings can arrive in a single read.
+    let together = format!("{HELPER_DONE}\n{MAIN_DONE}");
+    assert_eq!(codex_updates(&[&together])?, vec![completed("completed")]);
+    Ok(())
+}
+
+#[test]
+fn codex_helper_thread_still_shows_its_tools_and_asks_for_approval()
+-> Result<(), Box<dyn std::error::Error>> {
+    let updates = codex_updates(&[
+        r#"{"method":"item/started","params":{"threadId":"helper","turnId":"h1","item":{"id":"c1","type":"commandExecution"}}}"#,
+        r#"{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"helper","turnId":"h1","itemId":"c1"}}"#,
+    ])?;
+    assert!(
+        matches!(
+            updates.as_slice(),
+            [
+                NonAcpTurnUpdate::ToolCallStarted { call_id, .. },
+                NonAcpTurnUpdate::PermissionRequested { request_id, .. },
+            ] if call_id == "c1" && request_id == "7"
+        ),
+        "{updates:?}"
+    );
+    Ok(())
+}

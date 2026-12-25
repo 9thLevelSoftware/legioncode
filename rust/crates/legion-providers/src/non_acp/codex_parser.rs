@@ -109,7 +109,35 @@ pub fn parse_codex_app_server_line(line: &str) -> Result<Vec<NonAcpTurnUpdate>, 
     if trimmed.is_empty() {
         return Ok(Vec::new());
     }
-    let val: Value = serde_json::from_str(trimmed)?;
+    parse_codex_app_server_frame(&serde_json::from_str(trimmed)?)
+}
+
+/// Whether `update`, read from `frame`, may act on the turn that `main_thread` is running.
+///
+/// One app-server connection also carries the threads of the helper agents Codex spawns. Their
+/// tool activity and approval requests belong in the turn, but only the main thread may end it,
+/// write its reply, or report its usage.
+pub(super) fn applies_to_main_turn(
+    frame: &Value,
+    main_thread: Option<&str>,
+    update: &NonAcpTurnUpdate,
+) -> bool {
+    let frame_thread = str_field(frame.get("params"), "threadId");
+    let (Some(main), Some(thread)) = (main_thread, frame_thread) else {
+        return true;
+    };
+    main == thread
+        || matches!(
+            update,
+            NonAcpTurnUpdate::ToolCallStarted { .. }
+                | NonAcpTurnUpdate::ToolCallCompleted { .. }
+                | NonAcpTurnUpdate::PermissionRequested { .. }
+        )
+}
+
+pub(super) fn parse_codex_app_server_frame(
+    val: &Value,
+) -> Result<Vec<NonAcpTurnUpdate>, NonAcpParseError> {
     let obj = val.as_object().ok_or(NonAcpParseError::MalformedFrame {
         reason: "codex frame must be a JSON object",
     })?;

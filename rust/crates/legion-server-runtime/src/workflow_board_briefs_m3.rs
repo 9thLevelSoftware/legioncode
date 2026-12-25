@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 //! M3 Execute and Independent Review brief preparation helpers.
 
+#[path = "workflow_board_review_excerpt.rs"]
+mod review_excerpt;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -166,17 +169,9 @@ pub(crate) fn prepare_review_brief_inputs(
     let changed_files_summary: Vec<String> = diff_res
         .as_ref()
         .map_or_default(|d| d.files.iter().map(|f| f.path.clone()).collect());
-    let mut diff_excerpt = diff_res.as_ref().map_or_default(|d| {
-        d.files
-            .iter()
-            .filter_map(|f| f.patch.as_deref())
-            .collect::<Vec<_>>()
-            .join("\n")
-    });
-    if diff_excerpt.chars().count() > 8000 {
-        diff_excerpt = diff_excerpt.chars().take(8000).collect();
-        diff_excerpt.push_str("\n...[truncated]");
-    }
+    let excerpt = diff_res
+        .as_ref()
+        .map_or_default(|d| review_excerpt::review_excerpt(&d.files, d.truncated));
 
     let assembled = build_review_brief(&ReviewBriefInput {
         card_id: detail.card.card_id.clone(),
@@ -195,7 +190,8 @@ pub(crate) fn prepare_review_brief_inputs(
         task_summaries,
         check_receipt_summaries,
         changed_files_summary,
-        diff_excerpt,
+        diff_excerpt: excerpt.diff,
+        diff_notes: excerpt.notes,
         expected_output_contract: String::new(),
     });
 

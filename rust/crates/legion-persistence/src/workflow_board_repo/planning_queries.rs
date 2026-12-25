@@ -284,8 +284,11 @@ pub(crate) fn load_card_planning_detail_with_history(
         map_ac_evidence,
     )?;
 
+    let chat_thread_id = super::chat_links::chat_thread_for_card(conn, card_id)?;
+
     Ok(CardPlanningDetail {
         card_detail,
+        chat_thread_id,
         exploration_rounds,
         decisions,
         challenges,

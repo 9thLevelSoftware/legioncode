@@ -9,6 +9,7 @@ pub mod cards;
 pub mod challenge;
 mod challenge_validation;
 mod change_disposition;
+pub mod chat_links;
 pub mod check_observation;
 pub mod check_source_captures;
 pub mod cli_adoption;
@@ -72,6 +73,10 @@ pub use card_runtime_sync::{
 };
 pub use cards::{create_card, get_card_detail};
 pub use challenge::challenge_step;
+pub use chat_links::{
+    ChatCard, chat_card_for_thread, chat_message_created_card, chat_thread_for_card,
+    link_chat_card, unlink_chat_card,
+};
 pub use cli_import::{
     apply_cli_import_tx, find_cli_import_by_spec, get_cli_import_by_card, pick_available_card_id,
 };
@@ -105,7 +110,7 @@ pub use ship_repo::approve_delivery;
 pub use spec_approvals::{approve_spec, invalidate_spec_approval, update_spec};
 pub use stage_runs::{
     get_latest_stage_run_for_thread, get_stage_run_by_workflow_run_id, link_stage_run_thread,
-    list_stage_runs_for_card, upsert_or_get_stage_run_by_launch_key,
+    list_stage_runs_for_card, load_stage_run_by_id, upsert_or_get_stage_run_by_launch_key,
 };
 pub use stage_start::{
     find_reusable_stage_run, find_reusable_stage_run_for_task, next_stage_attempt,
@@ -273,6 +278,11 @@ pub fn ensure_workflow_board_schema(conn: &Connection) -> Result<(), WorkflowBoa
             source,
         }
     })?;
+    conn.execute_batch(crate::sqlite::migrations_v165::CHAT_LINKS_SQL)
+        .map_err(|source| WorkflowBoardRepoError::Sqlite {
+            operation: "create_workflow_board_chat_links",
+            source,
+        })?;
     Ok(())
 }
 

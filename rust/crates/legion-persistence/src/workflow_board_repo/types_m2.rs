@@ -154,6 +154,8 @@ pub struct AcEvidenceRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardPlanningDetail {
     pub card_detail: CardDetail,
+    /// Ordinary chat linked to the card, if any.
+    pub chat_thread_id: Option<String>,
     pub exploration_rounds: Vec<ExplorationRoundRow>,
     pub decisions: Vec<DecisionRow>,
     pub challenges: Vec<ChallengeRow>,

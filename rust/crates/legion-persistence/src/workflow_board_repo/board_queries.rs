@@ -57,7 +57,9 @@ pub fn list_project_cards(
                   WHERE r.card_id = c.card_id
                   ORDER BY r.approved_at DESC, r.id DESC
                   LIMIT 1)
-               END AS delivery_receipt_status
+               END AS delivery_receipt_status,
+               (SELECT link.thread_id FROM workflow_board_chat_links link
+                WHERE link.card_id = c.card_id AND link.unlinked_at IS NULL) AS chat_thread_id
              FROM workflow_board_cards c
              WHERE c.project_id = ?1
              ORDER BY c.updated_at DESC, c.card_id ASC",
@@ -89,6 +91,7 @@ pub fn list_project_cards(
                 created_at: row.get(16)?,
                 updated_at: row.get(17)?,
                 delivery_receipt_status: row.get(18)?,
+                chat_thread_id: row.get(19)?,
             };
             card.next_action = super::execution_lifecycle::canonical_next_action(
                 &card.stage,

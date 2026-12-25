@@ -1,11 +1,8 @@
 use super::mcp_workflow_board::BoundStageContext;
+use legion_contracts::workflow_board::WorkflowBoardStageDraftStage as Stage;
 use serde_json::{Map, Value};
-pub(super) fn tools(
-    name: &dyn Fn(&str) -> String,
-    authority: &legion_server_runtime::NativeStageDraftAuthority,
-) -> Vec<Value> {
-    let plan =
-        authority.stage() == legion_contracts::workflow_board::WorkflowBoardStageDraftStage::Plan;
+pub(super) fn tools(name: &dyn Fn(&str) -> String, stage: Stage) -> Vec<Value> {
+    let plan = stage == Stage::Plan;
     let mut tools = super::mcp_workflow_board::list_board_tools(name);
     for tool in &mut tools {
         if !tool["name"]
@@ -68,7 +65,7 @@ pub(super) fn tools(
             );
             properties.insert(
                 "kind".into(),
-                serde_json::json!({"type":"string","enum":authority.allowed_proposal_kinds()}),
+                serde_json::json!({"type":"string","enum":legion_server_runtime::NativeStageDraftAuthority::proposal_kinds(stage)}),
             );
         }
         schema["required"] = serde_json::json!(["stage", "kind", "expectedRevision"]);
@@ -130,6 +127,7 @@ pub(super) fn authenticate(
         has_thread_scope: true,
         managed_stage_run_id: None,
         draft_authority: Some(authority),
+        chat_authority: None,
     })
 }
 pub(super) fn validate_request(
@@ -138,8 +136,8 @@ pub(super) fn validate_request(
     authority: &legion_server_runtime::NativeStageDraftAuthority,
 ) -> Result<(), String> {
     let stage = match authority.stage() {
-        legion_contracts::workflow_board::WorkflowBoardStageDraftStage::Spec => "spec",
-        legion_contracts::workflow_board::WorkflowBoardStageDraftStage::Plan => "plan",
+        Stage::Spec => "spec",
+        Stage::Plan => "plan",
     };
     if ctx.stage_run.stage != stage || ctx.stage_run.status != "running" {
         return Err(format!(

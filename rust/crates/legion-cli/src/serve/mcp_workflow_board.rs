@@ -6,7 +6,7 @@ use legion_contracts::ids::WorkflowCardId;
 use legion_contracts::workflow_board::{WorkflowBoardGetArtifactInput, WorkflowBoardGetCardInput};
 use legion_persistence::workflow_board_repo::{
     CardPlanningDetail, StageRunRow, get_card_planning_detail, get_latest_stage_run_for_thread,
-    get_stage_run_by_workflow_run_id,
+    get_stage_run_by_workflow_run_id, load_stage_run_by_id,
 };
 use serde_json::{Value, json};
 
@@ -88,8 +88,12 @@ pub(super) fn resolve_bound_stage_context(
         .lock()
         .map_err(|_| "Database lock poisoned.".to_owned())?;
 
-    let mut stage_run = get_latest_stage_run_for_thread(&conn, thread_id)
-        .map_err(|err| format!("Failed loading workflow board stage run: {err}"))?;
+    // A chat can run several stages, so its latest run is not always the one being drafted.
+    let mut stage_run = match &caller.draft_authority {
+        Some(authority) => load_stage_run_by_id(&conn, authority.stage_run_id()).map(Some),
+        None => get_latest_stage_run_for_thread(&conn, thread_id),
+    }
+    .map_err(|err| format!("Failed loading workflow board stage run: {err}"))?;
 
     if stage_run.is_none() {
         let proj_json: Option<String> = conn

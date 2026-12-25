@@ -5,6 +5,7 @@ mod agent_sessions;
 mod architecture;
 mod assets_attachments;
 mod assets_paths;
+mod chat_sender;
 mod fs_browse;
 pub(crate) mod git_actions;
 pub(crate) mod git_stacked_action;
@@ -78,6 +79,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::AppState;
+pub(super) use chat_sender::with_chat_sender;
 pub(super) use workflow_board::dispatch_advance_integration_ref;
 pub(super) use workflow_board::dispatch_authenticated_board_action;
 pub(super) use workflow_board::dispatch_execution_objective_command;

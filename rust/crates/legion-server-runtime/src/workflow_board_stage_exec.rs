@@ -35,7 +35,7 @@ pub(crate) fn finalize_fresh_stage_run(
     expected_rev_i64: i64,
     next_action: &str,
     stage_run_id: &str,
-    wf_run_id: &str,
+    wf_run_id: Option<&str>,
     thread_id_str: &str,
     notify_project: &impl Fn(&str),
 ) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
@@ -80,7 +80,7 @@ pub(crate) fn finalize_fresh_stage_run(
                 id: stage_run_id,
                 status: "running",
                 thread_id: Some(thread_id_str),
-                workflow_run_id: Some(wf_run_id),
+                workflow_run_id: wf_run_id,
                 worktree_path: wt_path.as_deref(),
                 branch: branch.as_deref(),
                 last_error: None,
@@ -123,9 +123,58 @@ pub(crate) fn finalize_fresh_stage_run(
         task_id: None,
         stage_run_id: WorkflowBoardStageRunId::new(stage_run_id)
             .map_err(|e| internal_err(&e.to_string()))?,
-        run_id: Some(RunId::new(wf_run_id).map_err(|e| internal_err(&e.to_string()))?),
+        run_id: wf_run_id
+            .map(RunId::new)
+            .transpose()
+            .map_err(|e| internal_err(&e.to_string()))?,
         thread_id: ThreadId::new(thread_id_str).map_err(|e| internal_err(&e.to_string()))?,
         resumed: false,
+    })
+}
+
+/// Continues a Spec or Plan stage in the chat that already runs it.
+pub(crate) fn resume_chat_stage_run(
+    env: &StageLaunchEnv<'_>,
+    stage: WorkflowBoardStageRunStage,
+    detail: &CardDetail,
+    sr: &StageRunRow,
+) -> Result<WorkflowBoardStartStageResult, WorkflowBoardRequestError> {
+    let thread_id = sr.thread_id.as_deref().unwrap_or_default();
+    {
+        let conn = env
+            .orchestrator
+            .sink()
+            .db()
+            .lock()
+            .map_err(|_| internal_err("Database lock poisoned"))?;
+        link_stage_run_thread(
+            &conn,
+            &LinkStageRunThreadInput {
+                id: &sr.id,
+                status: "running",
+                thread_id: None,
+                workflow_run_id: None,
+                worktree_path: None,
+                branch: None,
+                last_error: None,
+                ended_at: None,
+            },
+            &utc_now_iso(),
+        )
+        .map_err(map_repo_err)?;
+    }
+    Ok(WorkflowBoardStartStageResult {
+        effective_assurance: None,
+        card_id: WorkflowCardId::new(&detail.card.card_id)
+            .map_err(|e| internal_err(&e.to_string()))?,
+        revision: u64::try_from(detail.card.revision.max(1)).unwrap_or(1),
+        stage,
+        task_id: None,
+        stage_run_id: WorkflowBoardStageRunId::new(&sr.id)
+            .map_err(|e| internal_err(&e.to_string()))?,
+        run_id: None,
+        thread_id: ThreadId::new(thread_id).map_err(|e| internal_err(&e.to_string()))?,
+        resumed: true,
     })
 }
 

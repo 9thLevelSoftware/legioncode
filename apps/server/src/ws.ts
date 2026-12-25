@@ -3761,6 +3761,13 @@ export const layerWsRpc = (
               message: "Workflow board is handled by the Rust server.",
             }),
           ),
+        [WS_METHODS.workflowBoardUnlinkChat]: () =>
+          Effect.fail(
+            new WorkflowBoardRequestError({
+              code: "internal_error",
+              message: "Workflow board is handled by the Rust server.",
+            }),
+          ),
         [WS_METHODS.workflowBoardPauseCard]: () =>
           Effect.fail(
             new WorkflowBoardRequestError({

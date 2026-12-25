@@ -9,6 +9,7 @@ mod http_server;
 mod init;
 pub mod mcp;
 mod mcp_architecture;
+mod mcp_chat_feature;
 mod mcp_milestones;
 mod mcp_stage_draft;
 mod mcp_tools;
@@ -76,6 +77,8 @@ pub struct RunningServer {
     managed_test_board: Option<Arc<legion_server_runtime::ProjectWorkflowBoardService>>,
     #[cfg(test)]
     managed_test_broker: Option<Arc<ManagedSpecMcp>>,
+    #[cfg(test)]
+    test_state: Arc<AppState>,
     addr: SocketAddr,
     origin: String,
     paths: ServerDerivedPaths,
@@ -294,6 +297,8 @@ pub async fn spawn_server_with_dev_url(
     #[cfg(test)]
     let managed_test_board = runtime_http.workflow_board.clone();
     bg_tasks.push(rpc::tasks_sessions_mcp::task_service(&state).spawn());
+    #[cfg(test)]
+    let test_state = Arc::clone(&state);
     let router = build_server_router(state, runtime_http, config.static_dir);
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let task = spawn_http_server(listener, router, shutdown_rx, fence.clone());
@@ -302,6 +307,8 @@ pub async fn spawn_server_with_dev_url(
         managed_test_board,
         #[cfg(test)]
         managed_test_broker: managed_spec_mcp,
+        #[cfg(test)]
+        test_state,
         addr: local_addr,
         origin: published.origin,
         paths,
@@ -325,6 +332,8 @@ pub async fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 use legion_server_runtime::RuntimeOutboxExecutor;
 
+#[cfg(test)]
+mod chat_feature_tests;
 #[cfg(test)]
 mod managed_codex_draft_tests;
 #[cfg(test)]

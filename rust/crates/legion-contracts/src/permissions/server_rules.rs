@@ -51,6 +51,7 @@ pub fn requires_human_client_caller(method: &WsMethod) -> bool {
             | "workflowBoard.selectAcceptanceMethod"
             | "workflowBoard.approveDelivery"
             | "workflowBoard.returnForRevision"
+            | "workflowBoard.unlinkChat"
             | "workflowBoard.resolveFinding"
             | "workflowBoard.qualifyReviewFinding"
             | "workflowBoard.authorizeStageDraft"

@@ -24,6 +24,16 @@ pub(super) async fn dispatch_socket_request(
     let actor = &ctx.principal.subject;
     let session = &ctx.principal.session_id;
     match tag {
+        "orchestration.dispatchCommand"
+        | "orchestration.v2.dispatchCommand"
+        | "orchestration.launchThread"
+        | "orchestration.v2.launchThread" => {
+            let kind = ctx.principal.caller_kind;
+            rpc::with_chat_sender(state, actor, session, tag, payload, |payload| {
+                dispatch_unary_ws_rpc(state, kind, tag, payload)
+            })
+            .await
+        }
         "workflowBoard.approveSpec"
         | "workflowBoard.approvePlan"
         | "workflowBoard.selectAcceptanceMethod"

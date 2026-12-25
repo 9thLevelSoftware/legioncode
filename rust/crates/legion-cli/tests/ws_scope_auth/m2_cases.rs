@@ -22,6 +22,7 @@ async fn ws_enforces_m2_client_only_and_scope_guards() -> TestResult {
         for method in [
             "workflowBoard.approvePlan",
             "workflowBoard.returnForRevision",
+            "workflowBoard.unlinkChat",
             "workflowBoard.qualifyReviewFinding",
             "workflowBoard.authorizeStageDraft",
             "workflowBoard.getStageDraftAuthorization",
@@ -90,6 +91,10 @@ async fn ws_enforces_m2_client_only_and_scope_guards() -> TestResult {
         (
             "workflowBoard.returnForRevision",
             json!({ "cardId": "card-missing", "expectedRevision": 1, "targetStage": "spec", "reason": "Revise" }),
+        ),
+        (
+            "workflowBoard.unlinkChat",
+            json!({ "cardId": "card-missing", "expectedRevision": 1 }),
         ),
     ] {
         let RpcExit::Failure { cause } =

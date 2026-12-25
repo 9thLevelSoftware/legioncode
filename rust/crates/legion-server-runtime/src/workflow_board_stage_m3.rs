@@ -448,7 +448,7 @@ async fn launch_review_stage(
         ctx.expected_rev_i64,
         "await_review",
         &stage_run_row.id,
-        &wf_run_id,
+        Some(&wf_run_id),
         &thread_id,
         notify_project,
     )

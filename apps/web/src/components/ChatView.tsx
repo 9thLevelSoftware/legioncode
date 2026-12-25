@@ -1,6 +1,7 @@
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@legioncode/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
+import { ChatFeaturePanel } from "./chat/ChatFeaturePanel";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@legioncode/client-runtime/source-control-clients";
@@ -1449,6 +1450,9 @@ export default function ChatView(props: ChatViewProps) {
     activeProject?.id ?? null,
   );
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
+  const chatRunsCodex =
+    providerInstanceEntries.find((entry) => entry.instanceId === activeThreadModelInstanceId)
+      ?.driverKind === "codex";
   const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
     candidateInstanceIds: [
@@ -3838,6 +3842,17 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
+                    {embedded || !isServerThread || !activeProject ? null : (
+                      <ChatFeaturePanel
+                        environmentId={activeThread.environmentId}
+                        projectId={activeProject.id}
+                        threadId={activeThread.id}
+                        serverConfig={serverConfig}
+                        codexChat={chatRunsCodex}
+                        working={isWorking}
+                        onAskForChanges={focusComposerStable}
+                      />
+                    )}
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>

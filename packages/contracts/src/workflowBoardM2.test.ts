@@ -992,6 +992,7 @@ describe("workflowBoard M2 contracts and validators", () => {
       WS_METHODS.workflowBoardUpdatePlan,
       WS_METHODS.workflowBoardApprovePlan,
       WS_METHODS.workflowBoardReturnForRevision,
+      WS_METHODS.workflowBoardUnlinkChat,
     ]) {
       expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationOperateScope]);
     }

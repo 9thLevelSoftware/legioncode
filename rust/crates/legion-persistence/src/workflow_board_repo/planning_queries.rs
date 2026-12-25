@@ -188,6 +188,26 @@ pub(crate) fn load_card_planning_detail_inner(
     load_card_planning_detail_with_history(conn, card_id, true)
 }
 
+fn load_plan_design(
+    conn: &Connection,
+    card_id: &str,
+) -> Result<Option<PlanDesignRow>, WorkflowBoardRepoError> {
+    conn.query_row(
+        "SELECT card_id, lenses_json, alternatives_json, selected_alternative_id,
+                    selection_rationale, comparison_revision_count, strategy, strategy_rationale,
+                    strategy_metadata_json, granularity, design_digest, updated_at
+             FROM workflow_board_plan_designs
+             WHERE card_id = ?1",
+        params![card_id],
+        map_plan_design,
+    )
+    .optional()
+    .map_err(|source| WorkflowBoardRepoError::Sqlite {
+        operation: "load_plan_design",
+        source,
+    })
+}
+
 pub(crate) fn load_card_planning_detail_with_history(
     conn: &Connection,
     card_id: &str,
@@ -228,21 +248,7 @@ pub(crate) fn load_card_planning_detail_with_history(
         "load_challenges",
         map_challenge,
     )?;
-    let plan_design = conn
-        .query_row(
-            "SELECT card_id, lenses_json, alternatives_json, selected_alternative_id,
-                    selection_rationale, comparison_revision_count, strategy, strategy_rationale,
-                    strategy_metadata_json, granularity, design_digest, updated_at
-             FROM workflow_board_plan_designs
-             WHERE card_id = ?1",
-            params![card_id],
-            map_plan_design,
-        )
-        .optional()
-        .map_err(|source| WorkflowBoardRepoError::Sqlite {
-            operation: "load_plan_design",
-            source,
-        })?;
+    let plan_design = load_plan_design(conn, card_id)?;
     let tasks = query_vec(
         conn,
         "SELECT card_id, task_id, ordinal, title, status, priority, parent_id, blocked_by_json,
@@ -284,8 +290,11 @@ pub(crate) fn load_card_planning_detail_with_history(
         map_ac_evidence,
     )?;
 
+    let chat_thread_id = super::chat_links::chat_thread_for_card(conn, card_id)?;
+
     Ok(CardPlanningDetail {
         card_detail,
+        chat_thread_id,
         exploration_rounds,
         decisions,
         challenges,

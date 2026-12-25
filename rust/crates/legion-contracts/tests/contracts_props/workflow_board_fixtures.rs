@@ -28,6 +28,7 @@ pub fn sample_summary() -> WorkflowBoardCardSummary {
         spec_approved_revision: Some(3),
         spec_approval_status: Some(WorkflowBoardApprovalStatus::Valid),
         active_thread_id: Some(ThreadId::new("thr-1").expect("thread id")),
+        chat_thread_id: Some(ThreadId::new("thr-chat").expect("thread id")),
         created_at: "2026-11-24T00:00:00Z".to_owned(),
         updated_at: "2026-11-24T01:00:00Z".to_owned(),
         plan_approved_revision: None,

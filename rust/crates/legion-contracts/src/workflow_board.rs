@@ -283,6 +283,9 @@ pub struct WorkflowBoardCardSummary {
     pub spec_approval_status: Option<WorkflowBoardApprovalStatus>,
     /// Active linked thread identifier, if any.
     pub active_thread_id: Option<ThreadId>,
+    /// Ordinary chat that created the card and drafts its Spec and Plan, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_thread_id: Option<ThreadId>,
     /// Creation ISO-8601 timestamp.
     pub created_at: String,
     /// Last update ISO-8601 timestamp.

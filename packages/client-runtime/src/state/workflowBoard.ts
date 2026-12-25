@@ -1221,6 +1221,14 @@ export function createWorkflowBoardEnvironmentAtoms<R, E>(
       onSuccess: onCardMutationSuccess,
       onSettled: refreshCardOnRevisionConflict,
     }),
+    unlinkChat: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:workflow-board:unlink-chat",
+      tag: WS_METHODS.workflowBoardUnlinkChat,
+      scheduler: boardScheduler,
+      concurrency: { mode: "serial", key: cardMutationKey },
+      onSuccess: invalidateCard,
+      onSettled: refreshCardOnRevisionConflict,
+    }),
     pauseCard: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:workflow-board:pause-card",
       tag: WS_METHODS.workflowBoardPauseCard,

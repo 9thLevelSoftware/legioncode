@@ -55,3 +55,32 @@ async fn committing_exactly_the_accepted_content_keeps_the_acceptance() -> TestR
     assert_eq!(status()?, "\"stale\"");
     Ok(())
 }
+
+#[tokio::test]
+async fn an_accepted_checkout_with_converted_line_endings_proves_its_commit() -> TestResult {
+    for (autocrlf, on_disk, proofs) in [
+        ("true", "# Board Repo\r\n", 1),
+        ("false", "# Board Repo\n", 1),
+        // Accepted as it is on disk, which is not what the commit holds.
+        ("true", "# Hidden edit\r\n", 0),
+    ] {
+        let (_temp, orch, board, root) = setup_m2_board()?;
+        let readme = Path::new(&root).join("README.md");
+        git(&root, &["config", "core.autocrlf", autocrlf])?;
+        fs::remove_file(&readme)?;
+        git(&root, &["checkout", "--", "README.md"])?;
+        if fs::read_to_string(&readme)? != on_disk {
+            git(&root, &["update-index", "--assume-unchanged", "README.md"])?;
+            fs::write(&readme, on_disk)?;
+        }
+        let accepted = Box::pin(accept_current_source(&orch, &board)).await?;
+        let recorded: i64 = orch.sink().db().lock().map_err(|_| "db")?.query_row(
+            "SELECT COUNT(*) FROM workflow_board_delivery_commit_proofs WHERE receipt_id=?1",
+            [&accepted.delivery_receipt.id],
+            |row| row.get(0),
+        )?;
+        assert_eq!(recorded, proofs, "autocrlf={autocrlf} {on_disk:?}");
+        assert_eq!(fs::read_to_string(&readme)?, on_disk);
+    }
+    Ok(())
+}

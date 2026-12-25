@@ -17,7 +17,7 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { DownloadIcon, FileUpIcon, PlusIcon, SaveIcon } from "lucide-react";
-import { useId, useState, type ChangeEvent, type FormEvent } from "react";
+import { useState, type ChangeEvent, type FormEvent } from "react";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -25,11 +25,19 @@ import { workflowBoard } from "../../state/workflowBoard";
 import { randomUUID } from "../../lib/utils";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
-import { Checkbox } from "../ui/checkbox";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Textarea } from "../ui/textarea";
-import { WorkflowBoardProductDecisionLinks } from "./WorkflowBoardProductDecisionLinks";
+import {
+  CapabilityRow,
+  createEditorRowKeys,
+  Field,
+  JourneyRow,
+  MilestoneRow,
+  RequirementRow,
+  TextListField,
+  type EditProductTarget,
+  type ProductTargetWithMilestones,
+} from "./WorkflowBoardProductTargetFields";
+import { WorkflowBoardProductCardLinks } from "./WorkflowBoardProductCardLinks";
 import { WorkflowBoardProductScopeChanges } from "./WorkflowBoardProductScopeChanges";
 import { WorkflowBoardDecisionProvenance } from "./WorkflowBoardDecisionProvenance";
 
@@ -47,36 +55,8 @@ export const EMPTY_TARGET: ProductTargetContent = {
   requirements: [],
 };
 const decodeProductIntentBundle = Schema.decodeUnknownSync(ProductIntentBundle);
-type ProductTargetWithMilestones = ProductTargetContent & {
-  readonly milestones: NonNullable<ProductTargetContent["milestones"]>;
-};
-
-function textFromLines(lines: ReadonlyArray<string>): string {
-  return lines.join("\n");
-}
-
-function linesFromText(value: string): string[] {
-  return value
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-}
-
 function withMilestones(target: ProductTargetContent): ProductTargetWithMilestones {
   return { ...target, milestones: target.milestones ?? [] };
-}
-
-function createEditorRowKeys() {
-  const keys = new WeakMap<object, string>();
-  const key = (row: { readonly id: string }) => keys.get(row) ?? row.id;
-  return {
-    key,
-    update<Row extends { readonly id: string }>(row: Row, patch: Partial<Row>): Row {
-      const updated = { ...row, ...patch };
-      keys.set(updated, key(row));
-      return updated;
-    },
-  };
 }
 
 function commandId(): string {
@@ -86,61 +66,6 @@ function commandId(): string {
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   return error instanceof Error ? error.message : String(error);
-}
-
-function TextListField(props: {
-  readonly label: string;
-  readonly value: ReadonlyArray<string>;
-  readonly onChange: (value: string[]) => void;
-  readonly help?: string;
-}) {
-  const id = useId();
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-xs font-medium text-foreground">
-        {props.label}
-      </label>
-      {props.help !== undefined ? (
-        <p className="text-xs text-muted-foreground">{props.help}</p>
-      ) : null}
-      <Textarea
-        id={id}
-        value={textFromLines(props.value)}
-        onChange={(event) => props.onChange(linesFromText(event.currentTarget.value))}
-        rows={Math.min(5, Math.max(2, props.value.length + 1))}
-      />
-    </div>
-  );
-}
-
-function Field(props: {
-  readonly label: string;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly multiline?: boolean;
-}) {
-  const id = useId();
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-xs font-medium text-foreground">
-        {props.label}
-      </label>
-      {props.multiline ? (
-        <Textarea
-          id={id}
-          value={props.value}
-          onChange={(event) => props.onChange(event.currentTarget.value)}
-          rows={3}
-        />
-      ) : (
-        <Input
-          id={id}
-          value={props.value}
-          onChange={(event) => props.onChange(event.currentTarget.value)}
-        />
-      )}
-    </div>
-  );
 }
 
 export function WorkflowBoardProductWorkspace(props: {
@@ -196,17 +121,23 @@ export function WorkflowBoardProductWorkspace(props: {
     dirty &&
     (localDraft.version.revision !== props.snapshot.revision ||
       localDraft.version.baselineId !== snapshotVersion.baselineId);
-  const currentTarget = withMilestones(
-    dirty || retainedSaved
-      ? localDraft.target
-      : (props.snapshot.draft?.target ?? props.snapshot.accepted?.target ?? EMPTY_TARGET),
-  );
-  const setEditedTarget = (target: ProductTargetContent) =>
-    setProduct((previous) => ({
-      target,
-      version: previous?.dirty ? previous.version : currentVersion,
-      dirty: true,
-    }));
+  const savedRevision = props.snapshot.revision;
+  const savedTarget =
+    props.snapshot.draft?.target ?? props.snapshot.accepted?.target ?? EMPTY_TARGET;
+  const currentTarget = withMilestones(dirty || retainedSaved ? localDraft.target : savedTarget);
+  // Reads the draft from the update, not this render, so typing does not change its identity.
+  const editTarget: EditProductTarget = (change) =>
+    setProduct((previous) => {
+      const local =
+        previous !== null && (previous.dirty || previous.version.revision > savedRevision)
+          ? previous
+          : null;
+      return {
+        target: change(withMilestones(local?.target ?? savedTarget)),
+        version: local?.version ?? snapshotVersion,
+        dirty: true,
+      };
+    });
   const accepted = props.snapshot.accepted;
   const draft = props.snapshot.draft;
   const proposalChanges =
@@ -286,64 +217,7 @@ export function WorkflowBoardProductWorkspace(props: {
   const updateTarget = <K extends keyof ProductTargetContent>(
     key: K,
     value: ProductTargetContent[K],
-  ) => setEditedTarget({ ...currentTarget, [key]: value });
-
-  const updateCapability = (
-    index: number,
-    patch: Partial<ProductTargetContent["capabilities"][number]>,
-  ) =>
-    updateTarget(
-      "capabilities",
-      currentTarget.capabilities.map((capability, itemIndex) =>
-        itemIndex === index ? editorRowKeys.update(capability, patch) : capability,
-      ),
-    );
-
-  const updateJourney = (index: number, patch: Partial<ProductTargetContent["journeys"][number]>) =>
-    updateTarget(
-      "journeys",
-      currentTarget.journeys.map((journey, itemIndex) =>
-        itemIndex === index ? editorRowKeys.update(journey, patch) : journey,
-      ),
-    );
-
-  const updateRequirement = (
-    index: number,
-    patch: Partial<ProductTargetContent["requirements"][number]>,
-  ) =>
-    updateTarget(
-      "requirements",
-      currentTarget.requirements.map((requirement, itemIndex) =>
-        itemIndex === index ? editorRowKeys.update(requirement, patch) : requirement,
-      ),
-    );
-
-  const updateMilestone = (
-    index: number,
-    patch: Partial<NonNullable<ProductTargetContent["milestones"]>[number]>,
-  ) =>
-    updateTarget(
-      "milestones",
-      currentTarget.milestones?.map((milestone, itemIndex) =>
-        itemIndex === index ? editorRowKeys.update(milestone, patch) : milestone,
-      ) ?? [],
-    );
-
-  const removeCapability = (index: number) => {
-    const capabilityId = currentTarget.capabilities[index]?.id;
-    setEditedTarget({
-      ...currentTarget,
-      capabilities: currentTarget.capabilities.filter((_, itemIndex) => itemIndex !== index),
-      milestones: currentTarget.milestones.map((milestone) =>
-        editorRowKeys.update(milestone, {
-          capabilityIds:
-            capabilityId === undefined
-              ? milestone.capabilityIds
-              : milestone.capabilityIds.filter((id) => id !== capabilityId),
-        }),
-      ),
-    });
-  };
+  ) => editTarget((target) => ({ ...target, [key]: value }));
 
   const handleIntentFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const input = event.currentTarget;
@@ -392,6 +266,7 @@ export function WorkflowBoardProductWorkspace(props: {
     URL.revokeObjectURL(url);
   };
 
+  const fieldsDisabled = !canMutate || pending || (!dirty && draft?.status === "inReview");
   const isEmptyTarget = accepted === null && draft === null;
 
   const cardCapabilityIds = (cardId: string) => {
@@ -459,10 +334,7 @@ export function WorkflowBoardProductWorkspace(props: {
           </>
         ) : null}
         <form className="flex flex-col" onSubmit={(event) => void saveDraft(event)}>
-          <fieldset
-            disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
-            className="flex flex-col gap-5"
-          >
+          <fieldset disabled={fieldsDisabled} className="flex flex-col gap-5">
             <div className="grid gap-4 md:grid-cols-2">
               <Field
                 label={gt("Product name")}
@@ -517,12 +389,15 @@ export function WorkflowBoardProductWorkspace(props: {
                   type="button"
                   size="xs"
                   variant="outline"
-                  disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
+                  disabled={fieldsDisabled}
                   onClick={() =>
-                    updateTarget("capabilities", [
-                      ...currentTarget.capabilities,
-                      { id: `cap-${randomUUID()}`, title: "", outcome: "" },
-                    ])
+                    editTarget((target) => ({
+                      ...target,
+                      capabilities: [
+                        ...target.capabilities,
+                        { id: `cap-${randomUUID()}`, title: "", outcome: "" },
+                      ],
+                    }))
                   }
                 >
                   <PlusIcon />
@@ -535,37 +410,14 @@ export function WorkflowBoardProductWorkspace(props: {
                 </p>
               ) : (
                 currentTarget.capabilities.map((capability, index) => (
-                  <div
+                  <CapabilityRow
                     key={editorRowKeys.key(capability)}
-                    className="grid gap-3 rounded-lg border p-3 md:grid-cols-[minmax(8rem,1fr)_2fr_2fr_auto]"
-                  >
-                    <Field
-                      label={gt("Capability ID")}
-                      value={capability.id}
-                      onChange={(id) => updateCapability(index, { id })}
-                    />
-                    <Field
-                      label={gt("Capability")}
-                      value={capability.title}
-                      onChange={(title) => updateCapability(index, { title })}
-                    />
-                    <Field
-                      label={gt("Observable outcome")}
-                      value={capability.outcome}
-                      onChange={(outcome) => updateCapability(index, { outcome })}
-                      multiline
-                    />
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      className="self-end"
-                      disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
-                      onClick={() => removeCapability(index)}
-                    >
-                      <T>Remove</T>
-                    </Button>
-                  </div>
+                    capability={capability}
+                    index={index}
+                    rowKeys={editorRowKeys}
+                    disabled={fieldsDisabled}
+                    onEdit={editTarget}
+                  />
                 ))
               )}
             </section>
@@ -582,77 +434,31 @@ export function WorkflowBoardProductWorkspace(props: {
                   type="button"
                   size="xs"
                   variant="outline"
-                  disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
+                  disabled={fieldsDisabled}
                   onClick={() =>
-                    updateTarget("milestones", [
-                      ...(currentTarget.milestones ?? []),
-                      { id: `milestone-${randomUUID()}`, title: "", capabilityIds: [] },
-                    ])
+                    editTarget((target) => ({
+                      ...target,
+                      milestones: [
+                        ...target.milestones,
+                        { id: `milestone-${randomUUID()}`, title: "", capabilityIds: [] },
+                      ],
+                    }))
                   }
                 >
                   <PlusIcon />
                   <T>Add milestone</T>
                 </Button>
               </div>
-              {(currentTarget.milestones ?? []).map((milestone, index) => (
-                <div
+              {currentTarget.milestones.map((milestone, index) => (
+                <MilestoneRow
                   key={editorRowKeys.key(milestone)}
-                  className="flex flex-col gap-3 rounded-lg border p-3"
-                >
-                  <div className="grid gap-3 md:grid-cols-[1fr_2fr_auto]">
-                    <Field
-                      label={gt("Milestone ID")}
-                      value={milestone.id}
-                      onChange={(id) => updateMilestone(index, { id })}
-                    />
-                    <Field
-                      label={gt("Milestone")}
-                      value={milestone.title}
-                      onChange={(title) => updateMilestone(index, { title })}
-                    />
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      className="self-end"
-                      disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
-                      onClick={() =>
-                        updateTarget(
-                          "milestones",
-                          (currentTarget.milestones ?? []).filter(
-                            (_, itemIndex) => itemIndex !== index,
-                          ),
-                        )
-                      }
-                    >
-                      <T>Remove milestone</T>
-                    </Button>
-                  </div>
-                  <fieldset
-                    disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
-                    className="flex flex-wrap gap-x-4 gap-y-2"
-                  >
-                    <legend className="text-xs font-medium">
-                      <T>Included capabilities</T>
-                    </legend>
-                    {currentTarget.capabilities.map((capability) => (
-                      <label key={capability.id} className="inline-flex items-center gap-2 text-xs">
-                        <input
-                          type="checkbox"
-                          checked={milestone.capabilityIds.includes(capability.id)}
-                          onChange={(event) =>
-                            updateMilestone(index, {
-                              capabilityIds: event.currentTarget.checked
-                                ? [...new Set([...milestone.capabilityIds, capability.id])]
-                                : milestone.capabilityIds.filter((id) => id !== capability.id),
-                            })
-                          }
-                        />
-                        {capability.title || capability.id}
-                      </label>
-                    ))}
-                  </fieldset>
-                </div>
+                  milestone={milestone}
+                  capabilities={currentTarget.capabilities}
+                  index={index}
+                  rowKeys={editorRowKeys}
+                  disabled={fieldsDisabled}
+                  onEdit={editTarget}
+                />
               ))}
             </section>
 
@@ -668,21 +474,24 @@ export function WorkflowBoardProductWorkspace(props: {
                   type="button"
                   size="xs"
                   variant="outline"
-                  disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
+                  disabled={fieldsDisabled}
                   onClick={() =>
-                    updateTarget("journeys", [
-                      ...currentTarget.journeys,
-                      {
-                        id: `journey-${randomUUID()}`,
-                        title: "",
-                        actor: "",
-                        trigger: "",
-                        steps: [],
-                        successfulOutcome: "",
-                        failurePaths: [],
-                        capabilityIds: [],
-                      },
-                    ])
+                    editTarget((target) => ({
+                      ...target,
+                      journeys: [
+                        ...target.journeys,
+                        {
+                          id: `journey-${randomUUID()}`,
+                          title: "",
+                          actor: "",
+                          trigger: "",
+                          steps: [],
+                          successfulOutcome: "",
+                          failurePaths: [],
+                          capabilityIds: [],
+                        },
+                      ],
+                    }))
                   }
                 >
                   <PlusIcon />
@@ -690,68 +499,14 @@ export function WorkflowBoardProductWorkspace(props: {
                 </Button>
               </div>
               {currentTarget.journeys.map((journey, index) => (
-                <div
+                <JourneyRow
                   key={editorRowKeys.key(journey)}
-                  className="grid gap-3 rounded-lg border p-3 md:grid-cols-2"
-                >
-                  <Field
-                    label={gt("Journey ID")}
-                    value={journey.id}
-                    onChange={(id) => updateJourney(index, { id })}
-                  />
-                  <Field
-                    label={gt("Journey")}
-                    value={journey.title}
-                    onChange={(title) => updateJourney(index, { title })}
-                  />
-                  <Field
-                    label={gt("Actor")}
-                    value={journey.actor}
-                    onChange={(actor) => updateJourney(index, { actor })}
-                  />
-                  <Field
-                    label={gt("Starting condition")}
-                    value={journey.trigger}
-                    onChange={(trigger) => updateJourney(index, { trigger })}
-                  />
-                  <TextListField
-                    label={gt("Steps")}
-                    value={journey.steps}
-                    onChange={(steps) => updateJourney(index, { steps })}
-                  />
-                  <Field
-                    label={gt("Successful outcome")}
-                    value={journey.successfulOutcome}
-                    onChange={(successfulOutcome) => updateJourney(index, { successfulOutcome })}
-                    multiline
-                  />
-                  <TextListField
-                    label={gt("Failure and recovery paths")}
-                    value={journey.failurePaths}
-                    onChange={(failurePaths) => updateJourney(index, { failurePaths })}
-                  />
-                  <TextListField
-                    label={gt("Capability IDs in this journey")}
-                    value={journey.capabilityIds}
-                    onChange={(capabilityIds) => updateJourney(index, { capabilityIds })}
-                    help={gt("Use one capability ID per line.")}
-                  />
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    className="justify-self-end"
-                    disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
-                    onClick={() =>
-                      updateTarget(
-                        "journeys",
-                        currentTarget.journeys.filter((_, itemIndex) => itemIndex !== index),
-                      )
-                    }
-                  >
-                    <T>Remove journey</T>
-                  </Button>
-                </div>
+                  journey={journey}
+                  index={index}
+                  rowKeys={editorRowKeys}
+                  disabled={fieldsDisabled}
+                  onEdit={editTarget}
+                />
               ))}
             </section>
 
@@ -767,17 +522,20 @@ export function WorkflowBoardProductWorkspace(props: {
                   type="button"
                   size="xs"
                   variant="outline"
-                  disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
+                  disabled={fieldsDisabled}
                   onClick={() =>
-                    updateTarget("requirements", [
-                      ...currentTarget.requirements,
-                      {
-                        id: `req-${randomUUID()}`,
-                        capabilityId: "",
-                        statement: "",
-                        expectedObservation: "",
-                      },
-                    ])
+                    editTarget((target) => ({
+                      ...target,
+                      requirements: [
+                        ...target.requirements,
+                        {
+                          id: `req-${randomUUID()}`,
+                          capabilityId: "",
+                          statement: "",
+                          expectedObservation: "",
+                        },
+                      ],
+                    }))
                   }
                 >
                   <PlusIcon />
@@ -785,74 +543,23 @@ export function WorkflowBoardProductWorkspace(props: {
                 </Button>
               </div>
               {currentTarget.requirements.map((requirement, index) => (
-                <div
+                <RequirementRow
                   key={editorRowKeys.key(requirement)}
-                  className="grid gap-3 rounded-lg border p-3 md:grid-cols-2"
-                >
-                  <Field
-                    label={gt("Requirement ID")}
-                    value={requirement.id}
-                    onChange={(id) => updateRequirement(index, { id })}
-                  />
-                  <Field
-                    label={gt("Capability ID")}
-                    value={requirement.capabilityId}
-                    onChange={(capabilityId) => updateRequirement(index, { capabilityId })}
-                  />
-                  <Field
-                    label={gt("Requirement")}
-                    value={requirement.statement}
-                    onChange={(statement) => updateRequirement(index, { statement })}
-                    multiline
-                  />
-                  <Field
-                    label={gt("Expected observation")}
-                    value={requirement.expectedObservation}
-                    onChange={(expectedObservation) =>
-                      updateRequirement(index, { expectedObservation })
-                    }
-                    multiline
-                  />
-                  {props.releaseExceptionsAvailable ? (
-                    <label className="flex items-center gap-2 text-xs">
-                      <Checkbox
-                        checked={requirement.allowReleaseException === true}
-                        disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
-                        onCheckedChange={(allowReleaseException) =>
-                          updateRequirement(index, { allowReleaseException })
-                        }
-                      />
-                      <T>Allow an explicit delivery exception for this requirement</T>
-                    </label>
-                  ) : null}
-                  <WorkflowBoardProductDecisionLinks
-                    environmentId={props.environmentId}
-                    projectId={props.projectId}
-                    links={requirement.decisionLinks ?? []}
-                    canEdit={
-                      props.decisionLinksAvailable === true &&
-                      canMutate &&
-                      !pending &&
-                      draft?.status !== "inReview"
-                    }
-                    onChange={(decisionLinks) => updateRequirement(index, { decisionLinks })}
-                  />
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    className="justify-self-end"
-                    disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
-                    onClick={() =>
-                      updateTarget(
-                        "requirements",
-                        currentTarget.requirements.filter((_, itemIndex) => itemIndex !== index),
-                      )
-                    }
-                  >
-                    <T>Remove requirement</T>
-                  </Button>
-                </div>
+                  requirement={requirement}
+                  index={index}
+                  rowKeys={editorRowKeys}
+                  disabled={fieldsDisabled}
+                  onEdit={editTarget}
+                  environmentId={props.environmentId}
+                  projectId={props.projectId}
+                  releaseExceptionsAvailable={props.releaseExceptionsAvailable === true}
+                  canEditLinks={
+                    props.decisionLinksAvailable === true &&
+                    canMutate &&
+                    !pending &&
+                    draft?.status !== "inReview"
+                  }
+                />
               ))}
             </section>
           </fieldset>
@@ -964,10 +671,7 @@ export function WorkflowBoardProductWorkspace(props: {
             </section>
           ) : null}
           <div className="flex flex-wrap items-center gap-2 border-t pt-5">
-            <Button
-              type="submit"
-              disabled={!canMutate || pending || (!dirty && draft?.status === "inReview")}
-            >
+            <Button type="submit" disabled={fieldsDisabled}>
               <SaveIcon />
               {pending ? <T>Saving…</T> : <T>Save draft</T>}
             </Button>
@@ -1267,72 +971,28 @@ export function WorkflowBoardProductWorkspace(props: {
             ) : (
               props.cards.map((card) => {
                 const selected = cardCapabilityIds(card.cardId);
-                const saved = props.snapshot.coverage.some((entry) =>
-                  entry.cardIds.includes(card.cardId),
-                );
-                const dirty = Object.hasOwn(linkSelections, card.cardId);
                 return (
-                  <div key={card.cardId} className="flex flex-col gap-2 rounded-lg border p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-medium">{card.title}</span>
-                      {saved ? (
-                        <Badge variant="secondary" size="sm">
-                          <T>Linked</T>
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" size="sm">
-                          <T>Legacy card</T>
-                        </Badge>
-                      )}
-                    </div>
-                    <fieldset
-                      disabled={!canMutate || pending}
-                      className="flex flex-wrap gap-x-4 gap-y-2"
-                    >
-                      <legend className="sr-only">
-                        <T>
-                          Capabilities for <Var>{card.title}</Var>
-                        </T>
-                      </legend>
-                      {accepted.target.capabilities.map((capability) => (
-                        <label
-                          key={capability.id}
-                          className="inline-flex items-center gap-2 text-xs"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selected.includes(capability.id)}
-                            onChange={(event) => {
-                              const checked = event.currentTarget.checked;
-                              setLinkSelections((current) => ({
-                                ...current,
-                                [card.cardId]: checked
-                                  ? [...new Set([...selected, capability.id])]
-                                  : selected.filter((id) => id !== capability.id),
-                              }));
-                            }}
-                          />
-                          {capability.title || capability.id}
-                        </label>
-                      ))}
-                    </fieldset>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      className="self-end"
-                      disabled={!canMutate || pending || !dirty}
-                      onClick={() =>
-                        void submitAction({
-                          type: "linkCard",
-                          cardId: card.cardId,
-                          capabilityIds: selected,
-                        })
-                      }
-                    >
-                      <T>Save links</T>
-                    </Button>
-                  </div>
+                  <WorkflowBoardProductCardLinks
+                    key={card.cardId}
+                    card={card}
+                    capabilities={accepted.target.capabilities}
+                    selected={selected}
+                    saved={props.snapshot.coverage.some((entry) =>
+                      entry.cardIds.includes(card.cardId),
+                    )}
+                    changed={Object.hasOwn(linkSelections, card.cardId)}
+                    disabled={!canMutate || pending}
+                    onSelect={(capabilityIds) =>
+                      setLinkSelections((current) => ({ ...current, [card.cardId]: capabilityIds }))
+                    }
+                    onSave={() =>
+                      void submitAction({
+                        type: "linkCard",
+                        cardId: card.cardId,
+                        capabilityIds: selected,
+                      })
+                    }
+                  />
                 );
               })
             )}

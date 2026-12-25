@@ -66,10 +66,13 @@ export function useWorkflowBoardAuthoringDrafts(
 ) {
   const context = useContext(Context);
   if (context === null) throw new Error("Workflow board authoring session is unavailable");
+  // Take the setter off the context value: that object is new on every edit, and setters
+  // built from it would be too.
+  const { sessions, setSessions, currentSessions } = context;
   const key = JSON.stringify([environmentId, projectId]);
-  const session = context.sessions[key] ?? EMPTY;
+  const session = sessions[key] ?? EMPTY;
   const setProduct: Dispatch<SetStateAction<ProductAuthoringDraft | null>> = (update) =>
-    context.setSessions((all) => {
+    setSessions((all) => {
       const prior = all[key] ?? EMPTY;
       return {
         ...all,
@@ -77,7 +80,7 @@ export function useWorkflowBoardAuthoringDrafts(
       };
     });
   const setDesign: Dispatch<SetStateAction<DesignAuthoringDraft | null>> = (update) =>
-    context.setSessions((all) => {
+    setSessions((all) => {
       const prior = all[key] ?? EMPTY;
       return {
         ...all,
@@ -85,8 +88,8 @@ export function useWorkflowBoardAuthoringDrafts(
       };
     });
   const replaceSession = (expected: AuthoringSession, next: AuthoringSession) => {
-    if ((context.currentSessions.current[key] ?? EMPTY) !== expected) return false;
-    context.setSessions((all) => ({ ...all, [key]: next }));
+    if ((currentSessions.current[key] ?? EMPTY) !== expected) return false;
+    setSessions((all) => ({ ...all, [key]: next }));
     return true;
   };
   return { ...session, session, replaceSession, setProduct, setDesign };

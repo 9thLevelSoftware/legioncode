@@ -39,6 +39,8 @@ pub fn setup_m2_board() -> Result<M2BoardSetup, Box<dyn std::error::Error>> {
         vec!["init"],
         vec!["config", "user.email", "test@legion.local"],
         vec!["config", "user.name", "Legion Test"],
+        // Exact source proof compares raw bytes, and Git for Windows can check files out as CRLF.
+        vec!["config", "core.autocrlf", "false"],
     ] {
         StdCommand::new("git")
             .current_dir(&repo_dir)

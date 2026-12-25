@@ -148,6 +148,11 @@ async fn batch_launcher_gets_literal_arguments_or_is_never_started() -> TestResu
     let echoed: Vec<String> = serde_json::from_str(&fs::read_to_string(root.join("echo.json"))?)?;
     assert_eq!(echoed, literal);
 
+    fs::copy(root.join("bin/tool.cmd"), root.join("bin/%x%.cmd"))?;
+    let (result, lifecycle) = run(&root, &["bin/%x%"]).await;
+    assert!(result.is_err());
+    assert_eq!(lifecycle.snapshot()?.direct_pid, None);
+
     for unsafe_argument in [
         "%PATH%",
         "a&calc",

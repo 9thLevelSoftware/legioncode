@@ -73,6 +73,12 @@ impl CheckLaunchIdentity {
                 "the argument `{argument}` has a character that Windows could read as a command"
             )));
         }
+        // Quotes protect the launcher's own path from everything but `%`.
+        if self.program.to_string_lossy().contains('%') {
+            return Err(refuse(
+                "its path has a `%`, which Windows could replace".to_owned(),
+            ));
+        }
         let shown = root.to_string_lossy();
         let plain = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
         if plain.as_bytes().get(1) != Some(&b':') {

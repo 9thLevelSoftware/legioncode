@@ -357,6 +357,7 @@ import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
+import { isPlanningDriver } from "./chat/chatFeature.logic";
 import {
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
@@ -1450,9 +1451,10 @@ export default function ChatView(props: ChatViewProps) {
     activeProject?.id ?? null,
   );
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
-  const chatRunsCodex =
+  const chatCanPlan = isPlanningDriver(
     providerInstanceEntries.find((entry) => entry.instanceId === activeThreadModelInstanceId)
-      ?.driverKind === "codex";
+      ?.driverKind,
+  );
   const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
     candidateInstanceIds: [
@@ -3848,7 +3850,7 @@ export default function ChatView(props: ChatViewProps) {
                         projectId={activeProject.id}
                         threadId={activeThread.id}
                         serverConfig={serverConfig}
-                        codexChat={chatRunsCodex}
+                        planningChat={chatCanPlan}
                         working={isWorking}
                         lastTurnEndedAt={activeLatestRun?.completedAt ?? null}
                         onAskForChanges={focusComposerStable}

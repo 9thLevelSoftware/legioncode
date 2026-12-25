@@ -8,12 +8,12 @@ pub(super) type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Erro
 const DISPATCH: &str = "orchestration.dispatchCommand";
 const LAUNCH: &str = "orchestration.launchThread";
 
-/// A Codex that exits at once, so these tests need none installed on the machine.
-fn stub_codex(root: &std::path::Path) -> Result<std::path::PathBuf> {
+/// An agent CLI that exits at once, so these tests need none installed on the machine.
+fn stub_agent(root: &std::path::Path) -> Result<std::path::PathBuf> {
     let (name, script) = if cfg!(windows) {
-        ("stub-codex.cmd", "@exit /b 1\r\n")
+        ("stub-agent.cmd", "@exit /b 1\r\n")
     } else {
-        ("stub-codex", "#!/bin/sh\nexit 1\n")
+        ("stub-agent", "#!/bin/sh\nexit 1\n")
     };
     let path = root.join(name);
     std::fs::write(&path, script)?;
@@ -33,9 +33,13 @@ pub(super) struct Chat {
 impl Chat {
     /// A chat whose first message is `m1`.
     pub(super) async fn start(worktree: Option<&str>) -> Result<Self> {
+        Self::start_on("codex", worktree).await
+    }
+    pub(super) async fn start_on(driver: &str, worktree: Option<&str>) -> Result<Self> {
         let root = tempfile::tempdir()?;
-        let codex = stub_codex(root.path())?;
-        let (server, person) = Box::pin(prepare_server(root.path(), codex.as_os_str())).await?;
+        let agent = stub_agent(root.path())?;
+        let (server, person) =
+            Box::pin(prepare_server(root.path(), driver, agent.as_os_str())).await?;
         let strategy = match worktree {
             Some(name) => {
                 let path = root.path().join(name);
@@ -183,7 +187,7 @@ impl Chat {
         let status = response.status().as_u16();
         Ok((status, response.json().await?))
     }
-    /// What Codex shows the model before it looks inside the server.
+    /// What the agent CLI shows the model before it looks inside the server.
     pub(super) async fn introduction(&self, bearer: &str) -> Result<String> {
         let (_, hello) = self.rpc(bearer, "initialize", json!({})).await?;
         let text = &hello["result"]["instructions"];

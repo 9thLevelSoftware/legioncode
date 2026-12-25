@@ -60,9 +60,7 @@ impl Fixture {
         )?)
     }
     fn lease(&self, message: &str) -> Result<Option<ManagedSpecMcpLease>> {
-        Ok(self
-            .broker
-            .lease_for_codex_thread(self.conn(), "chat", message)?)
+        Ok(self.broker.lease_for_turn(self.conn(), "chat", message)?)
     }
     fn card(&self, card: &str, stage: &str) -> Result {
         self.conn().execute_batch(&format!(

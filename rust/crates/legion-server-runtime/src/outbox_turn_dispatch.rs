@@ -58,6 +58,13 @@ pub enum ProviderDriverMode {
     },
 }
 
+impl ProviderDriverMode {
+    /// Whether one turn can be given the board's planning tools with a credential of its own.
+    pub(crate) const fn takes_managed_tools(&self) -> bool {
+        matches!(self, Self::CodexAppServer(_) | Self::ClaudeStreamJson(_))
+    }
+}
+
 pub(crate) struct TurnDispatchRequest<'a> {
     pub(crate) driver_mode: ProviderDriverMode,
     pub(crate) ctx: LoadedThreadContext,
@@ -191,6 +198,7 @@ async fn execute_subprocess_mode(
     meta: TurnSharedMeta,
     managed_spec_mcp: Option<&crate::ManagedSpecMcp>,
 ) -> Result<(), ServerRuntimeError> {
+    let managed = mode.takes_managed_tools();
     let (kind, launch) = match mode {
         ProviderDriverMode::CodexAppServer(launch) => {
             (NonAcpSubprocessKind::CodexAppServer, launch)
@@ -220,7 +228,7 @@ async fn execute_subprocess_mode(
         next_item_ordinal: meta.next_item_ordinal,
         queue_title_generate: meta.queue_title_generate,
     };
-    if kind == NonAcpSubprocessKind::CodexAppServer {
+    if managed {
         crate::non_acp_managed_spec::execute(
             orchestrator,
             non_acp_registry,

@@ -32,7 +32,7 @@ async fn installed_codex_lists_and_reads_exact_native_plan_without_model_turn() 
 
 async fn prove_native_plan(python: &std::ffi::OsStr, codex: Option<&Path>) -> Result {
     let temp = tempfile::tempdir()?;
-    let (server, human) = Box::pin(prepare_server(temp.path(), python)).await?;
+    let (server, human) = Box::pin(prepare_server(temp.path(), "codex", python)).await?;
     let board = server.managed_test_board.as_ref().ok_or("native board")?;
     let broker = server.managed_test_broker.as_ref().ok_or("broker")?;
     let (card, input) = Box::pin(launch_native_plan(board, &human.session_id)).await?;
@@ -150,6 +150,7 @@ struct InstalledCodex<'a> {
 
 pub(super) async fn prepare_server(
     root: &Path,
+    driver: &str,
     python: &std::ffi::OsStr,
 ) -> Result<(
     RunningServer,
@@ -160,7 +161,7 @@ pub(super) async fn prepare_server(
     std::fs::write(
         &paths.settings_path,
         serde_json::to_vec(&json!({"workflowsEnabled":true,"providerInstances":{
-        "mock-codex":{"driver":"codex","config":{"binaryPath":python.to_string_lossy()}}}}))?,
+        "mock-codex":{"driver":driver,"config":{"binaryPath":python.to_string_lossy()}}}}))?,
     )?;
     let server = Box::pin(managed_codex_draft_tests::fixture(root)).await?;
     let human = {

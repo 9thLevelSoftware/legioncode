@@ -28,8 +28,8 @@ fn refused(message: &str) -> Error {
     Error::new(Code::InvalidStageTransition, message)
 }
 
-/// The chat's thread, when its latest turn ran on a Codex app-server provider.
-pub(crate) fn codex_thread(
+/// The chat's thread, when its latest turn ran on a provider that takes the planning tools.
+pub(crate) fn planning_thread(
     conn: &Connection,
     thread_id: &legion_contracts::ids::ThreadId,
     settings: Option<&Path>,
@@ -48,10 +48,10 @@ pub(crate) fn codex_thread(
         settings,
     )
     .ok()?;
-    matches!(mode, crate::ProviderDriverMode::CodexAppServer(_)).then_some(context.thread)
+    mode.takes_managed_tools().then_some(context.thread)
 }
 
-/// The linked chat that should run `stage`. A chat that is gone, is not on Codex, or lost the
+/// The linked chat that should run `stage`. A chat that is gone, cannot take the tools, or lost the
 /// stage to a board thread leaves the stage to the board.
 pub(crate) fn chat_for_stage(
     env: &StageLaunchEnv<'_>,
@@ -91,7 +91,7 @@ pub(crate) fn chat_for_stage(
     let thread_id = legion_contracts::ids::ThreadId::new(&thread)
         .map_err(|error| internal_err(&error.to_string()))?;
     let settings = env.settings_path.map(std::path::PathBuf::as_path);
-    let Some(chat) = codex_thread(&conn, &thread_id, settings) else {
+    let Some(chat) = planning_thread(&conn, &thread_id, settings) else {
         return Ok(None);
     };
     if thread_is_working(&conn, &thread) {
@@ -140,8 +140,8 @@ impl ProjectWorkflowBoardService {
         let chat = {
             let conn = self.chat_conn()?;
             require_unused(&conn, broker, authority)?;
-            codex_thread(&conn, &thread_id, settings)
-                .ok_or_else(|| refused("Only a Codex chat can create a feature."))?
+            planning_thread(&conn, &thread_id, settings)
+                .ok_or_else(|| refused("Only a Codex or Claude chat can create a feature."))?
         };
         let worktree = chat
             .worktree_path

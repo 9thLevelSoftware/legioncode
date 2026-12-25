@@ -78,7 +78,25 @@ async fn plan_in_the_same_chat(chat: &Chat, card: &Value) -> Result {
 
 #[tokio::test]
 async fn a_feature_is_specced_over_three_messages_and_planned_in_one_chat() -> Result {
-    let chat = Box::pin(Chat::start(None)).await?;
+    for driver in ["codex", "claudeAgent"] {
+        Box::pin(specced_and_planned_on(driver)).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_provider_that_cannot_take_the_tools_creates_no_feature() -> Result {
+    let chat = Box::pin(Chat::start_on("cursor", None)).await?;
+    let bearer = chat.turn("m1")?.ok_or("lease")?;
+    let refused = chat.create(&bearer).await?.err().ok_or("a refusal")?;
+    assert!(refused.contains("Only a Codex or Claude chat"), "{refused}");
+    assert_eq!(chat.sql::<i64>(CHAT_CARDS)?, 0);
+    chat.server.shutdown().await?;
+    Ok(())
+}
+
+async fn specced_and_planned_on(driver: &str) -> Result {
+    let chat = Box::pin(Chat::start_on(driver, None)).await?;
     let first = chat.turn("m1")?.ok_or("first turn's lease")?;
     assert_eq!(
         chat.tools(&first).await?,

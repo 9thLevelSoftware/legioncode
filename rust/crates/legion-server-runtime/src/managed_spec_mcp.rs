@@ -101,7 +101,7 @@ impl ManagedSpecMcp {
         &self.drafts
     }
 
-    /// The bearer a Codex turn would get. Lets server tests call the tools without a process.
+    /// The bearer a chat turn would get. Lets server tests call the tools without a process.
     #[doc(hidden)]
     pub fn turn_bearer_for_tests(
         &self,
@@ -110,7 +110,7 @@ impl ManagedSpecMcp {
         message: &str,
     ) -> rusqlite::Result<Option<String>> {
         Ok(self
-            .lease_for_codex_thread(conn, thread, message)?
+            .lease_for_turn(conn, thread, message)?
             .map(|lease| lease.bearer))
     }
 
@@ -123,7 +123,7 @@ impl ManagedSpecMcp {
         }
     }
 
-    pub(crate) fn lease_for_codex_thread(
+    pub(crate) fn lease_for_turn(
         &self,
         conn: &Connection,
         thread: &str,
@@ -217,7 +217,7 @@ impl ManagedSpecMcp {
 }
 
 impl ManagedSpecMcpLease {
-    pub(crate) fn codex_credentials(&self) -> (&str, &str) {
+    pub(crate) fn credentials(&self) -> (&str, &str) {
         (&self.endpoint, &self.bearer)
     }
     pub(crate) fn server(&self) -> McpServerSpec {

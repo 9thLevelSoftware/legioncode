@@ -554,7 +554,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "environment",
     searchTerms: [
       msg(
-        "beta workflow durable runs automation steps schedule webhook folder plan feature spec board codex chat",
+        "beta workflow durable runs automation steps schedule webhook folder plan feature spec board codex claude chat",
       ),
     ],
   },

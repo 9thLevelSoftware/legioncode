@@ -216,17 +216,30 @@ async fn the_card_uses_the_checkout_the_chat_uses() -> Result {
 }
 
 #[tokio::test]
-async fn a_manual_project_refuses_with_a_reason_the_agent_can_repeat() -> Result {
+async fn a_manual_or_assist_project_refuses_with_a_reason_the_agent_can_repeat() -> Result {
     let chat = Box::pin(Chat::start(None)).await?;
-    chat.server.orchestrator.sink().db().lock().map_err(|_| "lock")?.execute(
-        "INSERT INTO workbench_project_modes(project_id,autonomy_mode,policy_overrides_json,updated_at)
-         VALUES('project','manual','[]','now')",
-        [],
-    )?;
-    let bearer = chat.turn("m1")?.ok_or("lease")?;
-    let refused = chat.create(&bearer).await?;
-    let refused = refused.expect_err("refused");
-    assert!(refused.contains("Autonomy mode `manual`"), "{refused}");
+    for (message, mode) in [("m1", "manual"), ("m2", "assist")] {
+        chat.server.orchestrator.sink().db().lock().map_err(|_| "lock")?.execute(
+            "INSERT OR REPLACE INTO workbench_project_modes(project_id,autonomy_mode,policy_overrides_json,updated_at)
+             VALUES('project',?1,'[]','now')",
+            [mode],
+        )?;
+        if message != "m1" {
+            chat.say(message).await?;
+        }
+        let bearer = chat.turn(message)?.ok_or("lease")?;
+        let refused = chat.create(&bearer).await?.expect_err(mode);
+        assert!(
+            refused.contains(&format!("Autonomy mode `{mode}`")),
+            "{refused}"
+        );
+        let elsewhere = json!({"title": "Export", "description": "CSV", "projectId": "other"});
+        let refused = chat
+            .call(&bearer, "workflow_board_create_feature", elsewhere)
+            .await?;
+        let refused = refused.expect_err("naming another project must not avoid the refusal");
+        assert!(refused.contains("Manual or Assist"), "{refused}");
+    }
     assert_eq!(chat.sql::<i64>(CHAT_CARDS)?, 0);
     chat.server.shutdown().await?;
     Ok(())

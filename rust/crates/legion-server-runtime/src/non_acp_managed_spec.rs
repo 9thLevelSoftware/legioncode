@@ -96,7 +96,11 @@ pub(crate) async fn execute(
     )?;
     let result =
         execute_scoped_non_acp_turn(sink, registry, &scoped, input, Some(&retirement.lease)).await;
-    retirement.retire()?;
+    let retired = retirement.retire();
+    // The grant is already gone from memory, so an ordinary chat keeps its finished reply.
+    if stage_thread {
+        retired?;
+    }
     result.map_err(|error| ServerRuntimeError::Process(retirement.lease.redact(&error.to_string())))
 }
 fn scope_launch(
@@ -135,4 +139,43 @@ fn scope_launch(
         ));
     }
     Ok(launch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::managed_spec_mcp::ManagedSpecMcpIdentity;
+
+    #[test]
+    fn only_a_stage_thread_requires_its_tools_and_the_bearer_stays_off_the_command_line()
+    -> Result<(), ServerRuntimeError> {
+        let base = ProviderLaunchSpec {
+            executable: "codex".into(),
+            args: vec!["app-server".into()],
+            env: std::collections::BTreeMap::new(),
+            removed_env_keys: Vec::new(),
+            cwd: None,
+            cancel_behavior: "interrupt",
+        };
+        let lease = ManagedSpecMcpLease {
+            endpoint: "http://127.0.0.1:1/mcp".into(),
+            bearer: "secret-bearer".into(),
+            bearer_hash: [0; 32],
+            identity: ManagedSpecMcpIdentity {
+                session_id: "session".into(),
+                subject: "subject".into(),
+                stage_run_id: String::new(),
+                thread_id: "chat".into(),
+            },
+            expires_at_ms: i64::MAX,
+        };
+        for stage_thread in [false, true] {
+            let launch = scope_launch(&base, "chat", &lease, stage_thread)?;
+            let has = |suffix: &str| launch.args.iter().any(|arg| arg.ends_with(suffix));
+            assert!(has(&format!(".required={stage_thread}")));
+            assert_eq!(has(".startup_timeout_sec=2"), !stage_thread);
+            assert!(!launch.args.join(" ").contains("secret-bearer"));
+        }
+        Ok(())
+    }
 }

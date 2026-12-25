@@ -64,13 +64,12 @@ pub(super) fn resolve_caller_autonomy_scope(
         return (None, false);
     };
     // A leased turn belongs to one project, so its arguments cannot choose another's mode.
-    let chat = caller.chat_authority.as_ref().map(|held| held.project_id());
-    let draft = caller
-        .draft_authority
-        .as_ref()
-        .map(|held| held.project_id());
-    let mut resolved_project = chat
-        .or(draft)
+    let leased_project = match (&caller.chat_authority, &caller.draft_authority) {
+        (Some(chat), _) => Some(chat.project_id()),
+        (None, Some(draft)) => Some(draft.project_id()),
+        (None, None) => None,
+    };
+    let mut resolved_project = leased_project
         .or(args_project_id)
         .map(str::trim)
         .filter(|s| !s.is_empty())

@@ -52,7 +52,7 @@ pub use projections::{
     query_shell_snapshot, query_wire_projects, query_wire_shell_http_snapshot,
     query_wire_shell_http_snapshot_with_options, query_wire_shell_stream_reset,
     query_wire_thread_bounded, query_wire_thread_detail, query_wire_thread_history_page,
-    query_wire_thread_transcript, render_wire_thread_transcript,
+    query_wire_thread_transcript, query_wire_turn_item, render_wire_thread_transcript,
 };
 pub use sink::{
     CommandReceipt, CommitBatch, CommitCheckpoint, CommitCommandInput, CommitCommandOutcome,

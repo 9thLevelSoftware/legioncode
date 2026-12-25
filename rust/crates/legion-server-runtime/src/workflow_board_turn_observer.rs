@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Background & catch-up observer for settled `Execute` and `Review` agent turns.
+//! Background & catch-up observer for settled board stage turns.
 
 use std::sync::Arc;
 
@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::outbox_state::utc_now_iso;
 use crate::workflow_board::ProjectWorkflowBoardService;
+use crate::workflow_board_chat_failure::settle_failed_draft;
 use crate::workflow_board_checks::sync_card_json_file;
 use crate::workflow_board_execute_outcome::parse_execute_outcome;
 use crate::workflow_board_fs::{ensure_confined_card_dir, resolve_card_workspace_root};
@@ -60,7 +61,8 @@ pub(crate) fn spawn_board_turn_observer(
     })
 }
 
-/// Scans all `'running'` Execute/Review stage runs and settles any whose thread turn has completed.
+/// Settles every `'running'` Execute/Review stage run whose turn has completed, and every
+/// chat-drafted Spec/Plan stage run whose turn has failed.
 pub(crate) async fn process_settled_board_turns(board: &ProjectWorkflowBoardService) {
     let candidates: Vec<(String, String)> = {
         let Ok(conn) = board.orchestrator_ref().sink().db().lock() else {
@@ -70,7 +72,12 @@ pub(crate) async fn process_settled_board_turns(board: &ProjectWorkflowBoardServ
             "SELECT thread_id, stage
              FROM workflow_board_stage_runs
              WHERE status = 'running'
-               AND stage IN ('execute', 'review')
+               AND (stage IN ('execute', 'review')
+                    OR (stage IN ('spec', 'plan') AND EXISTS (
+                      SELECT 1 FROM workflow_board_chat_links link
+                      WHERE link.card_id = workflow_board_stage_runs.card_id
+                        AND link.thread_id = workflow_board_stage_runs.thread_id
+                        AND link.unlinked_at IS NULL)))
                AND thread_id IS NOT NULL",
         ) else {
             return;
@@ -88,6 +95,9 @@ pub(crate) async fn process_settled_board_turns(board: &ProjectWorkflowBoardServ
 }
 
 async fn maybe_settle_thread_turn(board: &ProjectWorkflowBoardService, thread_id: &str) {
+    if let Some(project) = settle_failed_draft(board.orchestrator_ref(), thread_id).await {
+        board.notify_project_change(&project);
+    }
     settle_thread_if_ready(
         board.orchestrator_ref(),
         board.workflow_manager_ref(),

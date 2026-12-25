@@ -3850,6 +3850,7 @@ export default function ChatView(props: ChatViewProps) {
                         serverConfig={serverConfig}
                         codexChat={chatRunsCodex}
                         working={isWorking}
+                        lastTurnEndedAt={activeLatestRun?.completedAt ?? null}
                         onAskForChanges={focusComposerStable}
                       />
                     )}

@@ -366,6 +366,7 @@ pub async fn run_http_sse_and_title_tests() -> TestResult {
     )?);
 
     let grok_state = fx.orchestrator.load_thread_state(&grok_thr)?;
+    crate::turn_clock::assert_turn_times(&fx.orchestrator, &grok_thr)?;
     assert_eq!(grok_state.runs[1].status, RunStatus::Completed);
     assert_eq!(grok_state.runs[0].status, RunStatus::Completed);
     assert!(has_assistant_message_containing(

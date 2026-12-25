@@ -265,11 +265,14 @@ fn codex_json_rpc_error_item_deltas_and_eof_finish() -> Result<(), Box<dyn std::
     let delta = parse_codex_app_server_line(
         r#"{"method":"item/commandExecution/outputDelta","params":{"itemId":"cmd-2","delta":"ok\n"}}"#,
     )?;
-    assert!(matches!(
-        &delta[0],
-        NonAcpTurnUpdate::ToolCallStarted { call_id, name, .. }
-        if call_id == "cmd-2" && name == "item/commandExecution/outputDelta"
-    ));
+    let file_delta = parse_codex_app_server_line(
+        r#"{"method":"item/fileChange/outputDelta","params":{"itemId":"fc-2","delta":"ok\n"}}"#,
+    )?;
+    assert_eq!(
+        (delta, file_delta),
+        (Vec::new(), Vec::new()),
+        "a piece of output belongs to the running call and must not start another one"
+    );
     let patch = parse_codex_app_server_line(
         r#"{"method":"item/fileChange/patchUpdated","params":{"itemId":"fc-2","diff":"+hi"}}"#,
     )?;

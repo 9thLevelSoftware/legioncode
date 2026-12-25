@@ -52,7 +52,7 @@ impl RuntimeOutboxExecutor {
             driver,
             session_id,
             p_thread_id,
-            now_iso.to_owned(),
+            run.started_at.clone().unwrap_or_else(|| now_iso.to_owned()),
             ctx.next_item_ordinal,
         ) else {
             return false;

@@ -95,6 +95,12 @@ pub fn load_decider_state(
     let child_threads = load_child_threads(conn, thread_id)?;
     let messages_by_id = load_thread_messages(conn, thread_id)?;
     let runtime_requests = load_runtime_requests(conn, thread_id)?;
+    let last_item_ordinal: i64 = conn.query_row(
+        "SELECT coalesce(max(ordinal), 0) FROM orchestration_v2_projection_turn_items
+         WHERE thread_id = ?1",
+        params![thread_id.as_str()],
+        |row| row.get(0),
+    )?;
     Ok(DeciderThreadState {
         thread,
         runs,
@@ -103,6 +109,7 @@ pub fn load_decider_state(
         messages_by_id,
         runtime_requests,
         has_active_terminal_subprocess: false,
+        last_item_ordinal: u64::try_from(last_item_ordinal).unwrap_or(0),
     })
 }
 

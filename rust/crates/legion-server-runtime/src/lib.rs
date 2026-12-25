@@ -193,6 +193,7 @@ pub use acp_subprocess::{AcpTurnInput, execute_acp_turn};
 mod managed_spec_mcp;
 mod native_stage_draft;
 mod workflow_board_chat;
+mod workflow_board_chat_failure;
 mod workflow_board_stage_draft;
 pub use device_hub::{DeviceHubBackend, DeviceHubProcessState, LocalDeviceHubManager};
 pub use driver_resolver::apply_claude_resume_env;

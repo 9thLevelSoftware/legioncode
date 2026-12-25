@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use legion_contracts::ids::ThreadId;
+use legion_orchestrator::query_wire_turn_item;
 use legion_protocol::rpc_codec::RpcExit;
 use legion_scm::checkpoints::checkpoint_ref_for_turn;
 use legion_scm::checkpoints::store::CheckpointStore;
@@ -185,24 +186,15 @@ pub(crate) fn get_turn_item(state: &AppState, payload: Value) -> RpcExit {
         Err(e) => return e,
     };
     with_db(state, |conn| {
-        let raw: Option<String> = conn
-            .query_row(
-                "SELECT payload_json FROM orchestration_v2_projection_turn_items
-                 WHERE thread_id = ?1 AND turn_item_id = ?2",
-                params![req.thread_id, req.item_id],
-                |r| r.get(0),
-            )
-            .optional()
+        let item = query_wire_turn_item(conn, &req.thread_id, &req.item_id)
             .map_err(|err| {
                 rpc_fail_obj(json!({
                     "_tag": "OrchestrationV2GetThreadProjectionError",
                     "threadId": req.thread_id,
                     "message": err.to_string(),
                 }))
-            })?;
-        let item: Value = raw.map_or(Value::Null, |txt| {
-            serde_json::from_str(&txt).unwrap_or(Value::Null)
-        });
+            })?
+            .unwrap_or(Value::Null);
         Ok(RpcExit::Success {
             value: json!({ "item": item }),
         })

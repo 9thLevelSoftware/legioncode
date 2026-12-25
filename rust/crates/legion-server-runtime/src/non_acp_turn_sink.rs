@@ -212,9 +212,16 @@ fn push_tool_started(
     input_json: Value,
     now_iso: &str,
 ) -> Result<(), ServerRuntimeError> {
-    let ord = ctx.alloc_ordinal();
-    let item_id = TurnItemId::new(format!("item-tool-{}-{}", ctx.run_id.as_str(), ord))
-        .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
+    let ended = ctx.ended_tools.remove(&call_id);
+    let open = ctx.tool_items.get(&call_id).filter(|_| !ended).cloned();
+    let (item_id, ord) = if let Some((id, _, ord)) = open {
+        (id, ord)
+    } else {
+        let ord = ctx.alloc_ordinal();
+        let id = TurnItemId::new(format!("item-tool-{}-{}", ctx.run_id.as_str(), ord))
+            .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
+        (id, ord)
+    };
     ctx.tool_inputs.insert(call_id.clone(), input_json.clone());
     ctx.tool_items
         .insert(call_id, (item_id.clone(), name.clone(), ord));
@@ -258,6 +265,7 @@ fn push_tool_completed(
             .insert(call_id.to_owned(), (id.clone(), call_id.to_owned(), ord));
         (id, call_id.to_owned(), ord)
     };
+    ctx.ended_tools.insert(call_id.to_owned());
     let status = if is_error {
         TurnItemStatus::Failed
     } else {
@@ -303,12 +311,13 @@ pub(crate) fn commit_http_turn_finish(
             .or_else(|| summary.failure_message.clone());
         (legion_contracts::orchestration::RunStatus::Failed, msg)
     };
+    let finished_at = crate::outbox_state::utc_now_iso();
     let finish_events = ctx.build_finish_events_with_error(
         &input.run,
         input.attempt.as_ref(),
         final_status,
         err_note.as_deref(),
-        &input.now_iso,
+        &finished_at,
     )?;
     let mut followups = Vec::new();
     if final_status == legion_contracts::orchestration::RunStatus::Completed {
@@ -342,7 +351,7 @@ pub(crate) fn commit_http_turn_finish(
         sink,
         &input.run.thread_id,
         "runtime.http-provider.turn-finished",
-        &input.now_iso,
+        &finished_at,
         finish_events,
         followups,
     )?;

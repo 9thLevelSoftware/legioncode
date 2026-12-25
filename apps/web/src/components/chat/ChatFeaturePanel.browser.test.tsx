@@ -234,6 +234,54 @@ it("shows the limits and commands a person is about to approve", async () => {
   await expect.element(panel.getByText('$ node -e "do something"')).toBeVisible();
 });
 
+it("says why a plan failed and lets a person try again", async () => {
+  await using screen = await openChat();
+  const panel = screen.getByRole("region", { name: "Feature: Export rows" });
+  screen.board.on(WS_METHODS.workflowBoardStartStage, (_input, board) => {
+    const card = board.advance("export", { stageRuns: [draftingRun("plan")] });
+    return {
+      cardId: card.cardId,
+      revision: card.revision,
+      stage: "plan",
+      stageRunId: "run-plan",
+      runId: null,
+      threadId: CHAT,
+      resumed: false,
+    };
+  });
+  screen.board.advance("export", {
+    stage: "plan",
+    plan: null,
+    tasks: [],
+    stageRuns: [
+      {
+        ...draftingRun("plan"),
+        status: "failed",
+        lastError: "You’ve hit your usage limit. Try again at Dec 28th, 2026 4:31 PM.",
+        endedAt: BOARD_AT,
+      },
+    ],
+  });
+  await expect
+    .element(panel.getByText("The plan was not drafted because you reached your usage limit."))
+    .toBeVisible();
+  await expect
+    .element(panel.getByText("The provider says to try again at Dec 28th, 2026 4:31 PM."))
+    .toBeVisible();
+  await panel.getByRole("button", { name: "Try again" }).click();
+  const stopped = panel.getByText(/^The agent stopped without saving a plan\./);
+  await expect.element(panel.getByText(/^The plan was not drafted/)).not.toBeInTheDocument();
+  await expect.element(stopped).not.toBeInTheDocument();
+  screen.board.advance("export", {
+    stageRuns: [{ ...draftingRun("plan"), updatedAt: "2000-01-01T00:00:00.000Z" }],
+  });
+  await expect.element(stopped).toBeVisible();
+  await expect.element(panel.getByRole("button", { name: "Try again" })).toBeVisible();
+  expect(screen.board.callsTo(WS_METHODS.workflowBoardStartStage)).toMatchObject([
+    { cardId: "export", stage: "plan" },
+  ]);
+});
+
 it("moves the cursor to the composer to ask for changes, and follows the board", async () => {
   await using screen = await openChat();
   const panel = screen.getByRole("region", { name: "Feature: Export rows" });

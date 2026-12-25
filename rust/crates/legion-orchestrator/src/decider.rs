@@ -53,6 +53,7 @@ pub mod create_ops;
 pub mod message_ops;
 pub mod output_ops;
 mod output_schema;
+pub(crate) mod own_messages;
 pub mod pr_ops;
 mod queue_edit_ops;
 pub mod queue_ops;
@@ -65,15 +66,35 @@ pub mod thread_ops;
 pub mod title_ops;
 pub mod types;
 
+use legion_contracts::ids::{CommandId, ThreadId};
 use legion_contracts::orchestration::OrchestrationCommand;
 
 use crate::sink::projection_apply::DeciderThreadState;
 pub use output_ops::decide_submit_run_output;
-pub use queue_ops::decide_pop_next_queued_run;
 pub use types::{CommandDecision, DeciderError, RollbackIntent};
 
 /// Purely evaluates `command` against `state` at `now_iso`, returning events and outbox effects.
 pub fn decide_command(
+    state: &DeciderThreadState,
+    command: &OrchestrationCommand,
+    now_iso: &str,
+) -> Result<CommandDecision, DeciderError> {
+    let decision = decide_command_events(state, command, now_iso)?;
+    own_messages::with_message_items(state, decision, now_iso)
+}
+
+/// Starts the next queued run; see [`queue_ops::decide_pop_next_queued_run`].
+pub fn decide_pop_next_queued_run(
+    state: &DeciderThreadState,
+    command_id: &CommandId,
+    thread_id: &ThreadId,
+    now_iso: &str,
+) -> Result<CommandDecision, DeciderError> {
+    let decision = queue_ops::decide_pop_next_queued_run(state, command_id, thread_id, now_iso)?;
+    own_messages::with_message_items(state, decision, now_iso)
+}
+
+fn decide_command_events(
     state: &DeciderThreadState,
     command: &OrchestrationCommand,
     now_iso: &str,

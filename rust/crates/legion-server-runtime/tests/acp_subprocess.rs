@@ -1,5 +1,7 @@
 //! Integration tests for live external ACP stdio subprocess turns & `JobProcessSupervisor` interrupts (`BUG-09`, `BUG-12`).
 
+mod turn_clock;
+
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -320,6 +322,7 @@ async fn acp_live_subprocess_streams_handles_permissions_and_captures_checkpoint
     assert_eq!(state.runs.len(), 1);
     assert_eq!(state.runs[0].status, RunStatus::Completed);
     assert!(state.runs[0].checkpoint_id.is_some());
+    turn_clock::assert_turn_times(&orchestrator, &thread_id)?;
 
     let conn = db.lock().map_err(|_| "db mutex poisoned")?;
     let events = legion_orchestrator::sink::event_codec::load_thread_events(&conn, &thread_id, 0)?;

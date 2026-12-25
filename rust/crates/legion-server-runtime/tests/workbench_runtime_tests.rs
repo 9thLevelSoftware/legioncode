@@ -191,7 +191,8 @@ async fn runtime_qualification_and_dual_health_sensors_work_honestly() -> TestRe
             card_id: None,
         })
         .await?;
-    assert_eq!(health.autonomy_mode, AutonomyMode::Assist);
+    // No mode was chosen, and agents already work under Delegate then.
+    assert_eq!(health.autonomy_mode, AutonomyMode::Delegate);
     assert_eq!(health.qualifications.len(), 2);
     assert!(
         health

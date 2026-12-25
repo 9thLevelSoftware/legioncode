@@ -36,6 +36,8 @@ pub struct DeciderThreadState {
     pub runtime_requests: HashMap<RuntimeRequestId, RuntimeRequest>,
     /// True when any PTY terminal on this thread still has an active subprocess (`#39835`).
     pub has_active_terminal_subprocess: bool,
+    /// Highest timeline ordinal in this thread (`0` when it has no items).
+    pub last_item_ordinal: u64,
 }
 
 /// Applies persisted domain events to V2 projection tables in the caller's active transaction.

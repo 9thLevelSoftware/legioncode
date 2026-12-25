@@ -116,11 +116,12 @@ pub fn execute_dev_replay_turn(
         )?;
     }
 
+    let finished_at = crate::outbox_state::utc_now_iso();
     let finish_events = ctx.build_finish_events(
         &input.run,
         input.attempt.as_ref(),
         RunStatus::Completed,
-        &input.now_iso,
+        &finished_at,
     )?;
     let cmd_id = CommandId::new(format!("cmd-followup-{}", Uuid::new_v4()))
         .map_err(|e| ServerRuntimeError::Persistence(e.to_string()))?;
@@ -151,7 +152,7 @@ pub fn execute_dev_replay_turn(
         sink,
         &input.run.thread_id,
         "runtime.replay.turn-completed",
-        &input.now_iso,
+        &finished_at,
         finish_events,
         followups,
     )

@@ -207,6 +207,33 @@ it("approves exactly the spec on screen and refuses one that changed", async () 
   ]);
 });
 
+it("shows the limits and commands a person is about to approve", async () => {
+  await using screen = await openChat();
+  const panel = screen.getByRole("region", { name: "Feature: Export rows" });
+  const { spec } = screen.board.get("export");
+  screen.board.advance("export", {
+    spec: { ...spec, constraints: ["Never touch billing."], sourceRefs: ["docs/export.md"] },
+  });
+  await expect.element(panel.getByText("Never touch billing.")).toBeVisible();
+  await expect.element(panel.getByText("docs/export.md")).toBeVisible();
+  screen.board.advance("export", {
+    stage: "plan",
+    plan: null,
+    tasks: [
+      {
+        taskId: "T1",
+        title: "Write the file",
+        filesAllowed: ["src/export.ts"],
+        filesForbidden: ["src/billing.ts"],
+        verificationCommands: [["node", "-e", "do something"]],
+        testingMethod: "existing-checks",
+      },
+    ],
+  });
+  await expect.element(panel.getByText("Forbidden files: src/billing.ts")).toBeVisible();
+  await expect.element(panel.getByText('$ node -e "do something"')).toBeVisible();
+});
+
 it("moves the cursor to the composer to ask for changes, and follows the board", async () => {
   await using screen = await openChat();
   const panel = screen.getByRole("region", { name: "Feature: Export rows" });

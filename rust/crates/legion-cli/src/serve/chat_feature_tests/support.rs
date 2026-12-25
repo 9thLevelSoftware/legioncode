@@ -94,6 +94,15 @@ impl Chat {
             .map_err(|_| "database lock")?;
         Ok(conn.query_row(query, [], |row| row.get(0))?)
     }
+    pub(super) fn set_mode(&self, mode: &str) -> Result {
+        let sink = self.server.orchestrator.sink();
+        sink.db().lock().map_err(|_| "database lock")?.execute(
+            "INSERT OR REPLACE INTO workbench_project_modes(project_id,autonomy_mode,policy_overrides_json,updated_at)
+             VALUES('project',?1,'[]','now')",
+            [mode],
+        )?;
+        Ok(())
+    }
     pub(super) fn finish_turn(&self) -> Result {
         let conn = self
             .server

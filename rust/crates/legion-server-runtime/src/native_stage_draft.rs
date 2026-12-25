@@ -57,6 +57,9 @@ impl NativeStageDraftAuthority {
     pub fn stage_run_id(&self) -> &str {
         &self.input.stage_run_id
     }
+    pub fn project_id(&self) -> &str {
+        self.input.project_id.as_str()
+    }
     pub fn subject(&self) -> String {
         format!("thread:{}", self.thread_id())
     }

@@ -15,7 +15,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { ChevronDownIcon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -25,6 +25,7 @@ import { workflowBoard } from "../../state/workflowBoard";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { formatArgvTokens } from "../workflow-board/workflowBoard.logic";
 import {
   chatFeatureCard,
   chatFeatureView,
@@ -269,6 +270,11 @@ function ChatFeature({
                   </Button>
                 ) : null}
               </div>
+              {view.drafted ? (
+                <p className="text-xs text-muted-foreground">
+                  <T>Design notes and other details are on the board.</T>
+                </p>
+              ) : null}
               {working && view.drafted ? (
                 <p className="text-xs text-muted-foreground">
                   <T>You can approve when the agent finishes its reply.</T>
@@ -298,7 +304,14 @@ function SpecSummary({
       {drafted ? (
         <ul className="list-disc pl-5">
           {card.spec.acceptanceCriteria.map((criterion) => (
-            <li key={criterion.id}>{criterion.text}</li>
+            <li key={criterion.id}>
+              {criterion.text}
+              {criterion.notApplicableWhen ? (
+                <span className="block break-words text-xs text-muted-foreground">
+                  <T>Not applicable when</T>: {criterion.notApplicableWhen}
+                </span>
+              ) : null}
+            </li>
           ))}
         </ul>
       ) : (
@@ -306,6 +319,34 @@ function SpecSummary({
           <T>None yet.</T>
         </p>
       )}
+      {card.spec.constraints.length > 0 ? (
+        <>
+          <p className="font-medium">
+            <T>Constraints</T>
+          </p>
+          <ul className="list-disc pl-5">
+            {card.spec.constraints.map((constraint) => (
+              <li key={constraint} className="break-words">
+                {constraint}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {card.spec.sourceRefs.length > 0 ? (
+        <>
+          <p className="font-medium">
+            <T>Source references</T>
+          </p>
+          <ul className="list-disc pl-5">
+            {card.spec.sourceRefs.map((source) => (
+              <li key={source} className="break-words font-mono text-xs">
+                {source}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -326,6 +367,21 @@ function PlanSummary({
             <span className="block break-words font-mono text-xs text-muted-foreground">
               {task.filesAllowed.join(", ")}
             </span>
+            {task.filesForbidden?.length ? (
+              <span className="block break-words font-mono text-xs text-muted-foreground">
+                <T>
+                  Forbidden files: <Var>{task.filesForbidden.join(", ")}</Var>
+                </T>
+              </span>
+            ) : null}
+            {task.verificationCommands?.map((argv) => (
+              <code
+                key={formatArgvTokens(argv)}
+                className="block break-words text-xs text-muted-foreground"
+              >
+                $ {formatArgvTokens(argv)}
+              </code>
+            ))}
           </li>
         ))}
       </ol>
@@ -337,7 +393,7 @@ function PlanSummary({
           <ul className="list-disc pl-5">
             {checks.map((check) => (
               <li key={check.id} className="break-words font-mono text-xs">
-                {check.argv.join(" ")}
+                {formatArgvTokens(check.argv)}
               </li>
             ))}
           </ul>

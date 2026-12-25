@@ -79,6 +79,33 @@ async fn native_codex_scopes_managed_spec_credentials_to_one_child_and_retires_t
     let orch = Arc::new(Orchestrator::new(Arc::clone(&db)));
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let broker = Arc::new(ManagedSpecMcp::for_listener(listener.local_addr()?).ok_or("loopback")?);
+    let person = legion_persistence::auth_mutations::issue_scoped_session(
+        &*db.lock().map_err(|_| "DB lock")?,
+        legion_persistence::auth_mutations::IssueSessionInput::default()
+            .with_subject("person")
+            .with_scopes(["orchestration:operate"]),
+    )?
+    .session_id;
+    {
+        let conn = db.lock().map_err(|_| "DB lock")?;
+        broker.chat_messages().note_chat_message(
+            &conn,
+            Some("lease-fails"),
+            "message-lease-fails",
+            "person",
+            &person,
+        )?;
+        conn.execute(
+            "UPDATE auth_sessions SET revoked_at='2026-01-01T00:00:00Z' WHERE session_id=?1",
+            [&person],
+        )?;
+        assert!(
+            broker
+                .chat_messages()
+                .note_chat_message(&conn, None, "later", "person", &person)
+                .is_err()
+        );
+    }
     let executor =
         RuntimeOutboxExecutor::new(Arc::clone(&orch)).with_managed_spec_mcp(Some(broker));
     executor.register_driver(
@@ -106,6 +133,7 @@ async fn native_codex_scopes_managed_spec_credentials_to_one_child_and_retires_t
     for thread in [
         "managed",
         "ordinary",
+        "lease-fails",
         "foreign",
         "malformed-origin",
         "foreign-origin",

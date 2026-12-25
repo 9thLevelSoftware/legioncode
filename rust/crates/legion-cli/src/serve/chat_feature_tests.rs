@@ -219,11 +219,7 @@ async fn the_card_uses_the_checkout_the_chat_uses() -> Result {
 async fn a_manual_or_assist_project_refuses_with_a_reason_the_agent_can_repeat() -> Result {
     let chat = Box::pin(Chat::start(None)).await?;
     for (message, mode) in [("m1", "manual"), ("m2", "assist")] {
-        chat.server.orchestrator.sink().db().lock().map_err(|_| "lock")?.execute(
-            "INSERT OR REPLACE INTO workbench_project_modes(project_id,autonomy_mode,policy_overrides_json,updated_at)
-             VALUES('project',?1,'[]','now')",
-            [mode],
-        )?;
+        chat.set_mode(mode)?;
         if message != "m1" {
             chat.say(message).await?;
         }
@@ -238,9 +234,28 @@ async fn a_manual_or_assist_project_refuses_with_a_reason_the_agent_can_repeat()
             .call(&bearer, "workflow_board_create_feature", elsewhere)
             .await?;
         let refused = refused.expect_err("naming another project must not avoid the refusal");
-        assert!(refused.contains("Manual or Assist"), "{refused}");
+        assert!(refused.contains("Autonomy mode"), "{refused}");
     }
     assert_eq!(chat.sql::<i64>(CHAT_CARDS)?, 0);
+    chat.server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_stops_when_the_project_leaves_delegate_mid_turn() -> Result {
+    let chat = Box::pin(Chat::start(None)).await?;
+    let bearer = chat.turn("m1")?.ok_or("lease")?;
+    let revision = chat.create(&bearer).await??["revision"].clone();
+    chat.set_mode("assist")?;
+    for project in ["project", "other"] {
+        let draft = json!({"projectId": project, "stage": "spec", "kind": "spec",
+            "expectedRevision": revision, "brief": "x"});
+        let refused = chat.call(&bearer, "workflow_board_propose", draft).await?;
+        assert!(
+            refused.is_err_and(|error| error.contains("Autonomy mode")),
+            "{project}"
+        );
+    }
     chat.server.shutdown().await?;
     Ok(())
 }

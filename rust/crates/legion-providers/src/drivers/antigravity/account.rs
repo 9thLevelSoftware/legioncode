@@ -63,6 +63,14 @@ pub fn antigravity_model_unavailable_message(model: &str) -> String {
     )
 }
 
+/// Explains that Antigravity did not answer the model request in time.
+#[must_use]
+pub fn antigravity_model_unconfirmed_message(model: &str) -> String {
+    format!(
+        "Antigravity didn't confirm the model \"{model}\" in time. Send your message again, or choose another model."
+    )
+}
+
 /// Checks the `configOptions` that Antigravity returns after a model change. It reports a
 /// model such as `gemini-4-carbon-low` as model `gemini-4-carbon` with thought level `low`.
 #[must_use]

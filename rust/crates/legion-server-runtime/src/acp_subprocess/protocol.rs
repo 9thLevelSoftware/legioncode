@@ -15,6 +15,7 @@ use legion_providers::acp::protocol::{
 };
 use legion_providers::drivers::antigravity::{
     antigravity_confirms_model, antigravity_model_unavailable_message,
+    antigravity_model_unconfirmed_message,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -132,7 +133,14 @@ async fn select_session_model(
     let id = io
         .writer
         .send_request("session/set_config_option", Some(&request))?;
-    match await_response::<Value>(io, id, false).await {
+    let limit = io.session_model_timeout;
+    let Ok(response) = tokio::time::timeout(limit, await_response::<Value>(io, id, false)).await
+    else {
+        return Err(ServerRuntimeError::ProviderNotice(
+            antigravity_model_unconfirmed_message(model),
+        ));
+    };
+    match response {
         Ok(response) if antigravity_confirms_model(&response, model) => Ok(()),
         Err(error)
             if io.interrupted.load(Ordering::SeqCst)

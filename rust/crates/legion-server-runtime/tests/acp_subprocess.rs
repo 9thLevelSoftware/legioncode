@@ -1,5 +1,6 @@
 //! Integration tests for live external ACP stdio subprocess turns & `JobProcessSupervisor` interrupts (`BUG-09`, `BUG-12`).
 
+mod acp_antigravity;
 mod turn_clock;
 
 use std::path::Path;
@@ -62,9 +63,20 @@ fn main() {
         } else if line.contains("\"method\":\"session/set_config_option\"") {
             if line.contains("unknown-model") {
                 emit(&format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32602,"message":"Unknown model ID"}}}}"#));
+            } else if let Some((_, rest)) = line.split_once("silent-") {
+                // Never answers and ignores stdin. The socket closes only when this process ends.
+                let port = rest.split('"').next().unwrap_or_default();
+                if let Ok(mut held) = std::net::TcpStream::connect(format!("127.0.0.1:{port}")) {
+                    let _ = io::Read::read(&mut held, &mut [0]);
+                }
             } else if line.contains("signed-out") {
                 emit(&format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32000,"message":"Authentication required"}}}}"#));
             } else {
+                if line.contains("slow-model") {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    emit(&format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"configOptions":[{{"id":"model","currentValue":"slow-model"}}]}}}}"#));
+                    continue;
+                }
                 emit(&format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"configOptions":[{{"id":"model","currentValue":"gemini-4-carbon"}},{{"id":"thought_level","currentValue":"low"}}]}}}}"#));
             }
         } else if line.contains("\"method\":\"session/prompt\"") {
@@ -449,76 +461,5 @@ async fn acp_interrupt_terminates_live_child_tree_cleanly() -> TestResult {
 
     let final_state = orchestrator.load_thread_state(&thread_id)?;
     assert_eq!(final_state.runs[0].status, RunStatus::Interrupted);
-    Ok(())
-}
-
-/// Runs one Antigravity turn and returns its status with every stored event as text.
-async fn run_antigravity_turn(
-    model: Option<&str>,
-) -> Result<(RunStatus, String), Box<dyn std::error::Error>> {
-    let dir = TempDir::new()?;
-    let repo_dir = dir.path().join("repo");
-    std::fs::create_dir_all(&repo_dir)?;
-    init_minimal_git_repo(&repo_dir)?;
-    let bin_path = compile_mock_acp(dir.path())?;
-    let store = SqliteStore::open_in_memory()?;
-    create_project(
-        store.connection(),
-        &CreateProjectInput::new(repo_dir.to_string_lossy().as_ref())
-            .with_project_id("proj-model")
-            .with_title("Model"),
-    )?;
-    let db = Arc::new(Mutex::new(store.into_connection()));
-    let orchestrator = Arc::new(Orchestrator::new(Arc::clone(&db)));
-    let executor = RuntimeOutboxExecutor::new(Arc::clone(&orchestrator));
-    executor.register_driver(
-        "mock-acp",
-        ProviderDriverMode::AcpCli(
-            AcpDriverSpec::new(&bin_path)
-                .with_driver("antigravity")
-                .with_session_model(model.map(str::to_owned)),
-        ),
-    );
-    let worker = orchestrator.manual_outbox_worker(
-        executor,
-        OutboxWorkerOptions {
-            worker_id: "model-test".to_owned(),
-            max_attempts: 1,
-            retry_delay_ms: 0,
-        },
-    );
-    let thread_id = ThreadId::new("thread-model")?;
-    let command = make_thread_create(thread_id.as_str(), "proj-model", "ANSWER_ONLY")?;
-    orchestrator
-        .dispatch_command(&command, "2026-11-20T00:00:01.000Z")
-        .await?;
-    worker.drain().await?;
-    let status = orchestrator.load_thread_state(&thread_id)?.runs[0].status;
-    let conn = db.lock().map_err(|_| "db mutex poisoned")?;
-    let events = conn.query_row(
-        "SELECT group_concat(payload_json, char(10)) FROM orchestration_events
-         WHERE aggregate_kind = 'thread' AND stream_id = ?1",
-        [thread_id.as_str()],
-        |row| row.get(0),
-    )?;
-    Ok((status, events))
-}
-
-#[tokio::test]
-async fn antigravity_turn_runs_only_on_the_model_the_agent_confirms() -> TestResult {
-    for model in [None, Some("gemini-4-carbon-low")] {
-        let (status, events) = run_antigravity_turn(model).await?;
-        assert_eq!(status, RunStatus::Completed, "{model:?}: {events}");
-    }
-    for (model, message) in [
-        ("gemini-4-carbon-high", "can't use the model"),
-        ("unknown-model", "can't use the model"),
-        ("signed-out", "agy login"),
-    ] {
-        let (status, events) = run_antigravity_turn(Some(model)).await?;
-        assert_eq!(status, RunStatus::Failed, "{model}");
-        assert!(events.contains(message), "{model}: {events}");
-        assert!(!events.contains("process transport error"), "{model}");
-    }
     Ok(())
 }

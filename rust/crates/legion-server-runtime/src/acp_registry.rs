@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
 
 use legion_contracts::ids::{ProviderSessionId, ProviderThreadId, RunId, ThreadId};
 use legion_process_ffi::supervisor::{JobProcessSupervisor, ProcessToken};
@@ -28,6 +29,8 @@ pub struct AcpDriverSpec {
     pub driver_slug: Option<String>,
     /// Model the session must confirm before the first prompt.
     pub session_model: Option<String>,
+    /// How long the session may take to confirm the model.
+    pub session_model_timeout: Duration,
 }
 
 impl AcpDriverSpec {
@@ -40,6 +43,7 @@ impl AcpDriverSpec {
             windows_no_window: true,
             driver_slug: None,
             session_model: None,
+            session_model_timeout: Duration::from_secs(30),
         }
     }
 
@@ -54,6 +58,13 @@ impl AcpDriverSpec {
     #[must_use]
     pub fn with_session_model(mut self, model: Option<String>) -> Self {
         self.session_model = model;
+        self
+    }
+
+    /// Change how long the session may take to confirm the model.
+    #[must_use]
+    pub const fn with_session_model_timeout(mut self, timeout: Duration) -> Self {
+        self.session_model_timeout = timeout;
         self
     }
 

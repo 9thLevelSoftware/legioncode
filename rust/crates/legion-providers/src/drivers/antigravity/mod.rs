@@ -16,7 +16,8 @@ pub mod usage;
 
 pub use account::{
     ANTIGRAVITY_SIGNED_OUT_MESSAGE, AntigravityAccount, antigravity_confirms_model,
-    antigravity_model_unavailable_message, is_antigravity_sign_in_error, parse_antigravity_account,
+    antigravity_model_unavailable_message, antigravity_model_unconfirmed_message,
+    is_antigravity_sign_in_error, parse_antigravity_account,
 };
 pub use auth::{
     AGY_CLI_DISABLE_AUTO_UPDATE_ENV, ANTIGRAVITY_REMOVED_ENV_KEYS, AntigravityAuthConfig,

@@ -7,6 +7,7 @@ use protocol::drive_acp_protocol;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
 
 use legion_contracts::ids::{
     CheckpointScopeId, ProviderDriverKind, ProviderSessionId, ProviderThreadId,
@@ -60,6 +61,7 @@ struct AcpLoopIo<'a> {
     input: &'a AcpTurnInput,
     managed_mcp: Option<ManagedSpecMcpLease>,
     session_model: Option<&'a str>,
+    session_model_timeout: Duration,
     pending_approvals: approvals::PendingApprovals,
     writer: &'a AcpWriter,
     rx: &'a mut mpsc::UnboundedReceiver<AcpIoEvent>,
@@ -208,6 +210,7 @@ pub(crate) async fn execute_acp_turn_with_mcp(
         input,
         managed_mcp: None,
         session_model: spec.session_model.as_deref(),
+        session_model_timeout: spec.session_model_timeout,
         pending_approvals: approvals::PendingApprovals::new(),
         writer: &spawned.writer,
         rx: &mut spawned.rx,

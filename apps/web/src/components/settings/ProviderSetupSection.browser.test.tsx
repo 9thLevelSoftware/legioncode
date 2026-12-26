@@ -281,4 +281,30 @@ describe("Antigravity setup", () => {
     expect(screen.button("Sign in")?.disabled).toBe(true);
     expect(setup.startAuth).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["authenticated", ["agy logout", "agy login"]],
+    ["unauthenticated", ["agy login"]],
+    ["unknown", ["agy login"]],
+  ] as const)(
+    "offers only copyable commands when the %s account belongs to the Antigravity tool",
+    async (status, commands) => {
+      resetSetup();
+      await using screen = await renderSetup({
+        provider: {
+          ...provider,
+          status: "ready",
+          auth: { status },
+          setup: { canAuthenticate: false, canInstall: false },
+        },
+      });
+      expect(
+        [...screen.container.querySelectorAll("button")].map((button) =>
+          button.getAttribute("aria-label"),
+        ),
+      ).toEqual(commands.map((command) => `Copy ${command}`));
+      await expect.element(screen.getByText("Install guide")).toBeVisible();
+      expect(setup.authState).not.toHaveBeenCalled();
+    },
+  );
 });

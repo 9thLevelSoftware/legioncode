@@ -24,6 +24,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SettingsRow } from "./settingsLayout";
+import { AntigravityCliSetup } from "./AntigravityCliSetup";
+import { usesAntigravityCliAccount } from "./antigravityCliAccount";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 
 interface ProviderSetupSectionProps {
@@ -81,6 +83,14 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
         <SettingsRow
           title={gt("Update required")}
           description={gt("Update this environment to manage Antigravity.")}
+        />
+      ) : usesAntigravityCliAccount(props.provider) ? (
+        <AntigravityCliSetup
+          environmentId={props.environmentId}
+          environmentLabel={props.environmentLabel}
+          provider={props.provider}
+          binaryPath={props.binaryPath}
+          enabled={props.enabled}
         />
       ) : (
         <ProviderSetupActions

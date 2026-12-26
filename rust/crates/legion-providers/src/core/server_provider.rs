@@ -326,7 +326,8 @@ pub fn build_server_provider_snapshot(
         supports_conversation_rollback: Some(!matches!(spec.slug, "devReplay")),
         supports_text_generation: Some(spec.supports_text_generation),
         setup: Some(ServerProviderSetup {
-            can_authenticate: !matches!(spec.slug, "devReplay"),
+            // Antigravity signs in through its own CLI (`agy login`).
+            can_authenticate: !matches!(spec.slug, "devReplay" | "antigravity"),
             can_install: false,
         }),
         native_sessions: Some(ServerProviderNativeSessions {

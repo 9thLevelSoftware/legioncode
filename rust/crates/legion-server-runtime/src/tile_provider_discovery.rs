@@ -57,6 +57,7 @@ async fn discover_instance(
             .ok()
             .and_then(|provider| serde_json::to_value(provider).ok());
     }
+    let mut antigravity = None;
     let denied = crate::tile_provider::check_policy(policy, spec.slug, false).is_err();
     let outcome = if denied {
         ProviderDiscoveryOutcome {
@@ -101,6 +102,9 @@ async fn discover_instance(
                 _ => {}
             }
         }
+        if spec.slug == "antigravity" {
+            antigravity = Some(probe.clone());
+        }
         match probes.probe_cli_spec(probe).await {
             Ok(result) => ProviderDiscoveryOutcome {
                 instance_id: instance.to_owned(),
@@ -120,6 +124,13 @@ async fn discover_instance(
     };
     let mut provider = serde_json::to_value(build_server_provider_snapshot(spec, outcome)).ok()?;
     apply_configuration(&mut provider, settings, instance, denied);
+    if let Some(probe) = antigravity
+        && provider["enabled"] == true
+        && provider["status"] == "ready"
+    {
+        let account = crate::antigravity_account::report(probes, probe).await;
+        crate::antigravity_account::apply(&mut provider, account);
+    }
     Some(provider)
 }
 
@@ -243,6 +254,88 @@ mod tests {
         assert_eq!(provider["installed"], false);
         assert_eq!(provider["availability"], "unavailable");
         assert_eq!(provider["auth"]["status"], "unauthenticated");
+        Ok(())
+    }
+
+    /// Writes a stand-in `agy` that prints `models` for `agy models` and a version otherwise.
+    fn scripted_agy(dir: &Path, models: &str) -> std::io::Result<String> {
+        std::fs::write(dir.join("models.txt"), models)?;
+        let path = dir.join(if cfg!(windows) { "agy.cmd" } else { "agy" });
+        std::fs::write(
+            &path,
+            if cfg!(windows) {
+                "@if \"%1\"==\"models\" (type \"%~dp0models.txt\") else (echo 1.6.4)\r\n"
+            } else {
+                "#!/bin/sh\nif [ \"$1\" = models ]; then cat \"$(dirname \"$0\")/models.txt\"; else echo 1.6.4; fi\n"
+            },
+        )?;
+        #[cfg(unix)]
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    #[tokio::test]
+    async fn antigravity_reports_its_account_models_and_sign_in()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let listed =
+            "gemini-4-neon-high\tGemini Neon (High)\ngemini-4-carbon-low\tGemini Carbon (Low)\n";
+        for (enabled, output, auth, status, models) in [
+            (
+                true,
+                listed,
+                "authenticated",
+                "ready",
+                vec!["gemini-4-neon-high", "gemini-4-carbon-low"],
+            ),
+            (
+                true,
+                "Please sign in to view available models.",
+                "unauthenticated",
+                "warning",
+                vec!["antigravity-default"],
+            ),
+            (true, "", "unknown", "ready", vec!["antigravity-default"]),
+            (
+                false,
+                listed,
+                "unknown",
+                "disabled",
+                vec!["antigravity-default"],
+            ),
+        ] {
+            let temp = tempfile::tempdir()?;
+            let binary = scripted_agy(temp.path(), output)?;
+            let path = temp.path().join("settings.json");
+            let settings = json!({"providerInstances":{"antigravity":{"driver":"antigravity","enabled":enabled,"config":{"binaryPath":binary}}}});
+            std::fs::write(&path, settings.to_string())?;
+            let provider = discover_instance(
+                &ProviderProbeService::default(),
+                &path,
+                &settings,
+                None,
+                "antigravity",
+                "2026-12-11T12:00:00Z",
+            )
+            .await
+            .ok_or("missing snapshot")?;
+            assert_eq!(provider["installed"], true, "{provider}");
+            assert_eq!(provider["auth"]["status"], auth, "{provider}");
+            assert_eq!(provider["status"], status, "{provider}");
+            assert_eq!(provider["setup"]["canAuthenticate"], false);
+            let slugs = provider["models"]
+                .as_array()
+                .ok_or("missing models")?
+                .iter()
+                .filter_map(|model| model["slug"].as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(slugs, models);
+            assert_eq!(provider["models"][0]["isDefault"], true);
+            // A chat on the account default runs the same model that the picker shows.
+            assert_eq!(
+                crate::antigravity_account::cached_default_model(&binary).as_deref(),
+                (auth == "authenticated").then_some("gemini-4-neon-high")
+            );
+        }
         Ok(())
     }
 }

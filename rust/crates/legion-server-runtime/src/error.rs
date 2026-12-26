@@ -38,6 +38,9 @@ pub enum ServerRuntimeError {
     /// Subprocess spawn, stdio transport, CDP, or provider protocol error.
     #[error("process transport error: {0}")]
     Process(String),
+    /// Provider problem already worded for the user, shown without a technical prefix.
+    #[error("{0}")]
+    ProviderNotice(String),
     /// Upstream HTTP/forge/peer API failure.
     #[error("upstream integration error: {0}")]
     Upstream(String),
@@ -169,6 +172,7 @@ impl IntoResponse for ServerRuntimeError {
             Self::Git { .. }
             | Self::Persistence(_)
             | Self::Process(_)
+            | Self::ProviderNotice(_)
             | Self::Terminal(_)
             | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };

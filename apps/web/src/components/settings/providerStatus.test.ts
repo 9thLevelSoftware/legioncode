@@ -61,8 +61,12 @@ describe("Antigravity with unchecked sign-in", () => {
   };
 
   it("presents an unchecked Google sign-in neutrally without claiming authentication is required", () => {
-    for (const auth of [unchecked.auth, { status: "unknown", type: "oauth-personal" }] as const) {
-      const candidate = { ...unchecked, auth };
+    for (const change of [
+      {},
+      { auth: { status: "unknown", type: "oauth-personal" } },
+      { status: "ready" },
+    ] as const) {
+      const candidate: ServerProvider = { ...unchecked, ...change };
       expect.soft(getProviderSummary(candidate)).toEqual({
         headline: "Installed · Sign-in not checked",
         detail: unchecked.message,

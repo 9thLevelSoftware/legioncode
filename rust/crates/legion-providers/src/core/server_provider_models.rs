@@ -27,23 +27,8 @@ pub fn default_models_for_driver(driver_slug: &str) -> Vec<ServerProviderModel> 
         "cursor" => &[("auto", "Auto", false, true)],
         "grok" => &[("grok-build", "Grok Build", true, true)],
         "opencode" => &[("openai/gpt-5", "OpenAI GPT-5", true, true)],
-        "antigravity" => &[
-            (
-                "antigravity-default",
-                "Antigravity Session Model",
-                true,
-                true,
-            ),
-            ("gemini-4-carbon", "Gemini 4 Carbon", true, false),
-            ("gemini-4-argon", "Gemini 4 Argon", true, false),
-            (
-                "gemini-3.8-flash-high",
-                "Gemini 3.8 Flash (High)",
-                true,
-                false,
-            ),
-            ("gemini-3.8-flash", "Gemini 3.8 Flash", true, false),
-        ],
+        // The account decides which models exist, so discovery replaces this entry with the CLI's list.
+        "antigravity" => &[("antigravity-default", "Antigravity default", false, true)],
         "devReplay" => &[("dev-replay", "Replay (dev)", false, true)],
         _ => &[("default", "Default", false, true)],
     };

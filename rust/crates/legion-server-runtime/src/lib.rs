@@ -7,6 +7,7 @@ pub mod acp_subprocess;
 pub mod aegis_bridge;
 mod aegis_bridge_cli;
 mod aegis_bridge_parse;
+pub mod antigravity_account;
 mod approvals;
 mod archive_artifacts;
 pub mod archive_service;

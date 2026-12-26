@@ -104,7 +104,9 @@ export function resolveModelPickerSelectedModel(input: {
     );
     return (
       availableModels.find((option) => option.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL)) ??
-      availableModels.find((option) => option.isDefault)
+      availableModels.find((option) => option.isDefault) ??
+      // The server lists only this entry when it could not read the account's models.
+      input.options.find((option) => option.slug === ANTIGRAVITY_DEFAULT_MODEL)
     );
   }
   return input.options.find((option) => option.slug === input.model);
@@ -116,7 +118,11 @@ function shouldIncludeModelPickerOption(input: {
   readonly activeInstanceId: ProviderInstanceId;
   readonly activeModel: string;
 }): boolean {
-  if (input.entry.driverKind === "antigravity" && input.option.slug === ANTIGRAVITY_DEFAULT_MODEL) {
+  if (
+    input.entry.driverKind === "antigravity" &&
+    input.option.slug === ANTIGRAVITY_DEFAULT_MODEL &&
+    input.entry.models.some((model) => model.slug !== ANTIGRAVITY_DEFAULT_MODEL)
+  ) {
     return false;
   }
   if (isProviderInstancePickerReady(input.entry)) return true;

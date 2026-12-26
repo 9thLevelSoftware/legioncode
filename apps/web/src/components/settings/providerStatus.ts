@@ -42,7 +42,7 @@ function isAntigravitySignInUnchecked(provider: ServerProvider): boolean {
   return (
     provider.driver === "antigravity" &&
     provider.installed &&
-    provider.status === "warning" &&
+    (provider.status === "warning" || provider.status === "ready") &&
     provider.auth.status === "unknown" &&
     (provider.auth.type === undefined ||
       provider.auth.type === "oauth-personal" ||

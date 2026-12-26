@@ -26,6 +26,8 @@ pub struct AcpDriverSpec {
     pub windows_no_window: bool,
     /// Optional driver slug (`"antigravity"`, `"kiro"`, `"fx"`, etc.).
     pub driver_slug: Option<String>,
+    /// Model the session must confirm before the first prompt.
+    pub session_model: Option<String>,
 }
 
 impl AcpDriverSpec {
@@ -37,6 +39,7 @@ impl AcpDriverSpec {
             env_overrides: BTreeMap::new(),
             windows_no_window: true,
             driver_slug: None,
+            session_model: None,
         }
     }
 
@@ -44,6 +47,13 @@ impl AcpDriverSpec {
     #[must_use]
     pub fn with_driver(mut self, slug: impl Into<String>) -> Self {
         self.driver_slug = Some(slug.into());
+        self
+    }
+
+    /// Require the session to confirm this model before the first prompt.
+    #[must_use]
+    pub fn with_session_model(mut self, model: Option<String>) -> Self {
+        self.session_model = model;
         self
     }
 

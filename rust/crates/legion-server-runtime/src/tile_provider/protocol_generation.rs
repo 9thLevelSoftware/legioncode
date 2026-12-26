@@ -1,3 +1,7 @@
+use legion_providers::drivers::antigravity::{
+    antigravity_confirms_model, antigravity_model_unavailable_message,
+};
+
 use super::{BTreeMap, Path, ProviderLaunchSpec, Read, TextProcess, Value, json};
 
 pub(super) async fn codex(
@@ -370,7 +374,23 @@ pub(super) async fn acp(
             )
             .await?;
     }
-    if let Some(model) = model
+    if driver == "antigravity" {
+        if let Some(model) = model {
+            let unavailable = || antigravity_model_unavailable_message(model);
+            let response = process
+                .rpc(
+                    4,
+                    "session/set_config_option",
+                    json!({"sessionId":session_id,"configId":"model","value":model}),
+                    &mut output,
+                )
+                .await
+                .map_err(|_| unavailable())?;
+            if !antigravity_confirms_model(&response, model) {
+                return Err(unavailable());
+            }
+        }
+    } else if let Some(model) = model
         && session["models"]["currentModelId"].as_str() != Some(model)
     {
         process

@@ -5,6 +5,7 @@ import { InfoIcon } from "lucide-react";
 
 import { serverEnvironment } from "../../state/server";
 import { Alert, AlertDescription } from "../ui/alert";
+import { usesAntigravityCliAccount } from "./antigravityCliAccount";
 
 const MULTIPLE_ACCOUNTS_FAQ_URL =
   "https://github.com/9thLevelSoftware/legioncode/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider";
@@ -14,7 +15,7 @@ const PROVIDER_NAMES = new Map<string, string>([
   ["claudeAgent", "Claude"],
 ]);
 
-/** Shown while adding a Claude or Codex account when the environment already has one signed in. */
+/** Shown while adding an account that the environment already has, or cannot keep separate. */
 export function MultipleAccountsNote({
   environmentId,
   driver,
@@ -29,6 +30,20 @@ export function MultipleAccountsNote({
     providers?.some(
       (provider) => provider.driver === driver && provider.auth.status === "authenticated",
     );
+  if (driver === "antigravity" && providers?.some(usesAntigravityCliAccount)) {
+    return (
+      <Alert variant="info" role="note">
+        <InfoIcon aria-hidden />
+        <AlertDescription>
+          <p>
+            <T>
+              Antigravity keeps one Google account per device. Another entry uses the same account.
+            </T>
+          </p>
+        </AlertDescription>
+      </Alert>
+    );
+  }
   if (!hasSignedInAccount) return null;
   return (
     <Alert variant="info" role="note">

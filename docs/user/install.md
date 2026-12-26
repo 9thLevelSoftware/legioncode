@@ -203,7 +203,7 @@ computer.
 | Grok Build  | Install [Grok Build CLI](https://x.ai/cli), then run `grok login`.                                                                                        |
 | Kiro        | Install [Kiro CLI](https://kiro.dev/docs/cli/), then run `kiro-cli login`.                                                                                |
 | OpenCode    | Install [OpenCode](https://opencode.ai), then run `opencode auth login`.                                                                                  |
-| Antigravity | Install and sign in with Google from LegionCode's provider settings.                                                                                      |
+| Antigravity | Install the [Antigravity CLI](https://antigravity.google/docs/getting-started), run `agy login`, then enable it in Settings → Providers.                  |
 | Pi          | Install [Pi](./providers-pi.md#set-up-pi) with Node.js 22.19 or newer, then run `pi` and `/login`.                                                        |
 | Muse Code   | Install [Muse Code](https://dev.meta.ai/docs/muse-code) on the server, run `muse login`, then enable it in Settings → Providers.                          |
 | fx          | Install [fx](https://fx.sh) with `curl -fsSL https://fx.sh/setup.sh \| bash`, then run `fx login`.                                                        |
@@ -211,8 +211,8 @@ computer.
 Provider CLIs must be on the server's `PATH`. If LegionCode cannot find one, set its
 **Binary path** in provider settings, especially when using a version manager.
 Cursor's executable is `cursor-agent`, although its login command is
-`agent login`. Codex connected through ChatGPT and Antigravity can use their
-managed runtimes without a `PATH` entry.
+`agent login`. Codex connected through ChatGPT can use its
+managed runtime without a `PATH` entry.
 
 LegionCode warns when a provider version has known compatibility problems with your
 release. Check **Settings → Providers** on that environment for the recommended
@@ -230,13 +230,13 @@ only for a tool your mise config requests as `latest` when the provider's binary
 path is a mise shim or under the tool's `installs/<tool>/latest` link; update a
 pinned version, or a path into one version's directory, through mise yourself.
 Update a CLI installed with Nix through Nix.
-Cursor and Antigravity update with LegionCode. Homebrew and Chocolatey installs
+Cursor updates with LegionCode. Update Antigravity through its own tool. Homebrew and Chocolatey installs
 compare against the version their package manager offers, which can trail the
 npm release; update Claude installed with Chocolatey through Chocolatey.
 
-The managed runtimes for Antigravity and for Codex connected through ChatGPT
-first install the release LegionCode tested. When LegionCode finds a newer compatible
-release, their setup in **Settings → Providers** offers an update.
+The managed runtime for Codex connected through ChatGPT
+first installs the release LegionCode tested. When LegionCode finds a newer compatible
+release, its setup in **Settings → Providers** offers an update.
 
 Add another provider instance for a separate account or configuration. Each
 instance can have its own environment variables, such as API keys or a custom

@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@legioncode/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -62,7 +63,9 @@ import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearch
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
+import { serverEnvironment } from "../../state/server";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
+import { ANTIGRAVITY_ACCOUNT_KEYS, usesAntigravityCliAccount } from "./antigravityCliAccount";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 
@@ -237,6 +240,11 @@ export function AddProviderInstanceDialog({
       existingIds,
     );
   const driverSettingsFields = deriveProviderSettingsFields(driverOption, undefined, m);
+  const environmentProviders = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const antigravityHiddenKeys =
+    driver === "antigravity" && environmentProviders?.some(usesAntigravityCliAccount)
+      ? ANTIGRAVITY_ACCOUNT_KEYS
+      : undefined;
   const instanceIdError = validateInstanceId(instanceId, existingIds, m);
   const showInstanceIdError = hasAttemptedSubmit && instanceIdError !== null;
   const identityStep = 1;
@@ -741,6 +749,7 @@ export function AddProviderInstanceDialog({
                     idPrefix={`add-provider-${driver}`}
                     variant="settings"
                     onChange={setConfigDraft}
+                    hiddenKeys={antigravityHiddenKeys}
                     managed={
                       driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason }
                     }

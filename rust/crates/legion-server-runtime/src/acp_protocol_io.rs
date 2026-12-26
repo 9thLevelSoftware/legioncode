@@ -309,7 +309,10 @@ pub(crate) fn finalize_acp_turn(
         Err(_) if is_interrupted => (RunStatus::Interrupted, None),
         Err(err) => (
             RunStatus::Failed,
-            Some(format_error_with_stderr(&err.to_string(), stderr_capture)),
+            Some(match err {
+                ServerRuntimeError::ProviderNotice(message) => message.clone(),
+                _ => format_error_with_stderr(&err.to_string(), stderr_capture),
+            }),
         ),
     };
     let finished_at = crate::outbox_state::utc_now_iso();

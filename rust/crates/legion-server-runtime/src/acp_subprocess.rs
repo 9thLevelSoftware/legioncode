@@ -59,6 +59,7 @@ struct AcpLoopIo<'a> {
     registry: &'a AcpProcessRegistry,
     input: &'a AcpTurnInput,
     managed_mcp: Option<ManagedSpecMcpLease>,
+    session_model: Option<&'a str>,
     pending_approvals: approvals::PendingApprovals,
     writer: &'a AcpWriter,
     rx: &'a mut mpsc::UnboundedReceiver<AcpIoEvent>,
@@ -206,6 +207,7 @@ pub(crate) async fn execute_acp_turn_with_mcp(
         registry,
         input,
         managed_mcp: None,
+        session_model: spec.session_model.as_deref(),
         pending_approvals: approvals::PendingApprovals::new(),
         writer: &spawned.writer,
         rx: &mut spawned.rx,
@@ -218,6 +220,11 @@ pub(crate) async fn execute_acp_turn_with_mcp(
     let result = drive_acp_protocol(&mut io, managed_mcp).await;
     let cleanup = approvals::cancel(&mut io);
     let result = result.and_then(|stop| cleanup.map(|()| stop));
+    let result = if driver_slug == "antigravity" {
+        result.map_err(crate::antigravity_account::explain_turn_error)
+    } else {
+        result
+    };
     let lease = io.managed_mcp.take();
 
     registry.remove(&input.run.id);

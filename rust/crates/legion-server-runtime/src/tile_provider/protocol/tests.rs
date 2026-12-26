@@ -207,7 +207,12 @@ const ACP_FIXTURE: &str = r"
             assert.deepEqual(m.params.mcpServers, []);
             result = {sessionId:'fixture-session',models:{currentModelId:'old-model'},modes:{availableModes:[{id:'ask'}]}};
         } else if (m.method === 'session/set_config_option') {
-            assert.equal(m.params.configId, 'autopilot'); assert.equal(m.params.value, 'off');
+            if (m.params.configId === 'model') {
+                assert.equal(m.params.value, 'chosen-model');
+                result = {configOptions:[{id:'model',currentValue:'chosen-model'}]};
+            } else {
+                assert.equal(m.params.configId, 'autopilot'); assert.equal(m.params.value, 'off');
+            }
         } else if (m.method === 'session/set_model') {
             assert.equal(m.params.modelId, 'chosen-model');
         } else if (m.method === 'session/set_mode') {

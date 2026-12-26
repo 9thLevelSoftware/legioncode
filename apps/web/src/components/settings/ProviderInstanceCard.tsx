@@ -40,6 +40,7 @@ import {
 } from "@legioncode/shared/model";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { ANTIGRAVITY_ACCOUNT_KEYS, usesAntigravityCliAccount } from "./antigravityCliAccount";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
@@ -1336,6 +1337,7 @@ export function ProviderInstanceCard({
       idPrefix={`provider-instance-${instanceId}`}
       variant="settings"
       onChange={updateConfig}
+      hiddenKeys={usesAntigravityCliAccount(liveProvider) ? ANTIGRAVITY_ACCOUNT_KEYS : undefined}
       managed={instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }}
       environmentId={environmentId}
     />

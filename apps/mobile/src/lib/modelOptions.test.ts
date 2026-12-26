@@ -382,6 +382,34 @@ describe("mobile model options", () => {
     },
   );
 
+  it("keeps Antigravity's saved default available through the listed model's alias", () => {
+    const selection = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "antigravity-default",
+    };
+    const config = {
+      providers: [
+        {
+          instanceId: "antigravity",
+          driver: "antigravity",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            {
+              slug: "gemini-4-neon-high",
+              name: "Neon",
+              aliases: [selection.model],
+              capabilities: null,
+            },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig;
+    expect(isModelSelectionUnavailable(config, selection, null)).toBe(false);
+    expect(isModelSelectionUnavailable(config, { ...selection, model: "gone" }, null)).toBe(true);
+  });
+
   it("rejects stored selections whose provider is not usable", () => {
     const config = {
       providers: [

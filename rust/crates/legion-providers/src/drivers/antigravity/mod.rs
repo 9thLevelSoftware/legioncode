@@ -1,6 +1,7 @@
 //! Antigravity ACP driver: install-first probing (`BUG-11`), SHA-256
 //! `GEMINI_HOME` derivation, OAuth token/flow isolation, skills, lifecycle, and usage.
 
+pub mod account;
 pub mod auth;
 pub mod auth_flow;
 pub mod auth_oauth;
@@ -13,6 +14,10 @@ pub mod skills;
 pub mod skills_sync;
 pub mod usage;
 
+pub use account::{
+    ANTIGRAVITY_SIGNED_OUT_MESSAGE, AntigravityAccount, antigravity_confirms_model,
+    antigravity_model_unavailable_message, is_antigravity_sign_in_error, parse_antigravity_account,
+};
 pub use auth::{
     AGY_CLI_DISABLE_AUTO_UPDATE_ENV, ANTIGRAVITY_REMOVED_ENV_KEYS, AntigravityAuthConfig,
     AntigravityAuthMethod, AntigravityInstallTarget, AntigravityInstanceDirectories,

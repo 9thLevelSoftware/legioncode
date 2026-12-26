@@ -13,8 +13,11 @@ use legion_providers::acp::protocol::{
     METHOD_SESSION_PROMPT, NewSessionRequest, NewSessionResponse, PromptContentBlock,
     PromptRequest, PromptResponse, StopReason,
 };
+use legion_providers::drivers::antigravity::{
+    antigravity_confirms_model, antigravity_model_unavailable_message,
+};
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 
 pub(super) async fn drive_acp_protocol(
@@ -91,6 +94,9 @@ pub(super) async fn drive_acp_protocol(
     if let Ok(mut guard) = io.acp_session_id.lock() {
         *guard = Some(session_id.clone());
     }
+    if let Some(model) = io.session_model {
+        select_session_model(io, &session_id, model).await?;
+    }
     let mut prompt = vec![PromptContentBlock::Text { text }];
     prompt.extend(
         io.input
@@ -114,6 +120,30 @@ pub(super) async fn drive_acp_protocol(
         .send_request(METHOD_SESSION_PROMPT, Some(&prompt_req))?;
     let prompt_resp: PromptResponse = await_response(io, prompt_id, true).await?;
     Ok(prompt_resp.stop_reason)
+}
+
+/// Sets the model and requires the agent's own report of it, so a turn never runs on another one.
+async fn select_session_model(
+    io: &mut AcpLoopIo<'_>,
+    session_id: &str,
+    model: &str,
+) -> Result<(), ServerRuntimeError> {
+    let request = json!({"sessionId": session_id, "configId": "model", "value": model});
+    let id = io
+        .writer
+        .send_request("session/set_config_option", Some(&request))?;
+    match await_response::<Value>(io, id, false).await {
+        Ok(response) if antigravity_confirms_model(&response, model) => Ok(()),
+        Err(error)
+            if io.interrupted.load(Ordering::SeqCst)
+                || !error.to_string().contains("ACP JSON-RPC error -32602") =>
+        {
+            Err(error)
+        }
+        _ => Err(ServerRuntimeError::ProviderNotice(
+            antigravity_model_unavailable_message(model),
+        )),
+    }
 }
 
 async fn await_response<T: DeserializeOwned>(

@@ -736,7 +736,7 @@ describe("resolveComposerProviderSelection", () => {
     expect(selection.selectedProviderEntry?.instanceId).toBe(signedOutEntry.instanceId);
     expect(
       getAntigravitySendBlockReason(selection.selectedProviderEntry?.snapshot, "gemini-pro"),
-    ).toBe("Sign in to Antigravity in provider settings before sending.");
+    ).toBe("Antigravity is not signed in. Provider settings show the next step.");
   });
 
   it("blocks a saved model that a ready catalog no longer lists", () => {

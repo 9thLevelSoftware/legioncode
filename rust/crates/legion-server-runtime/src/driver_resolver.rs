@@ -19,6 +19,7 @@ use legion_providers::drivers::{
 };
 
 use crate::acp_registry::AcpDriverSpec;
+use crate::antigravity_account;
 use crate::error::ServerRuntimeError;
 use crate::outbox_turn_dispatch::ProviderDriverMode;
 
@@ -87,6 +88,14 @@ fn resolve_binary(
             "`{driver}` CLI (`{default_bin}`) is not installed or not on PATH"
         ))
     })
+}
+
+/// Path that a chat launch would run for this configured executable.
+pub(crate) fn resolved_path(executable: &str) -> Option<String> {
+    let san = SanitizedEnv::from_entries(std::env::vars(), cfg!(windows));
+    resolve_binary(Some(executable), executable, &san, "antigravity")
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 fn claude_permission_mode(mode: RuntimeMode) -> &'static str {
@@ -257,12 +266,13 @@ fn resolve_acp_and_http_driver(
             let mut launch = build_antigravity_launch_spec(san, &target, &dirs, None);
             launch.args.extend(cfg.extra_args);
             launch.env.extend(cfg.env);
-            Ok(ProviderDriverMode::AcpCli(acp_spec(
-                launch.executable,
-                launch.args,
-                launch.env,
-                "antigravity",
-            )))
+            // The picker shows the listed default for `antigravity-default`, so run that one.
+            let model = resolve_cli_model_arg("antigravity", &run.model_selection.model)
+                .or_else(|| antigravity_account::cached_default_model(&launch.executable));
+            Ok(ProviderDriverMode::AcpCli(
+                acp_spec(launch.executable, launch.args, launch.env, "antigravity")
+                    .with_session_model(model),
+            ))
         }
         "kiro" => {
             let bin = resolve_binary(cfg.binary_path.as_deref(), "kiro-cli", san, "kiro")?;

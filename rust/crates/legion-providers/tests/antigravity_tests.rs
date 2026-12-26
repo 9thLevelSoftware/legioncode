@@ -283,3 +283,78 @@ fn antigravity_usage_pricing_inbox_and_jsonl_tail() {
     assert_eq!(exact.lines, vec!["{\"step\":2}"]);
     assert!(exact.truncated);
 }
+
+#[test]
+fn account_report_comes_from_the_model_list_and_sign_in_text() {
+    use legion_providers::drivers::antigravity::{AntigravityAccount, parse_antigravity_account};
+    let listed = "gemini-4-neon-high\tGemini Neon (High)\r\ngemini-4-neon-high\tDuplicate\r\ngemini-4-carbon-low\t\r\n";
+    let signed_in = AntigravityAccount::SignedIn(vec![
+        ("gemini-4-neon-high".into(), "Gemini Neon (High)".into()),
+        ("gemini-4-carbon-low".into(), "gemini-4-carbon-low".into()),
+    ]);
+    let sign_in =
+        "Please sign in to view available models. Launch the CLI without arguments to sign in.";
+    for (stdout, stderr, success, expected) in [
+        (listed, "Fetching available models...", true, signed_in),
+        (sign_in, "", true, AntigravityAccount::SignedOut),
+        (
+            "",
+            "Error: authentication required.",
+            false,
+            AntigravityAccount::SignedOut,
+        ),
+        (
+            "",
+            "Fetching available models...",
+            true,
+            AntigravityAccount::Unknown,
+        ),
+        (listed, "network error", false, AntigravityAccount::Unknown),
+    ] {
+        assert_eq!(parse_antigravity_account(stdout, stderr, success), expected);
+    }
+}
+
+#[test]
+fn model_confirmation_uses_the_reported_family_and_thought_level() {
+    use legion_providers::drivers::antigravity::antigravity_confirms_model;
+    let reported = |model: &str, level: Option<&str>| {
+        let mut options = vec![serde_json::json!({"id": "model", "currentValue": model})];
+        if let Some(level) = level {
+            options.push(serde_json::json!({"id": "thought_level", "currentValue": level}));
+        }
+        serde_json::json!({ "configOptions": options })
+    };
+    for (family, level, wanted, confirmed) in [
+        ("gemini-4-carbon", Some("low"), "gemini-4-carbon-low", true),
+        (
+            "gemini-4-carbon",
+            Some("high"),
+            "gemini-4-carbon-low",
+            false,
+        ),
+        ("gemini-4-carbon", Some("high"), "gemini-4-carbon", true),
+        (
+            "gemini-pro-orchestrator",
+            None,
+            "gemini-pro-orchestrator",
+            true,
+        ),
+        (
+            "gemini-pro-orchestrator",
+            None,
+            "gemini-pro-orchestrator-neon",
+            false,
+        ),
+    ] {
+        assert_eq!(
+            antigravity_confirms_model(&reported(family, level), wanted),
+            confirmed,
+            "{wanted}"
+        );
+    }
+    assert!(!antigravity_confirms_model(
+        &serde_json::json!({}),
+        "gemini-4-carbon"
+    ));
+}

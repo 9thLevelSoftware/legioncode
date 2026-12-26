@@ -36,6 +36,11 @@ Forks use Pi's CLI in the destination directory because RPC session switching re
 session's cwd. Provider switches still use portable handoff summaries.
 See the [adapter](../../packages/provider-pi/src/server/adapter.ts).
 
+The Rust server leaves Antigravity's install and sign-in to the user's own `agy` CLI. That CLI keeps
+one account per computer, so instances cannot hold separate accounts there. The server also never
+trusts a model it sent: `agy` accepts a prompt on its default model after refusing a choice, so a
+turn starts only after the agent confirms the model. The next two paragraphs apply to the Node server.
+
 Antigravity separates account profiles per instance while sharing installed executables across the
 environment. It forces file-based credential storage because the native macOS keychain entry would
 otherwise be shared across instances. The launch environment removes ambient Google credentials,

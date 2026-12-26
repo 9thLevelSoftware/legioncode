@@ -281,8 +281,8 @@ Sharing & access** on the host, or on a headless host with `legioncode auth sess
 `legioncode auth session revoke <id>`. A desktop that can still sign in over SSH pairs
 again on its next connect.
 
-For Antigravity's Google callback on a remote host, see
-[remote sign-in](./providers-antigravity.md#sign-in-from-a-remote-device).
+Antigravity signs in on the host itself. Run `agy login` in a terminal there; see
+[Antigravity setup](./providers-antigravity.md#set-up-antigravity).
 
 ## Browser on a remote environment
 

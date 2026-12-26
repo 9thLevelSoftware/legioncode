@@ -57,6 +57,7 @@ pub(crate) async fn dispatch(state: &Arc<AppState>, tag: &str, payload: Value) -
 }
 
 async fn refresh_providers(state: &AppState) -> RpcExit {
+    legion_server_runtime::antigravity_account::forget();
     let providers = build_server_providers_list(state).await;
     RpcExit::Success {
         value: json!({ "providers": providers }),

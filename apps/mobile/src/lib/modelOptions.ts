@@ -213,7 +213,9 @@ export function isModelSelectionUnavailable(
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
       provider.availability === "unavailable" ||
-      !provider.models.some((model) => model.slug === selection.model))
+      !provider.models.some(
+        (model) => model.slug === selection.model || model.aliases?.includes(selection.model),
+      ))
   );
 }
 

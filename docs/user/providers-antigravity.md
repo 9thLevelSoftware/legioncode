@@ -1,89 +1,34 @@
 # Antigravity
 
-LegionCode runs Google's official Antigravity ACP agent on your selected environment.
-LegionCode manages its own CLI installation and sign-in, separate from your terminal or IDE. Google controls
-which models and account access are available through this agent.
+LegionCode runs the Antigravity command-line tool, `agy`, on your selected environment, with
+the Google account that is signed in to that tool. LegionCode does not install the tool or sign
+you in.
 
 ## Set up Antigravity
 
-On web or desktop, open **Settings > Providers**, choose the environment that runs
-your project, and enable Antigravity. Install its runtime there, then choose
-**Sign in** and complete the browser sign-in. Wait for LegionCode to confirm
-account access and load models before starting a thread. Once the runtime is installed,
-you can also sign in from **Settings > Providers** in the mobile app.
+1. Install the [Antigravity CLI](https://antigravity.google/docs/getting-started) on the
+   environment that runs your project.
+2. In a terminal on that environment, run `agy login` and finish the browser sign-in.
+3. On web or desktop, open **Settings > Providers**, choose the environment, and enable
+   Antigravity. If you signed in after enabling it, use **Refresh provider status**.
 
-Installation continues if you leave settings or reconnect. Setup requires
-permission to operate the environment; update an older server if it does not offer
-Antigravity setup.
+If LegionCode cannot find the tool, set **Binary path** to its `agy` executable. Update the tool
+yourself; LegionCode uses whichever version is installed.
 
-### Sign in from a remote device
-
-Google returns to a `127.0.0.1` address. It can finish directly when your browser is
-on the environment's machine. From another device, the final page will usually
-fail to load because the sign-in listener is on the environment.
-
-Copy the full return address, including everything after `?`, into the return URL
-field in the client where you started sign-in, then choose
-**Continue**. Keep the original address; do not replace it with the server's
-hostname. Only that LegionCode sign-in session can finish the attempt. If it expires,
-retry sign-in and use the new link.
-
-The return URL contains a temporary sign-in code. Paste it only into the setup
-field. A successful callback page alone does not confirm account access; wait for
-LegionCode's confirmation.
-
-### Other sign-in methods
-
-Choose **Sign-in method** in the Antigravity provider settings:
-
-| Method                     | Credentials                                                                                  |
-| -------------------------- | -------------------------------------------------------------------------------------------- |
-| Google account             | Personal Google sign-in in the browser                                                       |
-| Gemini Enterprise          | Browser sign-in, GCP project, and GCP location                                               |
-| Gemini API key             | API key; choose Connect without a browser                                                    |
-| Agent Platform / Vertex AI | API key, or GCP project and location with Application Default Credentials on the environment |
-
-The environment stores the Antigravity API key outside its settings file, and
-clients only see whether one is saved. The agent uses the method and credentials selected for this instance;
-ambient `GEMINI_API_KEY` and Google credential variables do not override them.
-Changing the method stops the instance's sessions. Sign out before replacing an
-account.
-
-## Runtime installation
-
-Managed installation supports Apple Silicon and Intel macOS, Linux x64 or ARM64
-with glibc or musl, and Windows x64 or ARM64. Allow at least 1.25 GiB of free disk
-space for downloading and staging an update.
-
-### Use a manual installation
-
-Install [Antigravity CLI](https://antigravity.google/docs/getting-started) on the environment.
-Set **Binary path** to its `agy` executable and update it yourself.
-Leave the field blank to use the managed runtime, or a compatible executable on
-`PATH` if no managed runtime is installed.
-On Windows, **Binary path** can also be a `.cmd` or `.bat` script that only sets
-variables and then runs `agy_acp_server.exe` by its full path or a `%~dp0`-relative
-path; keep `localharness_external.exe` beside that executable.
-
-## Update the managed runtime
-
-In web or desktop provider settings, choose **Update Antigravity** when an update
-is available. LegionCode checks Google's CLI release channel while provider update checks
-are enabled. Installing or reinstalling also checks that channel. Updates keep
-your profile and existing runtime available if the new release fails validation.
-
-Updating an older 1.4.5 installation migrates it to the native CLI. You may need to
-sign in again after migration. Threads already running finish with their original
-runtime; new sessions use the updated release. Custom binary paths keep using the
-executable you selected.
+The provider's status tells you whether the tool is installed and, separately, whether it is
+signed in. LegionCode learns this by asking the tool for your models and never reads your
+credentials. If the tool cannot answer, for example while offline, the status says that sign-in was
+not checked.
 
 ## Models and threads
 
-The model list comes from your Antigravity account, including Claude and GPT models
-when your plan has them. Pick a thinking level beside the model list in the model picker; it
-shows only the levels the selected model supports. A resumed thread keeps its
-selected model. If access to that model ends, select another available model
-before continuing.
+The model list comes from your Antigravity account, and each thinking level is its own entry, such
+as **Gemini Carbon (Low)**. A new thread starts on the first model that the tool lists. Before each
+message, LegionCode asks Antigravity to confirm the model you picked. If your account cannot use
+it, the message stops and asks you to choose another model.
+
+If the list cannot be loaded, the picker shows only **Antigravity default**, which leaves the
+choice to the tool.
 
 Antigravity creates empty `.gemini/skills` and `.agents/skills` folders in the
 workspace when a session starts. Git does not track empty folders, so they never
@@ -99,7 +44,7 @@ starts a fresh Antigravity session and LegionCode sends it the kept conversation
 without the turns you removed.
 
 Use `/compact` to summarize a long conversation when your Antigravity runtime
-offers that command. If it is unavailable, update Antigravity in provider settings
+offers that command. If it is unavailable, update the Antigravity tool
 or send `/clear` when you need a fresh context.
 
 ### Skills and attachments
@@ -114,7 +59,7 @@ Skills for every project go in `~/.gemini/config/skills` or
 so a skill there only appears when the project itself is your home directory.
 
 Antigravity receives images and audio directly, and reads PDFs and text files as
-documents. With the managed runtime on macOS and Linux, an MP4 video up to 20 MiB
+documents. On macOS and Linux, an MP4 video up to 20 MiB
 is sent as video to Gemini models. Other attachments, and videos for other models, are passed as a
 saved file path for the agent to inspect with its tools.
 
@@ -130,32 +75,21 @@ activity.
 
 ## Accounts and removal
 
-Add an Antigravity provider instance for each Google account in
-**Settings > Providers** on web or desktop. Each has its own sign-in; downloaded
-runtimes are shared on the environment.
+Antigravity keeps one Google account per computer. If you add several Antigravity entries, they all
+use that account. Sign-in methods, API keys, and Google Cloud settings that you saved in an earlier
+version are kept but not used.
 
-| Action                    | Effect                                                            |
-| ------------------------- | ----------------------------------------------------------------- |
-| Disable                   | Stops the instance's sessions and keeps its Google sign-in.       |
-| Sign out                  | Stops the instance's sessions and removes its saved Google login. |
-| Remove downloaded runtime | Removes the shared installation and keeps Google credentials.     |
+To switch accounts, run `agy logout` and then `agy login` in a terminal on the environment, and
+refresh provider status. This also changes the account that Antigravity uses outside LegionCode.
 
-All three keep thread history and workspace files. Sending `/logout` by itself in
-a thread signs out its instance, including stopping that instance's other sessions.
-That needs a client allowed to manage providers, and it has to be your own message:
-`/logout` from an agent or a scheduled task is refused.
-Sign out, then sign in again to replace an account.
-
-Before removing a managed runtime, disable its instances and cancel any active
-installation. Clear any explicit binary path pointing into that runtime. Removal
-is refused while the runtime is in use.
+Disabling the provider keeps your sign-in, thread history, and workspace files. To remove
+Antigravity itself, uninstall the tool.
 
 ## Run a native goal
 
 When your Antigravity runtime offers `/goal`, send `/goal` followed by a verifiable
 objective. Antigravity keeps working until it completes the goal or you cancel it.
-If you still use the older 1.4.5 runtime, update Antigravity in provider settings,
-then refresh provider status.
+If the command is missing, update the Antigravity tool, then refresh provider status.
 
 Use Stop to interrupt a running goal, then ask Antigravity to stop pursuing it
 before starting more work. Ordinary follow-ups wait until the running turn ends.
@@ -167,12 +101,9 @@ Open **Usage > Limits** to see the remaining Gemini and shared Claude/GPT allowa
 for Google sign-ins. Each group has separate five-hour and weekly limits and reset
 times. Limits refresh with provider status and include usage outside LegionCode.
 
-A server restart keeps your Google sign-in. The provider shows the saved account
-until a session, a refresh, or a sign-out reports something new.
-
 To check access and reload models, use **Refresh provider status** in web or desktop
 provider settings, or **Refresh models** in mobile thread settings. If asked to
-sign in again, use provider settings on web or desktop, or **Settings > Providers** on mobile.
+sign in again, run `agy login` in a terminal on the environment.
 
 If Google reports `SUBSCRIPTION_REQUIRED`, an account restriction, or a usage limit,
 follow the provider's message and any retry time. See [Google's account plans][plans]

@@ -1330,13 +1330,23 @@ export function deriveEffectiveComposerModelState(input: {
   const activeSelectionInstanceId = instanceSelection
     ? (input.selectedInstanceId ?? ProviderInstanceId.make(input.selectedProvider))
     : ProviderInstanceId.make(input.selectedProvider);
+  // A model remembered from another chat gives way to the default once the account's list lacks it.
+  const isStaleRememberedModel =
+    input.selectedProvider === "antigravity" &&
+    !input.threadStarted &&
+    draft?.modelSelectionExplicit !== true &&
+    input.providers.some(
+      (provider) =>
+        provider.instanceId === activeSelectionInstanceId &&
+        provider.auth.status === "authenticated",
+    );
   const selectedModel = activeSelection?.model
     ? (resolveAppModelSelectionForInstance(
         activeSelectionInstanceId,
         input.settings,
         input.providers,
         activeSelection.model,
-        { preserveUnavailableSelection: true },
+        { preserveUnavailableSelection: !isStaleRememberedModel },
       ) ??
       (input.selectedProvider === "antigravity" ? "" : null) ??
       resolveAppModelSelection(

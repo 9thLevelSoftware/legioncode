@@ -1732,6 +1732,59 @@ describe("composerDraftStore modelSelection", () => {
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
   });
 
+  it.each([
+    ["a remembered model gives way to the listed default", {}, "gemini-listed"],
+    ["a model picked for this chat stays", { modelSelectionExplicit: true }, "gemini-gone"],
+    ["a started chat keeps its model", { threadStarted: true }, "gemini-gone"],
+    ["an unread list replaces nothing", { auth: "unknown" }, "gemini-gone"],
+  ] as const)("Antigravity model missing from the account: %s", (_name, change, expected) => {
+    const driver = ProviderDriverKind.make("antigravity");
+    const instanceId = ProviderInstanceId.make("antigravity");
+    const { threadStarted, modelSelectionExplicit, auth } = {
+      threadStarted: false,
+      modelSelectionExplicit: undefined,
+      auth: "authenticated" as const,
+      ...change,
+    };
+    const effective = deriveEffectiveComposerModelState({
+      threadStarted,
+      draft: {
+        activeProvider: instanceId,
+        modelSelectionByProvider: { [instanceId]: { instanceId, model: "gemini-gone" } },
+        ...(threadStarted || modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
+      },
+      providers: [
+        {
+          instanceId,
+          driver,
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: auth },
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          models: [
+            {
+              slug: "gemini-listed",
+              name: "Listed",
+              isCustom: false,
+              isDefault: true,
+              capabilities: null,
+            },
+          ],
+          slashCommands: [],
+          skills: [],
+        },
+      ],
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: null,
+      projectModelSelection: null,
+      settings: DEFAULT_UNIFIED_SETTINGS,
+    });
+    expect(effective.selectedModel).toBe(expected);
+  });
+
   it("retains an unavailable provider pick through differing durable model updates", () => {
     const store = useComposerDraftStore.getState();
     const pick = createModelSelection(CODEX_SECONDARY_INSTANCE, "gpt-5.5", [

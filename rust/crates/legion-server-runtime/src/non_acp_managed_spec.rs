@@ -7,6 +7,7 @@ use crate::{
         NonAcpProcessRegistry, NonAcpSubprocessInput, execute_non_acp_subprocess_turn,
         execute_scoped_non_acp_turn,
     },
+    non_acp_subprocess_proto::NonAcpSubprocessKind,
 };
 use legion_orchestrator::sink::EventSink;
 use legion_providers::drivers::{ProviderLaunchSpec, codex_thread_runtime_config_overrides};
@@ -14,6 +15,9 @@ use serde_json::json;
 
 /// Loopback answers at once, so an ordinary chat gives up quickly and answers without the tools.
 const CHAT_CONNECT_SECONDS: u64 = 2;
+
+/// Fixed, so a resumed chat sees the same tool names; short, because Claude caps a name at 64.
+const CLAUDE_SERVER: &str = "legion-planning";
 
 struct Retirement<'a> {
     sink: &'a EventSink,
@@ -24,10 +28,10 @@ struct Retirement<'a> {
 impl Retirement<'_> {
     fn retire(&mut self) -> Result<(), ServerRuntimeError> {
         let conn = self.sink.db().lock().map_err(|_| {
-            ServerRuntimeError::Persistence("Managed Codex database lock unavailable".into())
+            ServerRuntimeError::Persistence("Managed planning database lock unavailable".into())
         })?;
         self.broker.retire(&conn, &self.lease).map_err(|_| {
-            ServerRuntimeError::Persistence("Managed Codex credential retirement failed".into())
+            ServerRuntimeError::Persistence("Managed planning credential retirement failed".into())
         })?;
         self.retired = true;
         Ok(())
@@ -60,9 +64,9 @@ pub(crate) async fn execute(
         .await?;
         let stage_thread = binding.is_some();
         let conn = sink.db().lock().map_err(|_| {
-            ServerRuntimeError::Persistence("Managed Codex database lock unavailable".into())
+            ServerRuntimeError::Persistence("Managed planning database lock unavailable".into())
         })?;
-        let lease = broker.lease_for_codex_thread(
+        let lease = broker.lease_for_turn(
             &conn,
             input.run.thread_id.as_str(),
             input.run.user_message_id.as_str(),
@@ -73,7 +77,7 @@ pub(crate) async fn execute(
             Err(_) if !stage_thread => None,
             Err(_) => {
                 return Err(ServerRuntimeError::Persistence(
-                    "Managed Codex authorization unavailable".into(),
+                    "Managed planning authorization unavailable".into(),
                 ));
             }
         };
@@ -89,6 +93,7 @@ pub(crate) async fn execute(
         retired: false,
     };
     let scoped = scope_launch(
+        input.kind,
         launch,
         input.run.thread_id.as_str(),
         &retirement.lease,
@@ -104,6 +109,7 @@ pub(crate) async fn execute(
     result.map_err(|error| ServerRuntimeError::Process(retirement.lease.redact(&error.to_string())))
 }
 fn scope_launch(
+    kind: NonAcpSubprocessKind,
     base: &ProviderLaunchSpec,
     thread: &str,
     lease: &ManagedSpecMcpLease,
@@ -111,10 +117,27 @@ fn scope_launch(
 ) -> Result<ProviderLaunchSpec, ServerRuntimeError> {
     let mut launch = base.clone();
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let server = format!("legion-managed-spec-{nonce}");
     let env_name = format!("LEGIONCODE_MANAGED_SPEC_MCP_{nonce}");
-    let (endpoint, bearer) = lease.codex_credentials();
+    let (endpoint, bearer) = lease.credentials();
     launch.env.insert(env_name.clone(), bearer.to_owned());
+    if kind == NonAcpSubprocessKind::ClaudeStreamJson {
+        // Claude Code replaces `${NAME}` itself, so only its environment holds the bearer.
+        let config = json!({ "mcpServers": { CLAUDE_SERVER: {
+            "type": "http",
+            "url": endpoint,
+            "headers": { "Authorization": format!("Bearer ${{{env_name}}}") },
+            // Claude otherwise lists only tool names, and plans in prose without looking inside.
+            "alwaysLoad": true
+        }}});
+        launch.args.extend([
+            "--mcp-config".to_owned(),
+            config.to_string(),
+            "--allowedTools".to_owned(),
+            format!("mcp__{CLAUDE_SERVER}"),
+        ]);
+        return Ok(launch);
+    }
+    let server = format!("legion-managed-spec-{nonce}");
     let mut overrides = codex_thread_runtime_config_overrides(Some(thread), &[], None);
     overrides.insert(format!("mcp_servers.{server}.url"), json!(endpoint));
     overrides.insert(
@@ -134,7 +157,7 @@ fn scope_launch(
         launch.args.push(format!(
             "{key}={}",
             serde_json::to_string(&value).map_err(|_| ServerRuntimeError::Process(
-                "Managed Codex configuration encoding failed".into()
+                "Managed planning configuration encoding failed".into()
             ))?
         ));
     }
@@ -170,7 +193,13 @@ mod tests {
             expires_at_ms: i64::MAX,
         };
         for stage_thread in [false, true] {
-            let launch = scope_launch(&base, "chat", &lease, stage_thread)?;
+            let launch = scope_launch(
+                NonAcpSubprocessKind::CodexAppServer,
+                &base,
+                "chat",
+                &lease,
+                stage_thread,
+            )?;
             let has = |suffix: &str| launch.args.iter().any(|arg| arg.ends_with(suffix));
             assert!(has(&format!(".required={stage_thread}")));
             assert_eq!(has(".startup_timeout_sec=2"), !stage_thread);

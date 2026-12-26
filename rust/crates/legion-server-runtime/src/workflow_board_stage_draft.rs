@@ -46,7 +46,7 @@ pub(crate) fn authorize_started_stage(
     let Ok(conn) = env.orchestrator.sink().db().lock() else {
         return;
     };
-    if require_codex_provider(
+    if require_planning_provider(
         &conn,
         &input,
         env.settings_path.map(std::path::PathBuf::as_path),
@@ -168,7 +168,7 @@ impl ProjectWorkflowBoardService {
                 .db()
                 .lock()
                 .map_err(|_| denied())?;
-            require_codex_provider(&conn, input, self.configured_settings_path())?;
+            require_planning_provider(&conn, input, self.configured_settings_path())?;
             let view = broker
                 .drafts
                 .authorize(&conn, input, actor, session)
@@ -319,7 +319,7 @@ impl ProjectWorkflowBoardService {
     }
 }
 
-fn require_codex_provider(
+fn require_planning_provider(
     conn: &rusqlite::Connection,
     input: &Input,
     settings: Option<&std::path::Path>,
@@ -327,11 +327,11 @@ fn require_codex_provider(
     let unavailable = || {
         Error::new(
             legion_contracts::workflow_board::WorkflowBoardRequestErrorCode::InvalidStageTransition,
-            "Native draft authorization requires an identified Codex app-server provider for the current stage thread",
+            "Native draft authorization requires Codex or Claude to have run the current stage thread",
         )
     };
     let instance:String=conn.query_row("SELECT run.provider_instance_id FROM workflow_board_stage_runs run JOIN orchestration_v2_projection_threads thread ON thread.thread_id=run.thread_id WHERE run.id=?1 AND run.thread_id=?2 AND thread.provider_instance_id=run.provider_instance_id",rusqlite::params![input.stage_run_id,input.thread_id.as_str()],|r|r.get(0)).map_err(|_|unavailable())?;
-    crate::workflow_board_chat::codex_thread(conn, &input.thread_id, settings)
+    crate::workflow_board_chat::planning_thread(conn, &input.thread_id, settings)
         .filter(|thread| thread.provider_instance_id.as_str() == instance)
         .map(|_| ())
         .ok_or_else(unavailable)

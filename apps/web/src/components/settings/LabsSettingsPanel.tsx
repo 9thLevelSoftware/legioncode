@@ -206,7 +206,7 @@ function WorkflowsRow() {
       {...searchableSetting("workflows-beta")}
       settingKeys={["workflowsEnabled"]}
       description={gt(
-        "Plan a feature from a Codex chat: ask for one, then approve the spec and plan it drafts. Also runs multi-step workflows from files in the workflows folder of this server's LegionCode home; open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
+        "Plan a feature from a Codex or Claude chat: ask for one, then approve the spec and plan it drafts. Also runs multi-step workflows from files in the workflows folder of this server's LegionCode home; open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
       )}
       control={
         <ScopedSwitch

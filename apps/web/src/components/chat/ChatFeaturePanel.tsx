@@ -40,7 +40,7 @@ interface ChatFeatureProps {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
-  readonly codexChat: boolean;
+  readonly planningChat: boolean;
   readonly working: boolean;
   readonly lastTurnEndedAt: string | null;
   readonly onAskForChanges: () => void;
@@ -77,7 +77,7 @@ function ChatFeature({
   environmentId,
   projectId,
   threadId,
-  codexChat,
+  planningChat,
   working,
   lastTurnEndedAt,
   onAskForChanges,
@@ -155,7 +155,8 @@ function ChatFeature({
   };
 
   const stoppedWithoutDraft = endedWithoutDraft(view, lastTurnEndedAt, working);
-  const canDraftHere = codexChat && canStart && (view.draftingIn === null || stoppedWithoutDraft);
+  const canDraftHere =
+    planningChat && canStart && (view.draftingIn === null || stoppedWithoutDraft);
   const tryAgain = view.failure !== null || stoppedWithoutDraft;
   return (
     <Collapsible
@@ -248,9 +249,9 @@ function ChatFeature({
                 <p className="text-muted-foreground">
                   <T>This stage is being drafted in its own thread. Open the board to follow it.</T>
                 </p>
-              ) : !codexChat && view.draftingIn === null ? (
+              ) : !planningChat && view.draftingIn === null ? (
                 <p className="text-muted-foreground">
-                  <T>Only a Codex chat can draft here. Continue on the board.</T>
+                  <T>Only a Codex or Claude chat can draft here. Continue on the board.</T>
                 </p>
               ) : view.drafted && !view.canApprove ? (
                 <p className="text-muted-foreground">

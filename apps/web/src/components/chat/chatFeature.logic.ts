@@ -15,6 +15,11 @@ import {
 } from "@legioncode/contracts";
 import * as Schema from "effect/Schema";
 
+/** Providers whose turns can be given the planning tools; the server decides again on each turn. */
+export function isPlanningDriver(driver: string | undefined): boolean {
+  return driver === "codex" || driver === "claudeAgent";
+}
+
 /** The unfinished card this chat drafts. The server links it; nothing is read from messages. */
 export function chatFeatureCard(
   cards: ReadonlyArray<WorkflowBoardCardSummary>,

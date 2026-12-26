@@ -55,6 +55,7 @@ async fn guarded_actual_model_native_plan_semantic_evidence() -> Result {
     let temp = tempfile::tempdir()?;
     let (server, human) = Box::pin(managed_codex_plan_draft_tests::prepare_server(
         temp.path(),
+        "codex",
         std::ffi::OsStr::new(&run.python),
     ))
     .await?;

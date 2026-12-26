@@ -27,8 +27,26 @@ const MOCK: &str = r##"
 use std::{env,io::{self,BufRead,Write}};
 fn emit(text:&str){println!("{text}");io::stdout().flush().expect("flush");}
 fn id(line:&str)->String {line.split_once("\"id\":").map(|(_,tail)|tail.trim_start().chars().take_while(char::is_ascii_digit).collect()).unwrap_or_else(||"1".into())}
+fn claude(args:&[String]){
+ let marker=match env::vars().find(|(key,_)|key.starts_with("LEGIONCODE_MANAGED_SPEC_MCP_")) {Some((name,token))=>{
+   assert_eq!(args.len(),6,"{args:?}");
+   assert_eq!((args[2].as_str(),args[4].as_str(),args[5].as_str()),("--mcp-config","--allowedTools","mcp__legion-planning"));
+   assert!(args[3].starts_with(r#"{"mcpServers":{"legion-planning":{"#),"{}",args[3]);
+   assert!(args[3].contains(&format!(r#"{{"Authorization":"Bearer ${{{name}}}"}}"#)),"{}",args[3]);
+   assert!(args[3].contains(r#""alwaysLoad":true"#),"{}",args[3]);
+   assert!(token.starts_with("legion-managed-spec-v1.") && !args.iter().any(|arg|arg.contains(&token)));
+   eprintln!("Managed diagnostic: {token}");
+   format!("Managed proof: {token}")
+ },None=>{assert_eq!(args.len(),2);"No managed credentials".into()}};
+ let mut line=String::new();
+ io::stdin().read_line(&mut line).expect("prompt");
+ emit(&format!(r#"{{"type":"assistant","message":{{"id":"m","role":"assistant","content":[{{"type":"text","text":"{marker}"}}]}}}}"#));
+ if line.contains("FAIL_MANAGED"){emit(&format!(r#"{{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Managed explicit error: {marker}"}}"#));}
+ else {emit(r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#);}
+}
 fn main(){
  let args:Vec<_>=env::args().collect();
+ if args[1]=="-p" {return claude(&args);}
  let config=args.iter().any(|arg|arg.starts_with("mcp_servers.legion-managed-spec-") && arg.contains(".url="));
  let credential=env::vars().find(|(key,_)|key.starts_with("LEGIONCODE_MANAGED_SPEC_MCP_"));
  let marker=match (config,credential) {(true,Some((name,token)))=>{
@@ -59,10 +77,29 @@ fn main(){
 #[tokio::test]
 async fn native_codex_scopes_managed_spec_credentials_to_one_child_and_retires_them() -> TestResult
 {
+    scopes_credentials_to_one_child(ProviderDriverMode::CodexAppServer, "app-server").await
+}
+#[tokio::test]
+async fn native_claude_scopes_managed_spec_credentials_to_one_child_and_retires_them() -> TestResult
+{
+    scopes_credentials_to_one_child(ProviderDriverMode::ClaudeStreamJson, "-p").await
+}
+async fn scopes_credentials_to_one_child(
+    mode: fn(ProviderLaunchSpec) -> ProviderDriverMode,
+    argument: &str,
+) -> TestResult {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("repo");
     init_repo(&root)?;
     let binary = compile(temp.path())?;
+    // Windows npm installs start Claude through a batch file, which must not mangle the JSON.
+    let binary = if cfg!(windows) && argument == "-p" {
+        let shim = temp.path().join("claude.cmd");
+        std::fs::write(&shim, "@\"%~dp0mock_codex.exe\" %*\r\n")?;
+        shim
+    } else {
+        binary
+    };
     let codex_home = temp.path().join("codex-home");
     std::fs::create_dir(&codex_home)?;
     std::fs::write(
@@ -85,13 +122,12 @@ async fn native_codex_scopes_managed_spec_credentials_to_one_child_and_retires_t
         RuntimeOutboxExecutor::new(Arc::clone(&orch)).with_managed_spec_mcp(Some(broker));
     executor.register_driver(
         "mock-codex",
-        ProviderDriverMode::CodexAppServer(ProviderLaunchSpec {
+        mode(ProviderLaunchSpec {
             executable: binary.to_string_lossy().into_owned(),
-            args: vec!["app-server".into()],
-            env: BTreeMap::from([(
-                "CODEX_HOME".into(),
-                codex_home.to_string_lossy().into_owned(),
-            )]),
+            args: vec![argument.into()],
+            env: ["CODEX_HOME", "CLAUDE_CONFIG_DIR"]
+                .map(|key| (key.into(), codex_home.to_string_lossy().into_owned()))
+                .into(),
             removed_env_keys: vec![],
             cwd: None,
             cancel_behavior: "interrupt",

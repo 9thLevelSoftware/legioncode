@@ -403,7 +403,7 @@ impl ProjectWorkflowBoardService {
         self.start_stage_internal(input, None).await
     }
 
-    /// Starts a stage for a signed-in person. A fresh Codex Spec or Plan start also lets its
+    /// Starts a stage for a signed-in person. A fresh Codex or Claude Spec or Plan start also lets its
     /// first turn save drafts, so the person does not have to authorize the turn separately.
     pub async fn start_stage_authenticated(
         &self,

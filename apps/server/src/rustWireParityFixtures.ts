@@ -151,6 +151,14 @@ rl.on("line", (raw) => {
     console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "acp-sess-1" } }));
     return;
   }
+  if (msg.method === "session/set_config_option") {
+    console.log(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { configOptions: [{ id: msg.params.configId, currentValue: msg.params.value }] },
+    }));
+    return;
+  }
   if (msg.method === "session/prompt") {
     console.log(JSON.stringify({
       jsonrpc: "2.0",

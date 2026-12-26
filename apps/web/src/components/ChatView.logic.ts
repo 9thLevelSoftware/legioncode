@@ -561,10 +561,10 @@ export function getAntigravitySendBlockReason(
 ): string | null {
   if (provider?.driver !== "antigravity") return null;
   if (!provider.installed) {
-    return resolve(msg("Install Antigravity in provider settings before sending."));
+    return resolve(msg("Antigravity is not installed. Provider settings show the next step."));
   }
   if (provider.auth.status === "unauthenticated") {
-    return resolve(msg("Sign in to Antigravity in provider settings before sending."));
+    return resolve(msg("Antigravity is not signed in. Provider settings show the next step."));
   }
   const slug = model.trim();
   if (slug.length === 0) return resolve(msg("Choose an Antigravity model before sending."));
